@@ -4,8 +4,21 @@ The five front buttons control all four applications. The diagrams are schematic
 
 ![Front buttons and Hub navigation](docs/core/controls.svg)
 
-**Hub:** press HOME, or hold A + C together for **1.5 seconds**, to switch to the next app. This also works in a wall mount where HOME is inaccessible. RESET returns to Badgeware. The Hub retains Wi-Fi during app switching. If rear lighting is enabled, supported long-press actions ramp from 10% to 80% and return to normal on release/activation. NFC reads have their own light sequence.
+## CURNT Hub
 
+CURNT Hub combines the four individual applications into a single remote control experience. It maintains the Wi-Fi connection when switching between applications, reducing loading times and avoiding unnecessary reconnections.
+
+- **HOME:** Switch to the next application.
+- **A + C (hold for 1.5 seconds):** Switch to the next application without using the HOME button, particularly useful in a wall mount.
+- **RESET:** Return to the standard Badgeware launcher.
+
+The applications are cycled in the following order:
+
+**Music Remote → Room Control → Print Monitor → Timer → Music Remote**
+
+To conserve battery power, Wi-Fi is disconnected when the display goes to sleep and reconnected when the device wakes.
+
+The Hub is optional if you only intend to use a single application.
 ## Music Remote
 
 ![Music Remote schematic](docs/core/music.svg)

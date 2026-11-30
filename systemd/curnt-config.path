@@ -1,0 +1,9 @@
+[Unit]
+Description=CURNT bewusste Konfigurationsanwendung überwachen
+
+[Path]
+PathExists=/opt/curnt/private/apply_request
+Unit=curnt-restart.service
+
+[Install]
+WantedBy=multi-user.target

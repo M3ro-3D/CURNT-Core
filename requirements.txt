@@ -1,0 +1,12 @@
+Pillow>=10.0,<13
+CairoSVG>=2.7,<3
+websocket-client>=1.7,<2
+tomli>=2.0; python_version < "3.11"
+qrcode[pil]>=7.4,<9
+
+# Raspberry-Pi-only local lighting driver. Headless Debian x86_64 masters do
+# not install or import it.
+
+cryptography>=38,<47
+
+

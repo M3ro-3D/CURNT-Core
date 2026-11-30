@@ -1,0 +1,8 @@
+[Unit]
+Description=CURNT vollständigen Systemneustart ausführen
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sleep 2
+ExecStart=/bin/rm -f /opt/curnt/private/reboot_request
+ExecStart=/bin/systemctl reboot

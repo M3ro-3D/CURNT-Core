@@ -1,0 +1,455 @@
+"""Master-only Room Control. No polling workers; only allow-listed HA entities/services."""
+import hmac, json, math, re, uuid
+from urllib.request import Request, build_opener, ProxyHandler
+from urllib.parse import urlsplit, parse_qs
+from curnt.services import badgeware
+from curnt.services.prusalink import NoRedirect
+from curnt.atomic_io import atomic_write_json
+from curnt.features import home_assistant_enabled
+from curnt.services.tufty_dock import normalize_uid
+
+KINDS={'climate':('climate',),'light':('light',),'cover':('cover',),'fan':('fan',),'humidifier':('humidifier',),'switch':('switch',),'scene':('scene','script')}
+
+# Display-only, high-contrast device identifiers. They never change HA light colour.
+LIGHT_COLORS = (
+    ('#f4ce56', 'Gelb', 'Yellow'), ('#42c6e5', 'Cyan', 'Cyan'),
+    ('#f78bc9', 'Pink', 'Pink'), ('#56d995', 'Grün', 'Green'),
+    ('#ffa563', 'Orange', 'Orange'), ('#af9bff', 'Violett', 'Purple'),
+    ('#77b9ff', 'Blau', 'Blue'), ('#ff7980', 'Rot', 'Red'),
+)
+LIGHT_COLOR_VALUES = frozenset(entry[0] for entry in LIGHT_COLORS)
+
+def light_color(category, eid, index=0):
+    """Resolved display colour for current light; safe for legacy room configs."""
+    assigned = category.get('colors') or {}
+    raw = assigned.get(eid) if isinstance(assigned, dict) else None
+    return raw if isinstance(raw, str) and raw in LIGHT_COLOR_VALUES else LIGHT_COLORS[index % len(LIGHT_COLORS)][0]
+
+MAX_NAV_ITEMS = 7  # 320 px Tufty: max seven tappable/scrollable focus positions.
+
+
+def navigation_items(room):
+    """Only structurally valid, assigned entities become direct main-nav entries."""
+    if room.get('navigation_mode') != 'tiles':
+        return None
+    # Direct navigation is independent of the classic category configuration.
+    permitted = {(item.get('kind'), item.get('entity'))
+                 for item in room.get('navigation_items', ()) if isinstance(item, dict)}
+    entries = []
+    for item in room.get('navigation_items', ()):
+        if not isinstance(item, dict):
+            continue
+        pair = (item.get('kind'), item.get('entity'))
+        if pair in permitted and pair not in entries:
+            entries.append(pair)
+        if len(entries) >= MAX_NAV_ITEMS:
+            break
+    return entries
+
+
+def valid_entity(kind,eid):
+    return isinstance(eid,str) and bool(re.fullmatch(r'[a-z_]+\.[a-z0-9_]+',eid)) and eid.split('.')[0] in KINDS.get(kind,())
+
+def catalog(states):
+    return {s['entity_id']: {'name':str((s.get('attributes') or {}).get('friendly_name') or s['entity_id']), 'area':str((s.get('_curnt') or {}).get('area_id') or ''), 'area_name':str((s.get('_curnt') or {}).get('area_name') or '')} for s in states if isinstance(s,dict) and any(valid_entity(k,s.get('entity_id')) for k in KINDS)}
+
+def rooms(doc): return doc.get('room_control_rooms',{})
+
+
+def ordered_room_ids(registry, saved_order):
+    """Per-Tufty ordering; unknown/deleted IDs disappear, new rooms append."""
+    if not isinstance(saved_order, list):
+        saved_order = []
+    result = list(dict.fromkeys(r for r in saved_order if isinstance(r, str) and r in registry))
+    return result + [rid for rid in registry if rid not in result]
+
+def temperature_sensor(eid, state):
+    """Optional independent HA temperature sensor (read-only)."""
+    if not isinstance(eid, str) or not re.fullmatch(r'sensor\.[a-z0-9_]+', eid):
+        return False
+    if not isinstance(state, dict):
+        return False
+    attrs=state.get('attributes') or {}
+    return attrs.get('device_class') == 'temperature' or attrs.get('unit_of_measurement') in ('°C','°F')
+
+def humidity_sensor(eid, state):
+    """HA relative humidity sensor; battery percentages are not humidity."""
+    return (isinstance(eid, str) and bool(re.fullmatch(r'sensor\.[a-z0-9_]+', eid))
+            and isinstance(state, dict)
+            and (state.get('attributes') or {}).get('device_class') == 'humidity')
+
+def numeric_reading(state, default_unit):
+    if not isinstance(state, dict): return None, default_unit
+    attrs=state.get('attributes') or {}
+    unit=attrs.get('unit_of_measurement') or default_unit
+    if state.get('state') in ('unknown', 'unavailable', None): return None, unit
+    try: value=float(state.get('state'))
+    except (TypeError, ValueError): return None, unit
+    return (value if math.isfinite(value) else None), unit
+
+def temperature_reading(state):
+    return numeric_reading(state, '°C')
+
+def humidity_reading(state):
+    value, unit=numeric_reading(state, '%')
+    if unit != '%' or value is None or not 0<=value<=100: return None, '%'
+    return value, '%'
+
+def room_readings(room, states):
+    """Independent readings; in direct mode only visible climate tiles supply fallback."""
+    tid=room.get('temperature_sensor') or ''
+    hid=room.get('humidity_sensor') or ''
+    direct=navigation_items(room)
+    fallback=(next((eid for kind,eid in direct if kind=='climate'), '') if direct is not None
+              else next((c['main'] for c in room.get('categories',[]) if c['kind']=='climate'), ''))
+    if tid:
+        temp,tu=temperature_reading(states.get(tid))
+    else:
+        m=model(fallback,states.get(fallback)) if fallback else None
+        raw=m.get('current') if m and m.get('available') else None
+        try: temp=float(raw) if raw is not None else None
+        except (TypeError, ValueError):temp=None
+        if temp is not None and not math.isfinite(temp):temp=None
+        tu=m.get('current_unit') if m else '°C'
+    humid,hu=humidity_reading(states.get(hid)) if hid else (None,'%')
+    return {'temperature':temp,'temperature_unit':tu or '°C',
+            'temperature_enabled':bool(tid or fallback),
+            'humidity':humid,'humidity_unit':hu,'humidity_enabled':bool(hid)}
+
+
+def configure(path,key,form,ha_states=(),ha_areas=None):
+    def v(k,d=''): return (form.get(k) or [d])[0]
+    # Reordering and membership changes are purely local configuration writes:
+    # do not inspect HA entities or fetch the HA area cache on those paths.
+    editing_entities = v('room_settings') in ('add', 'save')
+    if editing_entities and ha_areas is None:
+        from curnt.web_setup_cache import load_ha_area_cache
+        ha_areas = load_ha_area_cache()
+    known_areas = ({a["area"]: a["area_name"] or a["area"] for a in catalog(ha_states).values() if a["area"]}
+                   if editing_entities else {})
+    if editing_entities:
+        known_areas.update(ha_areas or {})
+    with badgeware.locked(path) as doc:
+        if key not in badgeware.entries(doc): raise ValueError('Unbekanntes Gerät')
+        target=doc if key=='legacy' else doc['badgeware'][key]
+        registry=doc.setdefault('room_control_rooms',{})
+        action=v('room_settings'); rid=v('room_id'); known=catalog(ha_states) if editing_entities else {}
+        if action in ('access','settings'):
+            if action=='access':
+                requested=form.get('room_access',[])
+                if any(r not in registry for r in requested): raise ValueError('Unbekannter Raum')
+                target['room_access']=list(dict.fromkeys(requested))
+            # Historical access requests may include settings fields. Update
+            # those only when explicitly supplied, never reset an unrelated
+            # option during a room-assignment request.
+            if action=='settings' or 'room_enabled' in form:
+                target['room_enabled']=v('room_enabled')=='1'
+            if action=='settings' or 'room_idle_seconds' in form:
+                idle=int(v('room_idle_seconds','180'))
+                if idle not in (0,60,120,180,300,600,900): raise ValueError('Ungültiger Displaytimer')
+                target['room_idle_seconds']=idle
+            if action=='settings' or 'room_keep_awake_charging' in form:
+                target['room_keep_awake_charging']=v('room_keep_awake_charging')=='1'
+            if action=='settings':
+                # Optional per-Tufty passive NFC search; defaults off.
+                target['room_passive_docks']=v('room_passive_docks')=='1'
+        elif action=='tag_assignment':
+            if isinstance(doc.get('nfc_room_assignments'),dict):
+                raise ValueError('NFC-Zuordnungen werden jetzt zentral unter Master → System verwaltet')
+            from curnt.services.nfc_tags import known
+            tags=set(known(doc)); room_ids=set(registry)
+            mapping={}
+            for uid in tags:
+                rid=v('nfc_room_'+uid)
+                if rid:
+                    if rid not in room_ids or rid not in target.get('room_access',[]): raise ValueError('Raum nicht auf diesem Tufty aktiviert')
+                    mapping[uid]=rid
+            target['room_tag_assignments']=mapping
+        elif action=='order':
+            # Ordering is per Tufty, completely independent of shared room
+            # content and which rooms happen to be assigned to this device.
+            requested=form.get('room_order',[])
+            if (not isinstance(requested,list) or len(requested)!=len(registry)
+                    or len(set(requested))!=len(requested) or set(requested)!=set(registry)):
+                raise ValueError('Ungültige Raumreihenfolge')
+            target['room_order']=list(requested)
+        elif action=='assignment':
+            # Per-Tufty membership only. A switch must never implicitly save or
+            # overwrite the shared room definition, settings, or another Tufty.
+            if rid not in registry: raise ValueError('Unbekannter Raum')
+            allowed=list(target.get('room_access',[]))
+            if v('room_assigned')=='1' and rid not in allowed: allowed.append(rid)
+            elif v('room_assigned')!='1': allowed=[r for r in allowed if r!=rid]
+            target['room_access']=allowed
+        elif action=='add':
+            area=v('room_area'); name=v('room_name').strip() if not area else known_areas.get(area, '')
+            if not name or len(name)>64: raise ValueError('Raumname erforderlich (max. 64 Zeichen)')
+            if any(r['name'].casefold()==name.casefold() for r in registry.values()): raise ValueError('Raumname bereits vorhanden')
+            if area and area not in known_areas: raise ValueError('Unbekannter HA-Raum')
+            rid=uuid.uuid4().hex; registry[rid]={'name':name,'area':area,'categories':[],'docks':[]}
+        elif action=='save':
+            if rid not in registry: raise ValueError('Unbekannter Raum')
+            old=registry[rid]; name=v('room_name').strip()
+            if not name or len(name)>64: raise ValueError('Raumname erforderlich')
+            if any(k!=rid and r['name'].casefold()==name.casefold() for k,r in registry.items()): raise ValueError('Raumname bereits vorhanden')
+            area=v('room_area'); cats=[]
+            if area and area!=old.get('area') and area not in known_areas: raise ValueError('Unbekannter HA-Raum')
+            previous={e for c in old['categories'] for e in c['entities']}
+            previous_tiles={(a.get('kind'), a.get('entity')) for a in old.get('navigation_items', ())
+                            if isinstance(a, dict)}
+            for i,kind in enumerate(KINDS):
+                # The classic category setup is not edited when using direct tiles.
+                # Keep it intact for users who switch back to the original UI.
+                if v('room_navigation_mode', old.get('navigation_mode','categories')) == 'tiles':
+                    break
+                if v('enable_'+kind)!='1': continue
+                main=v('main_'+kind); extra=form.get('extra_'+kind,[])
+                if not main: raise ValueError('Hauptgerät fehlt: '+kind)
+                entities=list(dict.fromkeys([main]+extra))
+                if len(entities)>40 or any(not valid_entity(kind,e) or e not in known and e not in previous for e in entities): raise ValueError('Ungültige Entität: '+kind)
+                order=int(v('order_'+kind,str(i+1)))
+                if not 1<=order<=len(KINDS): raise ValueError('Ungültige Reihenfolge')
+                cat={'kind':kind,'main':main,'entities':entities}
+                if kind == 'light':
+                    # Colours belong to HA entity IDs, not positional menu slots.
+                    # Only selected devices survive; removed lights lose old metadata.
+                    old_light=next((c for c in old['categories'] if c.get('kind')=='light'), {})
+                    old_devices=old_light.get('entities') or []
+                    colors={}
+                    for j, eid in enumerate(entities):
+                        old_index=old_devices.index(eid) if eid in old_devices else j
+                        fallback=light_color(old_light, eid, old_index)
+                        field='main_color_light' if eid == main else 'color_light_'+eid
+                        chosen=v(field, fallback)
+                        if chosen not in LIGHT_COLOR_VALUES:
+                            raise ValueError('Ungültige Kennfarbe für Leuchte')
+                        colors[eid]=chosen
+                    cat['colors']=colors
+                cats.append((order,i,cat))
+            # Room measurements live independently of the currently selected heating device.
+            # Support old experimental per-climate sensor entries if they exist.
+            legacy_temp=next((c.get('temperature_sensor','') for c in old.get('categories',[]) if c.get('kind')=='climate'),'')
+            temp=v('room_temperature_sensor', old.get('temperature_sensor', legacy_temp))
+            humidity=v('room_humidity_sensor',old.get('humidity_sensor',''))
+            by_id={a.get('entity_id'):a for a in ha_states if isinstance(a,dict)}
+            for sensor,predicate,sensor_label in ((temp,temperature_sensor,'Temperatursensor'),(humidity,humidity_sensor,'Luftfeuchtesensor')):
+                if sensor and not (predicate(sensor,by_id.get(sensor)) or (re.fullmatch(r'sensor\.[a-z0-9_]+', sensor) and sensor == (old.get('temperature_sensor') or legacy_temp if sensor_label=='Temperatursensor' else old.get('humidity_sensor')))):
+                    raise ValueError('Unbekannter '+sensor_label)
+            docks=(list(dict.fromkeys(normalize_uid(x.strip()) for x in v('room_docks').splitlines() if x.strip())) if 'room_docks' in form else list(old.get('docks',[])))
+            if any(u in r.get('docks',[]) for k,r in registry.items() if k!=rid for u in docks): raise ValueError('NFC-Tag bereits zugeordnet')
+            navigation_mode = v('room_navigation_mode', old.get('navigation_mode','categories'))
+            ordered_cats = (list(old['categories']) if navigation_mode == 'tiles'
+                            else [c for _,_,c in sorted(cats)])
+            if navigation_mode not in ('categories', 'tiles'):
+                raise ValueError('Ungültige Hauptnavigation')
+            # A direct tile can point to any *known* HA entity of the chosen
+            # class, not only devices preselected in classic categories.
+            # Previously saved entries remain usable if HA cache is temporarily empty.
+            allowed_items = {(kind, eid) for eid in known for kind in KINDS if valid_entity(kind, eid)}
+            allowed_items.update((kind, eid) for kind,eid in previous_tiles if valid_entity(kind, eid))
+            # Old direct tiles also carried their colours through classic lights.
+            legacy_light = next((c for c in old['categories'] if c['kind']=='light'), {})
+            legacy_colors = legacy_light.get('colors') or {}
+            old_tiles = { (item.get('kind'), item.get('entity')):item for item in old.get('navigation_items', ()) if isinstance(item,dict)}
+            requested_items = form.get('navigation_item', [])
+            if not isinstance(requested_items, list):
+                raise ValueError('Ungültige Kachelliste')
+            chosen_items = []
+            for raw in requested_items:
+                if not isinstance(raw, str) or len(raw) > 110 or '|' not in raw:
+                    raise ValueError('Ungültige Kachel')
+                kind, eid = raw.split('|', 1)
+                pair = (kind, eid)
+                if pair not in allowed_items or pair in chosen_items:
+                    raise ValueError('Kachel doppelt oder Gerät nicht freigegeben')
+                chosen_items.append(pair)
+            if len(chosen_items) > MAX_NAV_ITEMS:
+                raise ValueError('Höchstens %d Kacheln' % MAX_NAV_ITEMS)
+            # Do not discard an old custom arrangement merely by switching back
+            # to the classic layout. However, dropped HA entities may not survive.
+            if not requested_items and navigation_mode != 'tiles':
+                chosen_items = [(a['kind'], a['entity']) for a in old.get('navigation_items', ())
+                                if isinstance(a, dict) and (a.get('kind'), a.get('entity')) in allowed_items][:MAX_NAV_ITEMS]
+            if navigation_mode == 'tiles' and not chosen_items:
+                raise ValueError('Mindestens eine Kachel für die Hauptnavigation auswählen')
+            requested_colors = form.get('navigation_color', [])
+            if requested_colors and (not isinstance(requested_colors, list) or len(requested_colors) != len(requested_items)):
+                raise ValueError('Ungültige Kachelfarben')
+            tile_defs=[]
+            for i,(kind,eid) in enumerate(chosen_items):
+                tile={'kind':kind,'entity':eid}
+                if kind=='light':
+                    old_color=old_tiles.get((kind,eid),{}).get('color') or legacy_colors.get(eid)
+                    default=old_color if old_color in LIGHT_COLOR_VALUES else LIGHT_COLORS[i % len(LIGHT_COLORS)][0]
+                    # When the classic layout is posted, retain previously chosen colours.
+                    provided=requested_colors[i] if requested_colors and i<len(requested_colors) else default
+                    if provided not in LIGHT_COLOR_VALUES: raise ValueError('Ungültige Kachelfarbe')
+                    tile['color']=provided
+                tile_defs.append(tile)
+            registry[rid]={'name':name,'area':area,'categories':ordered_cats,'docks':docks,
+                           'temperature_sensor':temp,'humidity_sensor':humidity,
+                           'navigation_mode':navigation_mode,'navigation_items':tile_defs}
+            if v('room_assignment_present')=='1':
+                allowed=list(target.get('room_access',[]))
+                if v('room_assigned')=='1' and rid not in allowed: allowed.append(rid)
+                elif v('room_assigned')!='1': allowed=[r for r in allowed if r!=rid]
+                target['room_access']=allowed
+        elif action=='remove':
+            if rid not in registry: raise ValueError('Unbekannter Raum')
+            del registry[rid]
+            # Clean up global NFC references to a deleted room, not just
+            # historical per-device maps. This is the single source of truth.
+            if isinstance(doc.get('nfc_room_assignments'),dict):
+                removed_uids={uid for uid,room in doc['nfc_room_assignments'].items() if room==rid}
+                doc['nfc_room_assignments']={uid:room for uid,room in doc['nfc_room_assignments'].items() if room!=rid}
+                if isinstance(doc.get('nfc_tag_music_targets'),dict):
+                    for uid in removed_uids: doc['nfc_tag_music_targets'].pop(uid,None)
+            if isinstance(doc.get('nfc_room_music_targets'),dict):
+                doc['nfc_room_music_targets'].pop(rid,None)
+            for item in [doc]+list(doc.get('badgeware',{}).values()):
+                if 'room_access' in item: item['room_access']=[r for r in item['room_access'] if r!=rid]
+                if 'room_order' in item: item['room_order']=[r for r in item['room_order'] if r!=rid]
+                if 'room_tag_assignments' in item: item['room_tag_assignments']={k:v for k,v in item['room_tag_assignments'].items() if v!=rid}
+        else: raise ValueError('Ungültige Einstellung')
+        atomic_write_json(path,doc,mode=0o600)
+
+def authenticate(path,header):
+    doc=badgeware.load(path)
+    for key,item in badgeware.entries(doc).items():
+        if hmac.compare_digest(str(header or ''),'Bearer '+item['token']):
+            target=doc if key=='legacy' else item
+            if target.get('room_enabled') is not True: break
+            allowed=target.get('room_access',[])
+            registry=rooms(doc)
+            ordered=ordered_room_ids(registry,target.get('room_order',[]))
+            return {rid:registry[rid] for rid in ordered if rid in allowed},badgeware.display_brightness(doc,key)
+    raise PermissionError('disabled')
+
+class HA:
+    def __init__(self,private):
+        cfg=private.get('home_assistant') or {}
+        if not home_assistant_enabled(private) or not cfg.get('url') or not cfg.get('token'): raise ValueError('HA unavailable')
+        self.url=cfg['url'].rstrip('/'); self.token=cfg['token']; self.opener=build_opener(ProxyHandler({}),NoRedirect())
+    def request(self,path,data=None):
+        req=Request(self.url+path,data=None if data is None else json.dumps(data).encode(),headers={'Authorization':'Bearer '+self.token,'Content-Type':'application/json'})
+        with self.opener.open(req,timeout=5) as r:
+            raw=r.read(8*1024*1024+1)
+            if len(raw)>8*1024*1024: raise ValueError('HA response too large')
+        return json.loads(raw)
+    def states(self): return {s['entity_id']:s for s in self.request('/api/states')}
+    def state(self,eid): return self.request('/api/states/'+eid)
+    def service(self,domain,service,data): return self.request('/api/services/'+domain+'/'+service,data)
+
+def num(x): return isinstance(x,(float,int)) and not isinstance(x,bool) and math.isfinite(x)
+
+def model(eid,s):
+    s=s or {}; a=s.get('attributes') or {}; status=s.get('state','unavailable'); domain=eid.split('.')[0]
+    try: features=int(a.get('supported_features',0))
+    except (TypeError,ValueError): features=0
+    out={'id':eid,'name':str(a.get('friendly_name') or eid),'state':status,'available':status not in ('unknown','unavailable'),'value':None,'min':0,'max':100,'step':5,'mode':'toggle','toggle':domain in ('light','fan','switch','humidifier')}
+    if domain=='climate':
+        out.update(mode='value' if features&1 and all(num(a.get(k)) for k in ('temperature','min_temp','max_temp')) else 'readonly', value=a.get('temperature'),min=a.get('min_temp'),max=a.get('max_temp'),step=a.get('target_temp_step') or 0.5,current=a.get('current_temperature'),current_unit=a.get('temperature_unit','°C'),unit=a.get('temperature_unit','°'),toggle=False)
+    elif domain=='light':
+        modes=a.get('supported_color_modes') or []
+        if any(m not in ('onoff','unknown') for m in modes): out.update(mode='value',value=round((a.get('brightness') or 0)*100/255) if status=='on' else 0,step=5)
+    elif domain=='cover':
+        out.update(mode='value' if features&4 and num(a.get('current_position')) else 'cover',value=a.get('current_position'),step=10,open=bool(features&1),close=bool(features&2),stop=bool(features&8),toggle=False)
+    elif domain=='fan' and features&1 and num(a.get('percentage')): out.update(mode='value',value=a['percentage'],step=a.get('percentage_step') or 5)
+    elif domain=='humidifier' and all(num(a.get(k)) for k in ('humidity','min_humidity','max_humidity')): out.update(mode='value',value=a['humidity'],min=a['min_humidity'],max=a['max_humidity'],step=1,current=a.get('current_humidity'))
+    elif domain in ('scene','script'): out.update(mode='activate',toggle=False)
+    if out['mode']=='value' and (not all(num(out.get(k)) for k in ('min','max','step','value')) or out['step']<=0 or out['min']>out['max']): out['mode']='readonly'
+    return out
+
+def command(ha,kind,eid,action,value,expected=None):
+    if not valid_entity(kind,eid): raise ValueError('Invalid entity')
+    s=ha.state(eid); m=model(eid,s); d=eid.split('.')[0]; data={'entity_id':eid}
+    if not m['available']: raise ValueError('Unavailable')
+    if expected is not None and (m['state']!=expected.get('expected_state') or m['value']!=expected.get('expected_value')): raise ValueError('State changed')
+    if action=='set' and m['mode']=='value':
+        if not num(value) or not m['min']<=value<=m['max']: raise ValueError('Out of range')
+        if d=='climate': service='set_temperature'; data['temperature']=value
+        elif d=='light': service='turn_off' if value==0 else 'turn_on'; data.update({'brightness_pct':round(value)} if value else {})
+        elif d=='cover': service='set_cover_position'; data['position']=round(value)
+        elif d=='fan': service='turn_off' if value==0 else 'set_percentage'; data.update({'percentage':round(value)} if value else {})
+        elif d=='humidifier': service='set_humidity'; data['humidity']=round(value)
+        else: raise ValueError('Invalid action')
+    elif action in ('on','off') and m['toggle']: service='turn_'+action
+    elif action in ('open','close','stop') and d=='cover' and m.get(action): service=action+'_cover'
+    elif action=='activate' and m['mode']=='activate': service='turn_on'
+    else: raise ValueError('Unsupported action')
+    ha.service(d,service,data)
+
+def handle(handler,path,method,private):
+    try:
+        registry,brightness=authenticate(path,handler.headers.get('Authorization'))
+        u=urlsplit(handler.path); endpoint=u.path.rsplit('/',1)[-1]; q=parse_qs(u.query); data={}
+        if method=='POST':
+            n=int(handler.headers.get('Content-Length','0'))
+            if not 0<n<=4096: raise ValueError('Invalid body')
+            raw=handler.rfile.read(n)
+            if len(raw)!=n: raise ValueError('Incomplete body')
+            data=json.loads(raw)
+            if not isinstance(data,dict): raise ValueError('Invalid body')
+        if endpoint=='rooms' and method=='GET':
+            doc=badgeware.load(path)
+            item=next((x for x in badgeware.entries(doc).values() if hmac.compare_digest('Bearer '+x['token'],handler.headers.get('Authorization') or '')),None)
+            idle=(item or {}).get('room_idle_seconds',180)
+            if idle not in (0,60,120,180,300,600,900): idle=180
+            return handler.send_json({'rooms':[{'id':k,'name':r['name']} for k,r in registry.items()],'brightness':brightness,
+                                      **badgeware.display_ambient_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
+                                      **badgeware.caselight_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
+                                      'idle_seconds':idle,'keep_awake_charging':(item or {}).get('room_keep_awake_charging',True),
+                                      'passive_docks':(item or {}).get('room_passive_docks',False) is True})
+        if endpoint=='dock' and method=='POST':
+            uid=normalize_uid(data.get('uid',''))
+            from curnt.services.nfc_tags import observe, room_assignments
+            device_key,_=observe(path,handler.headers.get('Authorization'),uid)
+            doc=badgeware.load(path)
+            mapping=room_assignments(doc,device_key,allowed=set(registry))
+            return handler.send_json({'room':mapping.get(uid)})
+        rid=data.get('room') if method=='POST' else (q.get('room') or [''])[0]
+        room=registry.get(rid)
+        if room is None: raise ValueError('Unknown room')
+        if endpoint=='state' and method=='GET' and not room['categories'] and not navigation_items(room) and not room.get('temperature_sensor') and not room.get('humidity_sensor'):
+            return handler.send_json({'name':room['name'],'categories':[],'room_status':room_readings(room,{})})
+        ha=HA(private)
+        if endpoint=='state' and method=='GET':
+            states=ha.states()
+            direct=navigation_items(room)
+            if direct is not None:
+                # Fetch models only for the visible cards, never all historic
+                # classic-category entities during a direct-navigation request.
+                tile_data={(x['kind'],x['entity']):x for x in room.get('navigation_items', ())
+                           if isinstance(x,dict) and 'kind' in x and 'entity' in x}
+                old_light=next((c for c in room['categories'] if c['kind']=='light'), {})
+                result=[]
+                for kind,eid in direct:
+                    device=model(eid,states.get(eid))
+                    if kind=='light':
+                        explicit=tile_data.get((kind,eid),{}).get('color')
+                        device['ui_color']=explicit if explicit in LIGHT_COLOR_VALUES else light_color(old_light,eid)
+                    result.append({'kind':kind,'main':eid,'devices':[device],'slot_id':eid})
+            else:
+                result=[]
+                for cat in room['categories']:
+                    devices=[model(e,states.get(e)) for e in cat['entities']]
+                    if cat['kind']=='light':
+                        for j,d in enumerate(devices):
+                            d['ui_color']=light_color(cat,d['id'],j)
+                    result.append({'kind':cat['kind'],'main':cat['main'],'devices':devices})
+            return handler.send_json({'name':room['name'],'categories':result,
+                                      'navigation_mode':'tiles' if direct is not None else 'categories',
+                                      'room_status':room_readings(room,states)})
+        if endpoint=='command' and method=='POST':
+            kind=data.get('kind'); eid=data.get('entity'); cat=next((c for c in room['categories'] if c['kind']==kind),None)
+            direct = navigation_items(room)
+            authorized = ((kind,eid) in direct if direct is not None
+                          else bool(cat and eid in cat['entities']))
+            if not authorized: raise ValueError('Not allowed')
+            # Re-read authorization just before forwarding a single explicit command.
+            if authenticate(path,handler.headers.get('Authorization'))[0].get(rid)!=room: raise ValueError('Configuration changed')
+            command(ha,kind,eid,data.get('action'),data.get('value'),data); return handler.send_json({'ok':True})
+        raise ValueError('Invalid endpoint')
+    except PermissionError: handler.send_json({'error':'unauthorized_or_disabled'},403)
+    except (ValueError,KeyError,TypeError): handler.send_json({'error':'rejected'},400)
+    except Exception: handler.send_json({'error':'unavailable'},503)

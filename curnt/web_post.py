@@ -1,0 +1,437 @@
+from __future__ import annotations
+
+from curnt import web_setup as _ws
+from curnt.web_context import store_for
+from curnt.web_post_public import handle_public_post
+from curnt.web_post_cluster import handle_cluster_post
+from curnt.web_post_display import handle_display_post
+from curnt.web_post_system import handle_system_post
+
+AUTH_PATH = _ws.AUTH_PATH
+CONFIG_PATH = _ws.CONFIG_PATH
+_first = _ws._first
+read_private = _ws.read_private
+render_login = _ws.render_login
+render_page = _ws.render_page
+read_private = _ws.read_private
+setup_complete = _ws.setup_complete
+urllib = _ws.urllib
+
+PUBLIC_PATHS = {"/setup-restore", "/setup", "/setup-account", "/login"}
+CLUSTER_PATHS = {
+    "/satellite/system-save", "/multi/pairing-window", "/multi/configure-standby",
+    "/multi/handover", "/multi/takeover", "/multi/pair", "/multi/remove", "/multi/maintenance", "/device/maintenance",
+    "/multi/remove-offline-standby", "/multi/retry", "/multi/esp-firmware-upload",
+    "/multi/preflight-standby-replacement", "/multi/replace-standby",
+}
+DISPLAY_PATHS = {
+    "/preview/render", "/quick-mode", "/quick-language", "/modules/import-text",
+    "/modules/import-zip", "/modules/delete", "/modules/toggle", "/modules/configure", "/modules/preview", "/modules/assets-reload",
+}
+SYSTEM_PATHS = {
+    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect", "/logout", "/reload", "/diagnostics/restore", "/diagnostics/reload", "/diagnostics/events-clear",
+    "/test", "/save", "/apply", "/system/reboot", "/system/update-token", "/system/update-check", "/system/update-install", "/lighting/control",
+    "/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/meshcore/options", "/meshcore/send-options", "/meshcore/channel/add", "/meshcore/channel/remove", "/meshcore/chat/delete", "/meshcore/contacts/refresh", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove",
+}
+JSON_POST_PATHS = {
+    "/multi/badgeware/token", "/multi/badgeware/ha-areas",
+    "/preview/render", "/quick-language", "/modules/toggle", "/multi/pair", "/multi/retry", "/lighting/control",
+    "/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove",
+}
+
+SATELLITE_MASTER_ONLY_PATHS = {
+    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect",
+    "/multi/pair", "/multi/remove", "/multi/handover", "/multi/remove-offline-standby",
+    "/multi/preflight-standby-replacement", "/multi/replace-standby",
+    "/preview/render", "/quick-mode", "/quick-language",
+    "/modules/import-text", "/modules/import-zip", "/modules/delete",
+    "/modules/configure", "/modules/preview", "/modules/assets-reload", "/reload", "/system/update-token", "/system/update-check", "/system/update-install",
+}
+
+
+class WebPostMixin:
+    def do_POST(self) -> None:
+        if self.path == '/api/tufty/timer/command':
+            if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
+                self.send_json({'error': 'master_only'}, 403); return
+            from curnt.services.tufty_timer import handle
+            handle(self, CONFIG_PATH.parent / 'tufty_music.json', 'POST'); return
+        if self.path in {"/api/tufty/room/command", "/api/tufty/room/dock"}:
+            if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:
+                self.send_json({"error":"master_only"},403); return
+            from curnt.services.room_control import handle
+            handle(self, CONFIG_PATH.parent / "tufty_music.json", "POST", read_private()); return
+        if self.path in {"/api/tufty/print/prepare","/api/tufty/print/confirm"}:
+            if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:
+                self.send_json({"error":"master_only"},403); return
+            from curnt.services.tufty_print_api import handle
+            handle(self, CONFIG_PATH.parent / "tufty_music.json", "POST", private=read_private()); return
+        if self.path == '/api/tufty/music/command':
+            if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
+                self.send_json({'error': 'master_only'}, 403)
+                return
+            from curnt.services.tufty_music_api import handle_post
+            handle_post(self, read_private())
+            return
+        try:
+            request_url = urllib.parse.urlparse(self.path)
+            self._curnt_request_query = urllib.parse.parse_qs(request_url.query)
+            self.path = request_url.path
+            if self.path in ("/multi/esp-firmware-upload", "/multi/badgeware/timer-audio-upload"):
+                form, self._curnt_upload_files = self.multipart_form()
+            else:
+                form = self.form()
+            # Every full-page form carries its originating UX context. Keep it
+            # on the request so all handlers that call current_page() return to
+            # the place where the action was started instead of guessing from
+            # a POST endpoint or falling back to Start.
+            self._curnt_return_page = _first(form, "return_page", "")
+            self._curnt_edit_module = _first(form, "editing_module_id", "") if self.path == "/save" else ""
+            self._curnt_return_device = ((self._curnt_request_query.get("device") or [""])[0] if self.path == "/save" else "") or _first(form, "current_device_id", "")
+
+            if self.path in PUBLIC_PATHS:
+                handle_public_post(self, form)
+                return
+
+            session = self.session()
+            if not session:
+                self.send_html(render_login("Bitte erneut anmelden."), 401)
+                return
+            self.require_csrf(form, session)
+            from curnt.edition import is_core
+            if is_core():
+                allowed = {'/system/prusalink','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                if self.path not in allowed:
+                    self.send_error(404)
+                    return
+                if self.path == '/save':
+                    from curnt.web_save import parse_scopes
+                    if not set(parse_scopes(_first(form, 'save_scope', ''))).issubset({'system','device'}):
+                        self.send_error(403)
+                        return
+
+            if self.path == '/multi/badgeware/timer-audio-upload':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_json({'error':'master_only'},403);return
+                from curnt.services import badgeware
+                from curnt.services.tufty_timer_sounds import upload
+                key=_first(form,'badgeware_id','')
+                if key not in badgeware.entries(badgeware.load(CONFIG_PATH.parent / 'tufty_music.json')):
+                    self.send_error(404);return
+                filename,contents=(getattr(self,'_curnt_upload_files',{}).get('timer_audio_upload') or ('',b''))
+                upload(CONFIG_PATH.parent,filename,contents)
+                self.action_redirect('Timer-Klangdatei hinzugefügt.',page='applications_timer',device='badgeware-'+key)
+                return
+            if self.path == "/multi/badgeware/ha-areas":
+                if store_for(CONFIG_PATH).local_role() not in {"active", "standalone"}:
+                    self.send_json({"error": "master_only"}, 403); return
+                from curnt.features import home_assistant_enabled
+                private = read_private()
+                if not home_assistant_enabled(private):
+                    self.send_json({"error": "home_assistant_disabled"}, 503); return
+                try:
+                    from curnt.integrations.home_assistant.registry import fetch_area_registry
+                    from curnt.web_setup_cache import save_ha_area_cache
+                    url, token = _ws.credentials(private)
+                    areas = fetch_area_registry(url, token, timeout=6.0)
+                    save_ha_area_cache(areas)
+                    self.send_json({"areas": areas})
+                except Exception:
+                    # Do not expose auth tokens, HA URLs, or exceptions to clients.
+                    self.send_json({"error": "ha_areas_unavailable"}, 503)
+                return
+            if self.path == "/system/prusalink":
+                if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:
+                    self.send_json({"error":"master_only"},403); return
+                from curnt.services.tufty_print_api import configure
+                configure(CONFIG_PATH.parent / "tufty_music.json", None, form)
+                self.action_redirect("PrusaLink gespeichert.", page="system"); return
+            if self.path in {"/multi/badgeware/add", "/multi/badgeware/remove", "/multi/badgeware/token", "/multi/badgeware/app-package", "/multi/badgeware/application", "/multi/badgeware/device"}:
+                from curnt.services import badgeware
+                store = store_for(CONFIG_PATH)
+                if store.local_role() not in {"active", "standalone"}:
+                    self.send_json({"error": "master_only"}, 403)
+                    return
+                path = CONFIG_PATH.parent / "tufty_music.json"
+                key = _first(form, "badgeware_id", "")
+                if self.path.endswith("/token"):
+                    item = badgeware.entries(badgeware.load(path)).get(key)
+                    self.send_json({"token": item["token"]} if item else {"error": "not_found"}, 200 if item else 404)
+                elif self.path.endswith("/app-package"):
+                    from curnt.services.tufty_download import archive_for_device
+                    self._curnt_return_page = "device"
+                    self._curnt_return_device = "badgeware-" + key
+                    archive = archive_for_device(path, key)
+                    self.send_zip(archive, "CURNT-Tufty-Apps.zip")
+                    return
+                elif self.path.endswith("/add"):
+                    key = badgeware.add(path, _first(form, "badgeware_name", ""))
+                    self.action_redirect("Badgeware-Gerät hinzugefügt.", page="device", device="badgeware-" + key)
+                elif self.path.endswith("/device"):
+                    self._curnt_return_page = "device"
+                    self._curnt_return_device = "badgeware-" + key
+                    if "device_visual_settings" in form:
+                        badgeware.configure_visuals(path,key,int(_first(form,"display_brightness","")),
+                                                   _first(form,"caselights_enabled","")=="1",
+                                                   int(_first(form,"caselights_brightness","")),
+                                                   _first(form,"display_auto_brightness","")=="1",
+                                                   int(_first(form,"display_brightness_min","10")),
+                                                   int(_first(form,"display_brightness_max","100")),
+                                                   _first(form,"nfc_reader_enabled","")=="1")
+                    elif "display_settings" in form and "caselights_settings" not in form:
+                        badgeware.configure_display(path, key, int(_first(form, "display_brightness", "")))
+                    elif "caselights_settings" in form and "display_settings" not in form:
+                        badgeware.configure_lights(path, key, _first(form, "caselights_enabled", "") == "1", int(_first(form, "caselights_brightness", "12")))
+                    else:
+                        raise ValueError("Ungültige Geräteeinstellung.")
+                    self.action_redirect("Geräteeinstellungen gespeichert.", page="device", device="badgeware-" + key)
+                elif self.path.endswith("/application"):
+                    self._curnt_return_page = "applications_timer" if "timer_settings" in form else "applications_room" if "room_settings" in form else "applications_print" if "print_settings" in form else "applications"
+                    self._curnt_return_device = "badgeware-" + key
+                    doc = badgeware.load(path)
+                    item = badgeware.entries(doc).get(key)
+                    if item is None:
+                        raise ValueError("Badgeware-Gerät nicht gefunden.")
+                    cfg = {**doc, **item}
+                    docks = cfg.get("docks") or {}
+                    if "dock_mappings" in form:
+                        docks = {}
+                        for line in _first(form, "dock_mappings", "").splitlines():
+                            if not line.strip():
+                                continue
+                            uid, sep, target = line.partition("=")
+                            if not sep or uid.strip() in docks:
+                                raise ValueError("Ungültige Dock-Zuordnung.")
+                            docks[uid.strip()] = target.strip()
+                    if "timer_settings" in form:
+                        from curnt.services.tufty_timer import configure
+                        configure(path, key, form)
+                    elif "room_settings" in form:
+                        from curnt.services.room_control import configure
+                        configure(path,key,form,ha_states=(() if _first(form, 'room_settings', '')=='order' else _ws.load_ha_entity_cache()[0]))
+                    elif "print_settings" in form:
+                        from curnt.services.tufty_print_api import configure
+                        configure(path,key,form,ha_states=_ws.load_ha_entity_cache()[0])
+                    elif "music_dock_settings" in form:
+                        from curnt.services.nfc_tags import configure_music
+                        configure_music(path,key,form)
+                    elif "music_all_settings" in form:
+                        from curnt.services.tufty_library import CATEGORIES
+                        active_music = item.get('application') == 'curnt_music'
+                        badgeware.configure_music_page(
+                            path, key,
+                            provider=_first(form,'music_provider',''),
+                            entity_id=_first(form,'music_entity',''),
+                            private=read_private(),
+                            mode=_first(form,'display_mode','') if active_music else None,
+                            categories=[x for x in CATEGORIES if _first(form,'media_'+x,'')=='1'] if active_music else None,
+                            sorting={x:_first(form,'sort_'+x,'') for x in CATEGORIES if 'sort_'+x in form} if active_music else None,
+                            podcast=_first(form,'podcast_mode','') if 'podcast_mode' in form else None,
+                            insert=_first(form,'dock_insert_action',cfg.get('dock_insert_action','transfer')) if 'dock_mappings' in form else None,
+                            remove=_first(form,'dock_remove_action',cfg.get('dock_remove_action','continue')) if 'dock_mappings' in form else None,
+                            docks=docks if 'dock_mappings' in form else None,
+                        )
+                    elif "music_provider_settings" in form:
+                        badgeware.configure_provider(path,key,_first(form,"music_provider",""),_first(form,"music_entity",""),read_private())
+                    elif "media_settings" in form:
+                        from curnt.services.tufty_library import CATEGORIES
+                        badgeware.configure_media(path, key, [x for x in CATEGORIES if _first(form, "media_"+x, "") == "1"], sorting={x:_first(form,"sort_"+x,"") for x in CATEGORIES if "sort_"+x in form}, podcast=_first(form,"podcast_mode","") if "podcast_mode" in form else None)
+                    elif "display_mode_settings" in form:
+                        badgeware.configure_display_mode(path, key, _first(form, "display_mode", ""))
+                    elif "display_settings" in form:
+                        badgeware.configure_display(path, key, int(_first(form, "display_brightness", "")), mode=_first(form, "display_mode", "") if "display_mode" in form else None)
+                    elif "caselights_settings" in form:
+                        badgeware.configure_lights(path, key, _first(form, "caselights_enabled", "") == "1", int(_first(form, "caselights_brightness", "12")))
+                    elif "dock_mappings" not in form and "dock_insert_action" not in form and "dock_remove_action" not in form:
+                        badgeware.configure_application(path, key)
+                    else:
+                        badgeware.configure_application(path, key, insert=_first(form, "dock_insert_action", cfg.get("dock_insert_action", "transfer")), remove=_first(form, "dock_remove_action", cfg.get("dock_remove_action", "continue")), docks=docks)
+                    if _first(form,"room_settings","") in ("assignment", "order") and self.headers.get("X-CURNT-Partial")=="1":
+                        self.send_response(204)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return
+                    # A precise, transient result message instead of the ambiguous
+                    # "Anwendung gespeichert". No persistence or API change.
+                    if "timer_settings" in form:
+                        feedback = "Timer-Konfiguration gespeichert."
+                    elif "room_settings" in form:
+                        scope = _first(form, "room_settings", "")
+                        room_name = _first(form, "room_name", "").strip()
+                        if scope == "save":
+                            feedback = f"Raum „{room_name}“ gespeichert."
+                        elif scope == "add":
+                            feedback = "Raum hinzugefügt."
+                        elif scope == "remove":
+                            feedback = "Raum entfernt."
+                        elif scope == "settings":
+                            feedback = "ROOM CONTROL-Einstellungen gespeichert."
+                        elif scope == "order":
+                            feedback = "Raumreihenfolge gespeichert."
+                        else:
+                            feedback = "Raumzuordnung gespeichert."
+                    elif "print_settings" in form:
+                        feedback = "PRINT MONITOR-Einstellungen gespeichert."
+                    elif "music_dock_settings" in form:
+                        feedback = "MUSIC REMOTE-NFC-Zuordnungen gespeichert."
+                    elif "music_all_settings" in form:
+                        feedback = "MUSIC REMOTE-Konfiguration gespeichert."
+                    elif "music_provider_settings" in form:
+                        feedback = "Musikquelle gespeichert."
+                    elif "media_settings" in form:
+                        feedback = "Medienauswahl gespeichert."
+                    elif "display_mode_settings" in form:
+                        feedback = "Player-Layout gespeichert."
+                    elif "dock_mappings" in form or "dock_insert_action" in form or "dock_remove_action" in form:
+                        feedback = "NFC-Einstellungen gespeichert."
+                    else:
+                        feedback = "MUSIC REMOTE-Einstellungen gespeichert."
+                    self.action_redirect(feedback, page=self._curnt_return_page, device="badgeware-" + key)
+                else:
+                    badgeware.remove(path, key)
+                    self.action_redirect("Badgeware-Gerät entfernt.", page="multi")
+                return
+
+            satellite_role = store_for(CONFIG_PATH).local_role() in {"satellite", "standby"}
+            if satellite_role and self.path in SATELLITE_MASTER_ONLY_PATHS:
+                self.send_html(self.current_page("Diese Funktion wird zentral am Master verwaltet.", active_page="system"), 403)
+                return
+
+            if self.path == '/api/developer/spotify/playlists':
+                from curnt.web_developer import allowed
+                if not allowed(store_for(CONFIG_PATH).local_role()):
+                    self.send_json({'error': 'master_only'}, 403)
+                    return
+                from curnt.services.spotify_developer import fetch_playlists
+                payload, status = fetch_playlists(CONFIG_PATH.parent)
+                self.send_json(payload, status)
+                return
+
+            if self.path == '/device-nav/configure':
+                from curnt.device_start_preferences import configure
+                from curnt.device_start_web import available_from_html, preference_path
+                from curnt.web_context import device_context
+                device_id = _first(form, 'device', '')
+                try:
+                    selected, _ = device_context(CONFIG_PATH, read_private(), device_id)
+                except KeyError:
+                    self.send_error(404)
+                    return
+                if selected.device_id != device_id:
+                    self.send_error(400)
+                    return
+                document = self.current_page(active_page='device', current_device_id=device_id)
+                available = available_from_html(document)
+                if not configure(preference_path(CONFIG_PATH), device_id,
+                                 _first(form, 'mode', ''), _first(form, 'fixed', ''), available):
+                    self.send_error(400)
+                    return
+                self.redirect('/?page=device&device=' + urllib.parse.quote(device_id, safe=''))
+                return
+            if self.path == '/device-nav/select':
+                from curnt.device_start_preferences import record_selection
+                from curnt.device_start_web import available_from_html, destination, preference_path
+                from curnt.web_context import device_context
+                device_id = _first(form, 'device', '')
+                page = _first(form, 'page', '')
+                if device_id.startswith('badgeware-'):
+                    from curnt import web_badgeware
+                    key = device_id[len('badgeware-'):]
+                    if key not in web_badgeware.items(CONFIG_PATH.parent / 'tufty_music.json'):
+                        self.send_error(404); return
+                    if page not in {'device','applications','applications_print','applications_room','applications_timer'}:
+                        self.send_error(400); return
+                    self.redirect(web_badgeware.url(key,page))
+                    return
+                try:
+                    selected, _ = device_context(CONFIG_PATH, read_private(), device_id)
+                except KeyError:
+                    self.send_error(404)
+                    return
+                if selected.device_id != device_id:
+                    self.send_error(400)
+                    return
+                document = self.current_page(active_page='device', current_device_id=device_id)
+                available = available_from_html(document)
+                if not record_selection(preference_path(CONFIG_PATH), device_id, page, available):
+                    self.send_error(400)
+                    return
+                self.redirect(destination(device_id, page))
+                return
+            if self.path in CLUSTER_PATHS:
+                handle_cluster_post(self, form, session)
+                return
+            if self.path in DISPLAY_PATHS:
+                handle_display_post(self, form, session)
+                return
+            if self.path == '/system/spotify/start':
+                from curnt.services.spotify_oauth_setup import begin
+                self.redirect(begin(self.session_id(), _first(form, 'spotify_client_id', ''), _first(form, 'spotify_redirect_uri', '')))
+                return
+            if self.path == '/system/spotify/complete':
+                from curnt.services.spotify_oauth_setup import complete_from_redirect
+                complete_from_redirect(self.session_id(), _first(form, 'spotify_callback_url', ''))
+                self.redirect('/?page=system')
+                return
+            if self.path == '/system/spotify/devices':
+                from curnt.services.spotify_runtime import request_devices
+                from curnt.services.spotify_direct import authorized_client_id
+                if not authorized_client_id():
+                    self.send_error(409)
+                    return
+                request_devices(CONFIG_PATH.parent)
+                self.send_html(self.current_page('Spotify-Geräteliste wird bei der nächsten regulären Abfrage aktualisiert.', active_page='system'))
+                return
+            if self.path == '/system/spotify/test':
+                from curnt.services.spotify_oauth_setup import status
+                from curnt.services.spotify_direct import authorized_client_id
+                client_id = authorized_client_id()
+                result = status(client_id) if client_id else {'connected': False}
+                message = 'Spotify-Verbindung erfolgreich.' if result['connected'] else 'Spotify-Verbindung nicht verfügbar. Autorisierung und Netzverbindung prüfen.'
+                self.send_html(self.current_page(message, active_page='system'))
+                return
+            if self.path == '/system/spotify/disconnect':
+                from curnt.services.spotify_direct import disconnect
+                from curnt.services.spotify_oauth_setup import PENDING
+                PENDING.pop(self.session_id(), None)
+                disconnect()
+                self.redirect('/?page=system')
+                return
+            if self.path in SYSTEM_PATHS:
+                handle_system_post(self, form, session)
+                return
+            self.send_error(404)
+        except Exception as error:
+            import logging
+            logging.getLogger(__name__).exception("Webaktion %s fehlgeschlagen", self.path)
+            try:
+                from curnt.diagnostic_events import record_event
+                record_event(severity="error", component="web", message=f"Webaktion {self.path} fehlgeschlagen.", details=str(error))
+            except Exception:
+                pass
+            session = self.session()
+            if not AUTH_PATH.exists():
+                self.send_html("Webzugang fehlt. Bitte die Konsolen-Ersteinrichtung ausführen.", 503)
+            elif not session:
+                self.send_html(render_login(str(error)), 400)
+            else:
+                message = str(error).strip() or "Die Aktion ist fehlgeschlagen."
+                if self.path in JSON_POST_PATHS:
+                    self.send_json({"ok": False, "error": message[:500]}, 400)
+                else:
+                    # Full-page mutations use one PRG error path as well. This
+                    # keeps the user in the originating context and prevents a
+                    # validation/hardware error from throwing them onto a
+                    # separate technical error page.
+                    try:
+                        self.action_redirect("Aktion fehlgeschlagen: " + message, kind="error")
+                    except Exception:
+                        import html
+                        escaped = html.escape(message)
+                        self.send_html(
+                            "<!doctype html><html lang='de'><head><meta charset='utf-8'><title>CURNT</title></head>"
+                            "<body style='font-family:system-ui,sans-serif;max-width:760px;margin:8vh auto;padding:24px'>"
+                            "<h1>CURNT.</h1><h2>Aktion fehlgeschlagen</h2><p>" + escaped + "</p>"
+                            "<p><a href='/'>Zurück zur Oberfläche</a></p></body></html>",
+                            400,
+                        )

@@ -1,0 +1,47 @@
+# Private data
+/private/
+/config.toml
+.env
+.env.*
+*.token
+*.secret
+*.key
+*.pem
+
+# Runtime
+/cache/
+/venv/
+/.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+
+# Tools and local files
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.bak
+*.backup
+*~
+
+# Generated release archives and unusual runtime artifacts
+*.tar
+*.tar.gz
+*.tgz
+.lgd-*
+private/web_auth.toml
+/private/modules/
+*.module.zip
+
+# Local Tufty and installed master credentials / generated files
+secrets.py
+/private/
+/preview/
+/logs/
+/assets/fonts/*.ttf
+/assets/fonts/*.otf
+/waveshare_epd/

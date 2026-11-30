@@ -1,0 +1,9 @@
+[Unit]
+Description=CURNT Stable-Update installieren
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/curnt/venv/bin/python /opt/curnt/scripts/apply_master_update.py

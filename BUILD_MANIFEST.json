@@ -1,0 +1,27 @@
+{
+  "version": "0.7.1",
+  "edition": "core",
+  "source_sha256": "60a0815ff7459a2cdb402c14f7a5fa8bbd5304cb2407749e4c2a6009f2f13d0d",
+  "exclusions": [
+    "audit",
+    "curnt/app.py",
+    "curnt/app_events.py",
+    "curnt/app_rendering.py",
+    "curnt/app_runtime.py",
+    "curnt/boot_splash.py",
+    "curnt/drivers",
+    "curnt/satellite_runtime.py",
+    "docs",
+    "examples",
+    "firmware",
+    "flow_browser_fixture.html",
+    "systemd/curnt-bluetooth-prepare.service",
+    "systemd/curnt-lighting.service",
+    "systemd/curnt-multi-node.service",
+    "systemd/curnt-satellite-update.path",
+    "systemd/curnt-satellite-update.service",
+    "systemd/curnt-splash.service",
+    "tests",
+    "root-level historical Markdown files"
+  ]
+}

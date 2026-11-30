@@ -1,0 +1,9 @@
+[Unit]
+Description=CURNT Systemneustart überwachen
+
+[Path]
+PathExists=/opt/curnt/private/reboot_request
+Unit=curnt-reboot.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=CURNT Master-Update überwachen
+
+[Path]
+PathExists=/opt/curnt/private/update_request
+Unit=curnt-update.service
+
+[Install]
+WantedBy=multi-user.target

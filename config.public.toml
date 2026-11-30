@@ -1,0 +1,156 @@
+config_version = 6
+schema_generation = 2
+
+# Ausschließlich unkritische Programmparameter.
+# Sämtliche privaten Werte liegen nur unter /opt/curnt/private/config.toml.
+
+[display]
+# HAT/Adapter und Panel werden getrennt gewählt.
+adapter = "waveshare_universal_raw_panel_hat"
+hat_revision = "2.3"
+panel = "waveshare_7in5_v2"
+orientation = "portrait"
+night_start = "00:00"
+night_end = "00:00"
+night_text = "Ich schlafe."
+leds_disabled_in_night_mode = false
+
+refresh_interval_seconds = 300
+preview_directory = "/opt/curnt/cache"
+
+[typography]
+# Branding/large display typography remains Sora; body/small roles stay optimized separately.
+regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+medium = "/opt/curnt/assets/fonts/Sora-Medium.ttf"
+semibold = "/opt/curnt/assets/fonts/Sora-SemiBold.ttf"
+extrabold = "/opt/curnt/assets/fonts/Sora-ExtraBold.ttf"
+small_regular = "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"
+small_bold = "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"
+fallback_regular = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+fallback_bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+[display_design]
+# overview = informationsreicher Standardmodus
+# curnt = typografischer Single-Focus-Modus
+mode = "overview"
+
+[curnt_mode]
+wind_threshold_kmh = 50
+relevance_rain = true
+relevance_wind = true
+left_action = ""
+right_action = ""
+default_refresh_triggers = ["visible_content"]
+
+[system]
+daily_reboot_enabled = true
+
+[backlight]
+# none = keine Beleuchtung, cob = statisch dimmbar, ws2812 = RGB, sk6812 = RGBW/RGBWW
+type = "cob"
+gpio = 13
+frequency_hz = 2000
+logical_brightness = 40
+report_brightness = 40
+# Optional: als niedrig priorisiertes weißes Grundlicht in Home Assistant bereitstellen (MQTT erforderlich).
+expose_to_home_assistant = false
+minimum_pwm_percent = 30
+notification_pulse_seconds = 20
+# Nur für adressierbare LEDs; beim COB-Profil ohne Wirkung.
+led_count = 60
+pixel_order = "RGBWW"
+baseline_led_pattern = "all"
+
+
+[notifications]
+duration_minutes = 10
+printer_finished = true
+warnings = true
+
+[logging]
+level = "INFO"
+file = "/opt/curnt/cache/curnt.log"
+
+# Gemeinsame Modulparameter. Private Entitäten und inhaltliche Regeln
+# bleiben weiterhin ausschließlich in private/config.toml.
+[modules.public_transport]
+enabled = true
+visibility_seconds = 30
+
+[modules.warnings]
+enabled = true
+visibility_seconds = 600
+interrupts = true
+interruptible = false
+resume_after_interrupt = true
+
+[modules.printer]
+enabled = true
+visibility_seconds = 30
+refresh_minutes = 3
+refresh_triggers = []
+interrupts = true
+interruptible = true
+resume_after_interrupt = true
+
+[modules.football]
+enabled = true
+visibility_seconds = 30
+
+[printer]
+display_name = "3D-Drucker"
+
+[modules.weather]
+enabled = true
+visibility_seconds = 30
+
+[ventilation]
+enabled = true
+minimum_temperature_difference = 1.0
+maximum_wind_speed = 50.0
+maximum_rain_probability = 70.0
+forecast_hours = 36
+
+
+# Kapazitive Hardwareeingaben. GPIO wird bewusst nicht öffentlich vorbelegt,
+# da er vom Display-HAT und der gewählten Beleuchtung abhängt.
+[input]
+enabled = false
+touch_sensors = []
+
+# Beispiel ausschließlich für die private Konfiguration:
+# [[input.touch_sensors]]
+# id = "main_touch"
+# type = "ttp223"
+# enabled = true
+# gpio = 22
+# active_state = "high"
+# debounce_ms = 80
+# double_tap_ms = 450
+# hold_enabled = true
+# hold_ms = 1500
+# hold_feedback_ms = 1000
+#
+# [input.touch_sensors.actions]
+# single_tap = "context_action"
+# double_tap = "show_wifi_qr"
+# hold = "show_wifi_qr"
+#
+# [input.touch_sensors.feedback]
+# enabled = true
+# duration_ms = 300
+
+[modules.spotify]
+enabled = false
+visibility_seconds = 30
+refresh_minutes = 5
+refresh_triggers = ["track"]
+
+[nerd_mode]
+# Verstecktes Easter Egg. Wird in der Weboberfläche nur bei WS2812/SK6812 angeboten.
+enabled = false
+duration_seconds = 300
+
+[multi]
+# Satellite zeigt nach längerem Master-Ausfall einmalig einen lokalen Systemhinweis.

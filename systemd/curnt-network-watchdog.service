@@ -1,0 +1,23 @@
+[Unit]
+Description=CURNT runtime WLAN watchdog
+After=NetworkManager.service curnt-network-recovery.service
+Wants=NetworkManager.service
+ConditionFileIsExecutable=/usr/bin/nmcli
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/curnt
+Environment=PYTHONPATH=/opt/curnt
+ExecStart=/opt/curnt/venv/bin/python -m curnt.network_watchdog
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/curnt/private
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+# CURNT Tufty HUB — 0.7.1
+
+Requires Pimoroni Badgeware 3.1.1. On the master, add a separate device for each Tufty, enable/configure apps and download `curnt_shared_config.py` from its Device page. Double-press RESET while connected via USB, extract this ZIP to the drive root and copy the device-specific config. Preserve existing `secrets.py` and `curnt_shared_config.py` during updates. The ZIP's blank template is not your device configuration. Eject safely and launch CURNT HUB for the complete four-app cycle, or launch individual apps. HOME or A+C held together for 1.5 seconds switches apps in the Hub. Normal long presses take 2 seconds. For English/German set LANGUAGE to "en"/"de" in the shared config and restart the app.
+
+Music: A/B/C previous/play-pause/next, Up/Down library, hold A/B/C repeat/transfer/shuffle, hold Up/Down volume. Room: A/C category, B next room or confirm, Up/Down change device setting; hold A room list, B device list, Up/Down fine control if available. Print: A or Up/Down printer, B actions, C preview; confirm sensitive actions separately with B. Timer: A/C presets, Up/Down manual time ±30 s, B start/stop/acknowledge/reset, hold B to restart completed timer.
+
+Enable NFC reader under Device and regenerate config. PN532 must use I²C. Central tag mapping under System → NFC tags. Timer selects speaker at start. Audio and provider functionality require physical testing. Font and icon rights: see LICENSE, ICON-LICENSE.txt and licenses/Sora-OFL.txt.

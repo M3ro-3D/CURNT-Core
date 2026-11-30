@@ -1,0 +1,26 @@
+[Unit]
+Description=CURNT headless WLAN recovery
+After=NetworkManager.service
+Wants=NetworkManager.service
+ConditionPathExists=/sys/class/net/wlan0
+ConditionFileIsExecutable=/usr/bin/nmcli
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/curnt
+Environment=PYTHONPATH=/opt/curnt
+Environment=CURNT_PUBLIC_CONFIG=/opt/curnt/config.public.toml
+Environment=CURNT_PRIVATE_CONFIG=/opt/curnt/private/config.toml
+ExecStart=/opt/curnt/venv/bin/python -m curnt.network_recovery
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/NetworkManager/system-connections /var/lib/curnt/network-recovery /opt/curnt/private
+
+[Install]
+WantedBy=multi-user.target

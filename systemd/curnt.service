@@ -1,0 +1,32 @@
+[Unit]
+Description=CURNT Core Edition
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/curnt/private/config.toml
+ConditionPathExists=/opt/curnt/private/setup_complete
+
+[Service]
+Type=simple
+User=curnt
+Group=curnt
+WorkingDirectory=/opt/curnt/cache
+Environment=PYTHONPATH=/opt/curnt
+Environment=PYTHONUNBUFFERED=1
+Environment=CURNT_PUBLIC_CONFIG=/opt/curnt/config.public.toml
+Environment=CURNT_PRIVATE_CONFIG=/opt/curnt/private/config.toml
+ExecStartPre=/bin/rm -f /opt/curnt/private/restart_required /opt/curnt/private/apply_request
+ExecStart=/opt/curnt/venv/bin/python -m curnt.main
+Restart=always
+RestartSec=15
+OOMScoreAdjust=500
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RuntimeDirectory=curnt-spotify-debug
+RuntimeDirectoryMode=0700
+ReadWritePaths=/run/curnt-spotify /opt/curnt/private /opt/curnt/cache /opt/curnt/preview /opt/curnt/logs
+
+[Install]
+WantedBy=multi-user.target

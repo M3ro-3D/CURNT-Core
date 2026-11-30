@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="330" viewBox="0 0 560 330" role="img" font-family="Arial,sans-serif">
+<title>TIMER — schematic front controls</title>
+<rect width="560" height="330" fill="#fff"/>
+<g fill="none" stroke="#34424d" stroke-width="2.2" stroke-linejoin="round"><rect x="55" y="19" width="450" height="286" rx="20"/><rect x="76" y="39" width="340" height="225" rx="5"/><rect x="88" y="51" width="316" height="201" rx="2"/><rect x="429" y="92" width="60" height="47" rx="8"/><rect x="429" y="153" width="60" height="47" rx="8"/><path d="M449 119l10-10 10 10M449 173l10 10 10-10"/>
+<rect x="108" y="273" width="48" height="23" rx="7"/>
+<rect x="222" y="273" width="48" height="23" rx="7"/>
+<rect x="336" y="273" width="48" height="23" rx="7"/>
+</g>
+<text x="246" y="76" font-size="15" fill="#d56a24" text-anchor="middle">TIMER</text>
+<path d="M99 85h294" stroke="#a3abb0"/>
+<text x="246" y="129" font-size="18" fill="#26323d" text-anchor="middle">Manual</text>
+<text x="246" y="177" font-size="29" fill="#26323d" text-anchor="middle">05:00</text>
+<text x="132" y="240" font-size="13" fill="#26323d" text-anchor="middle">&lt;</text>
+<text x="246" y="240" font-size="13" fill="#26323d" text-anchor="middle">Start</text>
+<text x="360" y="240" font-size="13" fill="#26323d" text-anchor="middle">&gt;</text>
+<text x="132" y="289" font-size="13" fill="#26323d" text-anchor="middle">A</text>
+<text x="246" y="289" font-size="13" fill="#26323d" text-anchor="middle">B</text>
+<text x="360" y="289" font-size="13" fill="#26323d" text-anchor="middle">C</text>
+<text x="459" y="81" font-size="12" fill="#26323d" text-anchor="middle">UP</text>
+<text x="459" y="216" font-size="12" fill="#26323d" text-anchor="middle">DOWN</text>
+</svg>

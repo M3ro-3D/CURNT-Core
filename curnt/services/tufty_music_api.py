@@ -1,0 +1,509 @@
+"""Tufty music API: isolated from CURNT presentation/Spotify modules.
+
+Disabled until explicitly configured. Dedicated bearer secret; never expose HA token.
+"""
+from __future__ import annotations
+import hmac
+import json
+import re
+import logging
+import time
+from datetime import datetime
+import urllib.request
+from urllib.error import HTTPError
+from http.client import HTTPException
+from pathlib import Path
+from curnt.models import EntityState
+from curnt.services.tufty_music_bridge import MusicBridge
+from curnt.services.tufty_dock import dock_action, normalize_uid
+
+from curnt.services.spotify_direct import PRIVATE_DIR, SpotifyDirect
+SETTINGS = PRIVATE_DIR / 'tufty_music.json'
+# Runtime-only desired dock target, scoped to device and provider/HA entity.
+_DOCK_TARGETS = {}
+
+def dock_key(config):
+    provider = config.get('provider','home_assistant')
+    return (config.get('token'), provider, config.get('entity_id') if provider == 'home_assistant' else None)
+LOG = logging.getLogger(__name__)
+
+
+def settings(path=None):
+    try:
+        doc=json.loads(Path(SETTINGS if path is None else path).read_text(encoding='utf-8'))
+        if not isinstance(doc,dict): return {}
+        return doc
+    except (OSError, ValueError): return {}
+
+
+def authorize(header, config):
+    token=config.get('token','')
+    return isinstance(token,str) and len(token)>=32 and hmac.compare_digest(str(header or ''), 'Bearer '+token)
+
+
+def authenticated_config(header, config):
+    # Existing single-device configuration remains valid. New devices have
+    # independently revocable tokens and share only master-owned settings.
+    from curnt.services.badgeware import entries, display_brightness, display_ambient_settings, display_mode, media_categories, media_sort, podcast_mode
+    for key, item in entries(config).items():
+        if item.get('application', 'curnt_music') == 'curnt_music' and authorize(header, item):
+            from curnt.services.nfc_tags import music_docks
+            # Once the master owns room assignments, no app-level UID map is authoritative.
+            docks = music_docks(config) if isinstance(config.get('nfc_room_assignments'),dict) else item.get('docks',{})
+            return {**(config if key == 'legacy' else {}), **item, 'docks':docks, 'display_brightness':display_brightness(config, key), **display_ambient_settings(config,key), 'display_mode':display_mode(config,key), 'media_categories':media_categories(config,key), 'media_sort':media_sort(config,key), 'podcast_mode':podcast_mode(config,key), 'caselights_enabled':item.get('caselights_enabled',config.get('caselights_enabled',False) if item.get('token')==config.get('token') else False), 'caselights_brightness':item.get('caselights_brightness',config.get('caselights_brightness',12) if item.get('token')==config.get('token') else 12)}
+    return None
+
+
+class HAReader:
+    def __init__(self, url, token):
+        self.base_url=url.rstrip('/')
+        self.token=token
+    def get(self, entity_id):
+        if not re.fullmatch(r'media_player\.[a-z0-9_]+',entity_id): raise ValueError('Invalid media entity')
+        req=urllib.request.Request(self.base_url+'/api/states/'+entity_id,
+            headers={'Authorization':'Bearer '+self.token})
+        with urllib.request.urlopen(req,timeout=5) as response:
+            return EntityState.from_ha(json.load(response))
+
+
+class TuftySpotifyProvider(SpotifyDirect):
+    def _api(self, path, method='GET', data=None):
+        from curnt.services.spotify_runtime import read_snapshot
+        reason = read_snapshot(self.token_path.parent).get('reason')
+        # Do not circumvent a known master-poller cooldown via Tufty commands.
+        if reason in ('rate_limited', 'quota_exceeded'):
+            raise RuntimeError('Spotify temporarily unavailable: ' + reason)
+        return super()._api(path, method, data)
+
+    def _notify(self, result):
+        from curnt.services.spotify_runtime import request_playback
+        try:
+            request_playback(self.token_path.parent)
+        except (OSError, RuntimeError):
+            LOG.warning('Spotify command accepted but immediate state refresh could not be requested')
+        return result
+
+    def command(self, action, value=None, **target):
+        return self._notify(super().command(action, value, **target))
+
+    def play_media(self, media_id, media_type):
+        return self._notify(super().play_media(media_id, media_type))
+
+    def play_media_on_source(self, media_id, media_type, source):
+        # Single targeted playback command; no transfer of the old playlist.
+        from urllib.parse import urlencode
+        from curnt.services.tufty_library import playback_body
+        body = playback_body(media_id, media_type)
+        device_id = self._device_id(source)
+        self._api('/me/player/play?' + urlencode({'device_id': device_id}), 'PUT', body)
+        return self._notify({'accepted': True, 'confirmed': False})
+
+
+def bridge(config, private):
+    if config.get('provider', 'home_assistant') == 'spotify_direct':
+        return TuftySpotifyProvider()
+    if config.get('provider', 'home_assistant') != 'home_assistant':
+        raise ValueError('Unknown music provider')
+    ha=private.get('home_assistant') or {}
+    if not ha.get('url') or not ha.get('token'):
+        raise RuntimeError('Home Assistant not configured')
+    return MusicBridge(HAReader(ha['url'],ha['token']),config.get('entity_id',''))
+
+
+def native_state(private_dir=None):
+    from curnt.services.spotify_runtime import read_snapshot
+    snapshot = read_snapshot(private_dir)
+    entity = snapshot.get('entity')
+    if snapshot.get('reason') != 'ok' or not entity:
+        raise RuntimeError('Spotify state unavailable: ' + snapshot.get('reason', 'waiting'))
+    # Reuse the existing media-state contract, not a second Spotify request.
+    live = EntityState(**entity)
+    saved = snapshot.get('episode_resume')
+    # Fallback is explicitly flagged, never presented as active playback.
+    resume = isinstance(saved, dict) and live.state == 'idle'
+    player = EntityState(**saved) if resume else live
+    a = player.attributes
+    updated = a.get('media_position_updated_at')
+    try:
+        stamp = datetime.fromisoformat(updated.replace('Z', '+00:00')).timestamp()
+    except (AttributeError, ValueError, OverflowError):
+        stamp = None
+    return {**{key:live.attributes.get(key) for key in ('shuffle','repeat','volume','can_shuffle','can_repeat','can_volume')},
+            'device_id':live.attributes.get('device_id'),
+            'title':a.get('media_title',''), 'artist':a.get('media_artist',''),
+            'album':a.get('media_album_name',''), 'source':a.get('source',''),
+            'playing':not resume and player.state == 'playing', 'track_id':a.get('media_content_id',''),
+            'resume_available':resume,
+            'content_url':a.get('spotify_content_url',''), 'release_year':a.get('spotify_release_year',''),
+            'position':a.get('media_position'), 'duration':a.get('media_duration'),
+            'position_updated_at':stamp, 'sample_age_seconds':max(0, time.time()-stamp) if stamp is not None and not resume else 0,
+            'next_sample_in_seconds':snapshot.get('next_sample_in_seconds'),
+            'sources':live.attributes.get('source_list', []), 'playlists':[], 'cover_reference':a.get('entity_picture',''),
+            'ha_state':'paused' if resume else player.state, 'supported_features':0}
+
+
+def get_state(config,private):
+    if config.get('provider') == 'spotify_direct':
+        return native_state()
+    music = bridge(config,private)
+    state = music.state()
+    from curnt.services.tufty_ha_library import observe
+    observe(music,state)
+    return state
+
+
+def browse_playlists(config, private):
+    from curnt.services import tufty_ha_library as ha
+    rows=ha.items(bridge(config,private),'playlists')
+    return {'children':[{'media_class':'playlist','can_play':True,'media_content_id':r['id'],'media_content_type':r['_ha_type'],'title':r['name']} for r in rows]}
+
+
+def playlist_items(tree):
+    if not isinstance(tree, dict):
+        return []
+    found = []
+    for item in tree.get('children') or []:
+        if not isinstance(item, dict) or str(item.get('media_class','')).lower() != 'playlist':
+            continue
+        media_id, media_type = item.get('media_content_id'), item.get('media_content_type')
+        if item.get('can_play') and isinstance(media_id, str) and media_id and isinstance(media_type, str) and media_type:
+            found.append({'id':media_id, 'name':str(item.get('title') or media_id), 'media_type':media_type})
+    return found
+
+
+def dock_command(config, private, payload):
+    """Resolve NFC UID on master, never trust a client-supplied room name."""
+    if payload.get('uid') is None:
+        return undock_command(config, private, scoped=payload.get('scoped') is True)
+    mapping = config.get('docks') or {}
+    if not isinstance(mapping, dict):
+        raise ValueError('Invalid dock mapping')
+    normalized = {normalize_uid(k):v for k,v in mapping.items()}
+    if payload.get('observe_only') is True:
+        desired = normalized.get(normalize_uid(payload['uid']))
+        if desired:
+            _DOCK_TARGETS[dock_key(config)] = desired
+        return {'action':'remember' if desired else 'ignore','target':desired}
+    music = bridge(config, private)
+    current = music.state()
+    plan = dock_action(payload['uid'], normalized, current['sources'], current['playing'], current['source'])
+    if plan['action'] == 'ignore':
+        return plan
+    mode = config.get('dock_insert_action', 'transfer')
+    if mode not in ('transfer', 'remember', 'none'):
+        raise ValueError('Invalid dock insertion policy')
+    if mode == 'none':
+        if payload.get('scoped') is True: _DOCK_TARGETS[dock_key(config)] = plan['target']
+        return {'action': 'none', 'target': plan['target']}
+    if mode == 'remember' and plan['action'] == 'transfer':
+        plan = {'action': 'remember', 'target': plan['target']}
+    if plan['action'] == 'transfer':
+        music.command('select_source', plan['target'])
+    _DOCK_TARGETS[dock_key(config)] = plan['target']
+    return plan
+
+
+def undock_command(config, private, *, scoped=False):
+    """Pause only on a confirmed dock removal event sent by the Tufty."""
+    mode = config.get('dock_remove_action', 'continue')
+    if mode not in ('continue', 'pause'):
+        raise ValueError('Invalid dock removal policy')
+    if mode == 'pause':
+        music = bridge(config, private)
+        current = music.state()
+        if current['playing'] and (not scoped or current['source'] == _DOCK_TARGETS.get(dock_key(config))):
+            music.command('pause')
+    # Deliberately retain the selected room for subsequent Play.
+    return {'action':'undocked', 'target':_DOCK_TARGETS.get(dock_key(config))}
+
+
+def ensure_dock_target(config, music):
+    """Verify the selected target before any playback-starting action."""
+    desired = _DOCK_TARGETS.get(dock_key(config))
+    if desired is not None:
+        current = music.state()
+        if desired not in current['sources']:
+            raise RuntimeError('Dock playback target unavailable')
+        if current['source'] != desired:
+            music.command('select_source', desired)
+            # HA's service call is only an acknowledgement, not confirmation.
+            if music.state()['source'] != desired:
+                raise RuntimeError('Dock target change not yet confirmed; playback not started')
+
+
+def play_from_dock(config, private):
+    """Never start on the wrong room if the transfer is unconfirmed."""
+    music = bridge(config, private)
+    ensure_dock_target(config, music)
+    return music.command('play')
+
+
+def resume_episode(config, private, uri):
+    """Explicit B press only. Never resume a stale episode over a new item."""
+    from curnt.services.tufty_library import playback_body, uri_valid
+    from curnt.services.spotify_runtime import episode_candidate
+    from curnt.services.spotify_direct import credentials
+    from urllib.parse import urlencode
+    if config.get('provider') != 'spotify_direct' or not uri_valid(uri, 'episode'):
+        raise ValueError('Invalid Spotify episode resume')
+    music = bridge(config, private)
+    auth_id = credentials(music.token_path).get('authorization_id')
+    saved = native_state(music.token_path.parent)
+    if not auth_id or saved.get('track_id') != uri or saved.get('playing'):
+        raise ValueError('Playback changed; refresh the remote')
+    if not saved.get('resume_available') and saved.get('ha_state') != 'paused':
+        raise ValueError('No resumable episode')
+    if not episode_candidate(saved):
+        raise ValueError('Episode position or room unavailable')
+    # One live read, only on explicit resume, to avoid overwriting an item
+    # started externally since the cached sample. Ordinary status reads remain
+    # cache-only. Never retry a write or start without a confirmed target.
+    live = music.state(sources=[])
+    live_uri = live.get('track_id')
+    if live_uri and live_uri != uri:
+        raise ValueError('Playback changed; refresh the remote')
+    if live_uri == uri and live.get('playing'):
+        return music._notify({'accepted':True, 'confirmed':True})
+    if live_uri != uri and not live.get('context_missing'):
+        raise ValueError('Playback context unavailable')
+    if live_uri == uri and live.get('ha_state') != 'paused':
+        raise ValueError('Episode no longer paused')
+    target = _DOCK_TARGETS.get(dock_key(config)) or (live.get('source') if live_uri == uri else None) or saved['source']
+    position = live.get('position') if live_uri == uri else saved['position']
+    duration = live.get('duration') if live_uri == uri else saved['duration']
+    if not episode_candidate({'track_id':uri, 'title':saved['title'], 'source':target, 'position':position, 'duration':duration}):
+        raise ValueError('Episode position unavailable')
+    device_id = music._device_id(target)
+    if credentials(music.token_path).get('authorization_id') != auth_id:
+        raise ValueError('Spotify authorization changed')
+    path = '/me/player/play?' + urlencode({'device_id':device_id})
+    if live_uri == uri and live.get('source') == target:
+        # Spotify still knows the paused context: resume it without a seek.
+        music._api(path, 'PUT')
+    else:
+        # Same experimental episode URI path as the existing podcast player,
+        # plus the last confirmed position. Never fall back to position zero.
+        body = playback_body(uri, 'episode')
+        body['position_ms'] = int(round(position * 1000))
+        music._api(path, 'PUT', body)
+    return music._notify({'accepted':True, 'confirmed':False})
+
+
+from curnt.services.tufty_music_bridge import serialized
+
+@serialized
+def command(config,private,payload):
+    if not isinstance(payload,dict): raise ValueError('Expected JSON object')
+    action=payload.get('action')
+    scoped = payload.get('scoped') is True
+    if action == 'takeover':
+        desired = _DOCK_TARGETS.get(dock_key(config))
+        music = bridge(config, private)
+        current = music.state()
+        if (not desired or desired not in current['sources'] or not current['playing']
+                or current['source'] == desired or current['source'] != payload.get('source')):
+            raise ValueError('Keine übernehmbare Wiedergabe am gewählten Ziel')
+        return music.command('select_source', desired)
+    if scoped and action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
+        desired = _DOCK_TARGETS.get(dock_key(config)) or payload.get('expected_source')
+        if desired:
+            current = bridge(config,private).state()
+            if current['source'] != desired:
+                raise ValueError('Wiedergabe läuft an einem anderen Ziel')
+    if action == 'dock':
+        return dock_command(config, private, payload)
+    if action == 'undock':
+        return undock_command(config, private, scoped=payload.get('scoped') is True)
+    if action=='toggle':
+        action='pause' if bridge(config,private).state()['playing'] else 'play'
+    if action == 'play':
+        return play_from_dock(config, private)
+    if action == 'resume_episode':
+        return resume_episode(config, private, payload.get('value'))
+    if action in ('play_playlist', 'play_media'):
+        value = payload.get('value')
+        if action == 'play_media':
+            if 'source' not in payload and 'dock_uid' not in payload:
+                raise ValueError('Playback target required')
+            music = bridge(config, private)
+            media = library_items(config, music, payload.get('category'), payload.get('show'))
+            match = next((item for item in media if item['id'] == value), None)
+            if match and match['media_type'] == 'show':
+                if payload.get('category') != 'podcasts' or config.get('podcast_mode') != 'latest':
+                    raise ValueError('Choose a podcast episode')
+                if config.get('provider','home_assistant') != 'spotify_direct':
+                    raise ValueError('HA does not expose episode release dates; choose an episode')
+                from curnt.services.tufty_library import latest_episode
+                match = latest_episode(library_items(config, music, 'episodes', value))
+        else:
+            playlists = bridge(config, private).playlists() if config.get('provider') == 'spotify_direct' else playlist_items(browse_playlists(config, private))
+            match = next((item for item in playlists if item['id'] == value), None)
+        if match is None:
+            raise ValueError('Media not advertised')
+        if action == 'play_playlist':
+            music = bridge(config, private)
+        # New clients explicitly select a room or send the known dock UID.
+        # Old clients keep their established dock/playlist contract.
+        if 'source' in payload or 'dock_uid' in payload:
+            if 'source' in payload and 'dock_uid' in payload:
+                raise ValueError('Choose exactly one playback target')
+            if 'dock_uid' in payload:
+                mapping = {normalize_uid(k): v for k, v in (config.get('docks') or {}).items()}
+                source = mapping.get(normalize_uid(payload['dock_uid']))
+            else:
+                source = payload['source']
+            if not isinstance(source, str) or not source:
+                raise ValueError('Playback target missing or unknown dock')
+            result = music.play_media_on_source(match['id'], match.get('_ha_type',match['media_type']), source)
+            if scoped:
+                _DOCK_TARGETS[dock_key(config)] = source
+            elif 'source' in payload:
+                _DOCK_TARGETS.pop(dock_key(config), None)
+            return result
+        ensure_dock_target(config, music)
+        return music.play_media(match['id'], match.get('_ha_type',match['media_type']))
+    if action in ('shuffle','repeat','volume'):
+        music = bridge(config,private)
+        current = native_state() if config.get('provider') == 'spotify_direct' else music.state()
+        if not current.get('can_'+action) or not current.get('source') or payload.get('source') != current['source']:
+            raise ValueError('Playback control unavailable or room changed')
+        if config.get('provider') == 'spotify_direct':
+            if not current.get('device_id'): raise ValueError('Playback device unavailable')
+            return music.command(action,payload.get('value'),device_id=current['device_id'])
+        return music.command(action,payload.get('value'))
+    if action not in ('play','pause','previous','next','select_source'):
+        raise ValueError('Unsupported command')
+    result = bridge(config,private).command(action,payload.get('value'))
+    if action == 'select_source':
+        if scoped: _DOCK_TARGETS[dock_key(config)] = payload['value']
+        else: _DOCK_TARGETS.pop(dock_key(config), None)
+    return result
+
+
+def handle_get(handler, private):
+    config=authenticated_config(handler.headers.get('Authorization'), settings())
+    if config is None:
+        handler.send_json({'error':'unauthorized'},401); return
+    try:
+        data = get_state(config,private)
+        data['selected_target'] = _DOCK_TARGETS.get(dock_key(config))
+        data['display_brightness'] = config['display_brightness'] / 100
+        for name in ('display_auto_brightness','display_brightness_min','display_brightness_max'):
+            data[name] = config[name]
+        data['display_mode'] = config['display_mode']
+        data['media_categories'] = config['media_categories']
+        data['podcast_mode'] = config['podcast_mode'] if config.get('provider') == 'spotify_direct' else 'episodes'
+        data['caselights_enabled'] = config.get('caselights_enabled') is True
+        value = config.get('caselights_brightness', 12)
+        data['caselights_brightness'] = max(0,min(100,value))/100 if type(value) is int else 0.12
+        handler.send_json(data)
+    except (ValueError, RuntimeError, OSError) as exc:
+        handler.send_json({'error':str(exc)},503)
+
+
+def handle_post(handler, private):
+    config=authenticated_config(handler.headers.get('Authorization'), settings())
+    if config is None:
+        handler.send_json({'error':'unauthorized'},401); return
+    action = None
+    try:
+        length=int(handler.headers.get('Content-Length','0'))
+        if not 0<length<=2048: raise ValueError('Invalid body length')
+        body=handler.rfile.read(length)
+        if len(body)!=length: raise ValueError('Incomplete body')
+        payload=json.loads(body)
+        candidate = payload.get('action') if isinstance(payload, dict) else None
+        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover'):
+            action = candidate
+        if action == 'dock' and isinstance(payload,dict) and payload.get('uid') is not None:
+            from curnt.services.nfc_tags import observe
+            from curnt import web_setup as _ws
+            observe(_ws.CONFIG_PATH.parent/'tufty_music.json', handler.headers.get('Authorization'), payload['uid'])
+        result=command(config,private,payload)
+        LOG.info('Tufty command %s acknowledged by provider', action)
+        handler.send_json({'ok':True,**result})
+    except HTTPError as exc:
+        # 4xx is an explicit upstream rejection; 5xx cannot prove that no
+        # side effect occurred. Never repeat a non-idempotent write here.
+        rejected = 400 <= exc.code < 500
+        LOG.warning('Tufty command %s: upstream HTTP %s', action, exc.code)
+        if not rejected:
+            refresh_after_uncertain_command(config, action)
+        handler.send_json({'error':str(exc), 'outcome':'rejected' if rejected else 'unknown'},503)
+    except (ValueError, TypeError, KeyError) as exc:
+        LOG.warning('Tufty command %s rejected: %s', action, type(exc).__name__)
+        handler.send_json({'error':str(exc), 'outcome':'rejected'},400)
+    except (RuntimeError, OSError, HTTPException) as exc:
+        LOG.warning('Tufty command %s: confirmation unavailable (%s)', action, type(exc).__name__)
+        refresh_after_uncertain_command(config, action)
+        handler.send_json({'error':str(exc), 'outcome':'unknown'},503)
+
+
+def refresh_after_uncertain_command(config, action):
+    # Read back the actual state via the existing bounded master schedule;
+    # do not issue another playback command or bypass rate limiting.
+    if action is not None and config.get('provider') == 'spotify_direct':
+        from curnt.services.spotify_runtime import request_playback
+        try:
+            request_playback()
+        except (OSError, RuntimeError):
+            LOG.warning('Tufty: could not request state refresh after uncertain command')
+
+
+def handle_playlists(handler, private):
+    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    if config is None:
+        handler.send_json({'error':'unauthorized'}, 401)
+        return
+    try:
+        playlists = bridge(config, private).playlists() if config.get('provider') == 'spotify_direct' else playlist_items(browse_playlists(config, private))
+        handler.send_json({'playlists':playlists})
+    except (ValueError, RuntimeError, OSError) as exc:
+        handler.send_json({'error':str(exc)}, 503)
+
+
+def handle_sources(handler, private):
+    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    if config is None:
+        handler.send_json({'error':'unauthorized'}, 401)
+        return
+    try:
+        music = bridge(config, private)
+        sources = music.sources() if config.get('provider') == 'spotify_direct' else music.state()['sources']
+        handler.send_json({'sources':sources})
+    except (ValueError, RuntimeError, OSError) as exc:
+        handler.send_json({'error':str(exc)}, 503)
+
+
+def library_items(config, music, category, show=None):
+    from curnt.services import tufty_library as lib
+    if config.get('provider','home_assistant') == 'home_assistant':
+        from curnt.services import tufty_ha_library as lib
+    allowed = config.get('media_categories', ['playlists'])
+    if category == 'episodes':
+        if 'podcasts' not in allowed or not any(row['id'] == show for row in lib.items(music, 'podcasts')):
+            raise ValueError('Podcast not advertised')
+    elif category not in allowed or show is not None:
+        raise ValueError('Media category disabled')
+    rows = lib.items(music, category, show)
+    mode = config.get('media_sort', {}).get(category, 'spotify')
+    if config.get('provider','home_assistant') == 'home_assistant' and mode == 'recent' and category not in ('tracks','episodes'):
+        mode = 'spotify'
+    return lib.sorted_items(music, rows, mode)
+
+
+def handle_media(handler, private, query):
+    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    if config is None:
+        handler.send_json({'error':'unauthorized'}, 401)
+        return
+    try:
+        category = (query.get('category') or [''])[0]
+        show = (query.get('show') or [None])[0]
+        rows = library_items(config, bridge(config, private), category, show)
+        handler.send_json({'items':[{k:v for k,v in r.items() if not k.startswith('_')} for r in rows]})
+    except HTTPError as exc:
+        provider = 'Spotify' if config.get('provider') == 'spotify_direct' else 'Home Assistant'
+        handler.send_json({'error':provider+': Zugriff verweigert, Berechtigungen prüfen' if exc.code == 403 else provider+' HTTP '+str(exc.code)}, 503)
+    except (ValueError, RuntimeError, OSError) as exc:
+        handler.send_json({'error':str(exc)}, 503)

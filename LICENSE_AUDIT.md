@@ -1,0 +1,3 @@
+# Core publication license review
+
+The project owner selected the same non-commercial source-available terms as SBOC. See `LICENSE`. Third-party notices and font/icon license files are retained; they are excluded from the project's restrictions where their licenses grant independent rights. The source archive contains no Python dependency binaries, no firmware binaries, no user media, and no local font TTF downloads. The converted Sora AF file is an intentional exception and carries the OFL notice. The external dependencies are listed in THIRD_PARTY_NOTICES.md. This review is not an independent legal or security audit.

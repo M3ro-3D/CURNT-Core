@@ -1,0 +1,20 @@
+CURNT ROOM CONTROL – Category Icons (Font Awesome Free 6.7.2)
+
+Source: Fonticons, Inc., https://fontawesome.com/
+Source icons: https://github.com/FortAwesome/Font-Awesome/tree/6.7.2/svgs/solid
+Used icons:
+  climate       temperature-half
+  light         lightbulb
+  cover         window-maximize
+  fan           fan
+  humidifier    droplet
+  switch        plug
+  scene         wand-magic-sparkles
+
+License for ICONS: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Copyright Fonticons, Inc. (Font Awesome Free 6.7.2).
+
+Changes: Glyph contours are rescaled to 24x24, raster-sampled at four-times
+resolution and vector-simplified for PicoVector on the 320x240 Tufty display;
+rendered in CURNT category colours. No Font Awesome font files are included.

@@ -1,0 +1,9 @@
+[Unit]
+Description=CURNT Systemzeitzonen-Änderung überwachen
+
+[Path]
+PathExists=/opt/curnt/private/timezone_request
+Unit=curnt-timezone.service
+
+[Install]
+WantedBy=multi-user.target

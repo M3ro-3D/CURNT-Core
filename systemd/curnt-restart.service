@@ -1,0 +1,8 @@
+[Unit]
+Description=CURNT gespeicherte Änderungen anwenden
+After=curnt.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl restart curnt.service
+ExecStartPost=/bin/rm -f /opt/curnt/private/apply_request /opt/curnt/private/restart_required

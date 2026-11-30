@@ -1,0 +1,6 @@
+[Unit]
+Description=CURNT Systemzeitzone anwenden
+
+[Service]
+Type=oneshot
+ExecStart=/opt/curnt/scripts/apply_timezone.sh

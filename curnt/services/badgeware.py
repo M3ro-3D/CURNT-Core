@@ -1,0 +1,334 @@
+"""Master-owned Badgeware registry, independent of CURNT node membership."""
+import json
+import secrets
+import uuid
+import fcntl
+from contextlib import contextmanager
+from pathlib import Path
+from curnt.atomic_io import atomic_write_json
+from curnt.services.spotify_direct import authorized_client_id
+
+
+def load(path):
+    try:
+        doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(doc, dict) or not isinstance(doc.get('badgeware', {}), dict):
+        raise ValueError('Invalid Badgeware configuration')
+    return doc
+
+
+@contextmanager
+def locked(path):
+    path = Path(path)
+    with open(path.with_suffix('.lock'), 'a', encoding='utf-8') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield load(path)
+
+
+def entries(doc):
+    result = {}
+    if isinstance(doc.get('token'), str) and len(doc['token']) >= 32:
+        result['legacy'] = {'name': 'Tufty (bestehend)', 'token': doc['token'], 'provider': doc.get('provider', 'home_assistant'), 'application': 'curnt_music'}
+    devices = doc.get('badgeware', {})
+    if not isinstance(devices, dict):
+        return result
+    for key, item in devices.items():
+        if key != 'legacy' and isinstance(item, dict) and isinstance(item.get('name'), str) and isinstance(item.get('token'), str) and len(item['token']) >= 32:
+            result[key] = item
+    return result
+
+
+def add(path, name, *, application=None):
+    path = Path(path)
+    name = name.strip()
+    if not 1 <= len(name) <= 64 or any(ord(c) < 32 for c in name):
+        raise ValueError('Gerätename muss 1–64 Zeichen enthalten.')
+    if application not in (None, 'curnt_music'):
+        raise ValueError('Unbekannte Anwendung.')
+    if application and not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
+        raise ValueError('Spotify zuerst unter System autorisieren.')
+    with locked(path) as doc:
+        if any(entry['name'].casefold() == name.casefold() for entry in entries(doc).values()):
+            raise ValueError('Gerätename bereits vorhanden.')
+        key = uuid.uuid4().hex
+        doc.setdefault('badgeware', {})[key] = {'name': name, 'application': application or '', 'provider': 'spotify_direct', 'token': secrets.token_urlsafe(32)}
+        atomic_write_json(path, doc, mode=0o600)
+    return key
+
+
+def remove(path, key):
+    path = Path(path)
+    with locked(path) as doc:
+        if key not in entries(doc):
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        if key == 'legacy':
+            doc.pop('token', None)
+        else:
+            del doc['badgeware'][key]
+        atomic_write_json(path, doc, mode=0o600)
+
+
+def configure_application(path, key, *, insert=None, remove=None, docks=None):
+    """Activate Music Remote and store only this device's app settings."""
+    from curnt.services.tufty_dock import normalize_uid
+    path = Path(path)
+    assigning = insert is None and remove is None and docks is None
+    if not assigning and (insert not in ('transfer', 'remember', 'none') or remove not in ('continue', 'pause')):
+        raise ValueError('Ungültige Dock-Einstellung.')
+    if not assigning and (not isinstance(docks, dict) or len(docks) > 100):
+        raise ValueError('Ungültige Dock-Zuordnung.')
+    normalized = {}
+    for uid, target in (docks or {}).items():
+        uid = normalize_uid(uid)
+        if uid in normalized or not isinstance(target, str) or not target.strip() or len(target) > 256:
+            raise ValueError('Ungültige Dock-Zuordnung.')
+        normalized[uid] = target.strip()
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        if item.get('provider') == 'spotify_direct' and not item.get('application') and not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
+            raise ValueError('Spotify zuerst unter System autorisieren.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target['application'] = 'curnt_music'
+        if not assigning:
+            target.update(dock_insert_action=insert, dock_remove_action=remove, docks=normalized)
+        atomic_write_json(path, doc, mode=0o600)
+
+
+def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None):
+    """Validate both controls before saving their single shared form."""
+    if (type(brightness) is not int or not 5<=brightness<=100 or type(enabled) is not bool
+            or type(led_brightness) is not int or not 0<=led_brightness<=100
+            or type(auto_enabled) is not bool or type(min_percent) is not int or type(max_percent) is not int
+            or not 5 <= min_percent <= max_percent <= 100
+            or (nfc_reader_enabled is not None and type(nfc_reader_enabled) is not bool)):
+        raise ValueError('Ungültige Display- oder LED-Einstellung.')
+    with locked(path) as doc:
+        if key not in entries(doc): raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target=doc if key=='legacy' else doc['badgeware'][key]
+        target.update(display_brightness=brightness,caselights_enabled=enabled,caselights_brightness=led_brightness,
+                      display_auto_brightness=auto_enabled,display_brightness_min=min_percent,display_brightness_max=max_percent)
+        if nfc_reader_enabled is not None:
+            target['nfc_reader_enabled'] = nfc_reader_enabled
+        atomic_write_json(path,doc,mode=0o600)
+
+
+def configure_lights(path, key, enabled, brightness):
+    if type(enabled) is not bool or type(brightness) is not int or not 0 <= brightness <= 100:
+        raise ValueError('Ungültige LED-Einstellung.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target.update(caselights_enabled=enabled, caselights_brightness=brightness)
+        atomic_write_json(path, doc, mode=0o600)
+
+
+# Shared UI/API default and validation for the per-device LCD setting.
+DISPLAY_BRIGHTNESS_DEFAULT = 50
+
+def display_brightness(doc, key):
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    value = target.get('display_brightness', DISPLAY_BRIGHTNESS_DEFAULT)
+    return value if type(value) is int and 5 <= value <= 100 else DISPLAY_BRIGHTNESS_DEFAULT
+
+def caselight_settings(doc, key):
+    """Per-device LED permission and configured normal brightness."""
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    raw = target.get('caselights_brightness', 12)
+    value = raw if type(raw) is int and 0 <= raw <= 100 else 12
+    return {'caselights_enabled': target.get('caselights_enabled') is True,
+            'caselights_brightness': value / 100.0}
+
+
+def display_ambient_settings(doc, key):
+    """Tufty-local light-sensor controls; never use the master as the sensor."""
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    minimum = target.get('display_brightness_min', 10)
+    maximum = target.get('display_brightness_max', 100)
+    if (type(minimum) is not int or type(maximum) is not int
+            or not 5 <= minimum <= maximum <= 100):
+        minimum, maximum = 10, 100
+    return {'display_auto_brightness': target.get('display_auto_brightness') is True,
+            'display_brightness_min': minimum, 'display_brightness_max': maximum}
+
+DISPLAY_MODES = ("cover", "text", "full_cover")
+
+def display_mode(doc, key):
+    target = doc if key == "legacy" else doc.get("badgeware", {}).get(key, {})
+    value = target.get("display_mode", "cover")
+    return value if value in DISPLAY_MODES else "cover"
+
+def configure_display(path, key, brightness, mode=None):
+    if mode is not None and mode not in DISPLAY_MODES:
+        raise ValueError("Ungültiger Displaymodus.")
+    if type(brightness) is not int or not 5 <= brightness <= 100:
+        raise ValueError('Ungültige Displayhelligkeit.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        if mode is not None and item.get('application') != 'curnt_music':
+            raise ValueError('Badgeware-Anwendung nicht eingerichtet.')
+        target['display_brightness'] = brightness
+        if mode is not None:
+            target['display_mode'] = mode
+        atomic_write_json(path, doc, mode=0o600)
+
+
+def configure_display_mode(path, key, mode):
+    if mode not in DISPLAY_MODES:
+        raise ValueError('Ungültiger Displaymodus.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None or item.get('application') != 'curnt_music':
+            raise ValueError('Badgeware-Anwendung nicht eingerichtet.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target['display_mode'] = mode
+        atomic_write_json(path, doc, mode=0o600)
+
+
+def media_categories(doc, key):
+    from curnt.services.tufty_library import CATEGORIES
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    configured = target.get('media_categories', [])
+    if not isinstance(configured, list):
+        configured = []
+    return [x for x in CATEGORIES if x == 'playlists' or x in configured]
+
+
+def media_sort(doc, key):
+    from curnt.services.tufty_library import CATEGORIES, SORT_MODES
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    values = target.get('media_sort', {})
+    if not isinstance(values, dict): values = {}
+    return {x: values[x] if values.get(x) in SORT_MODES else 'spotify' for x in CATEGORIES}
+
+
+def podcast_mode(doc, key):
+    from curnt.services.tufty_library import PODCAST_MODES
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    mode = target.get('podcast_mode')
+    return mode if mode in PODCAST_MODES else 'episodes'
+
+
+def configure_media(path, key, categories, *, sorting=None, podcast=None):
+    from curnt.services.tufty_library import CATEGORIES, SORT_MODES, PODCAST_MODES
+    if sorting is not None and (not isinstance(sorting,dict) or any(x not in CATEGORIES or v not in SORT_MODES for x,v in sorting.items())):
+        raise ValueError('Ungültige Mediensortierung.')
+    if podcast is not None and podcast not in PODCAST_MODES:
+        raise ValueError('Ungültige Podcast-Auswahl.')
+    if not isinstance(categories, list) or any(x not in CATEGORIES for x in categories):
+        raise ValueError('Ungültige Medienkategorie.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None or item.get('application') != 'curnt_music':
+            raise ValueError('Spotify-Anwendung nicht eingerichtet.')
+        if item.get('provider','home_assistant') == 'home_assistant':
+            if podcast == 'latest' or any(v=='recent' and x!='tracks' for x,v in (sorting or {}).items()):
+                raise ValueError('Diese Option wird für Home Assistant nicht unterstützt.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
+        if sorting is not None:
+            target['media_sort'] = {**media_sort(doc,key), **sorting}
+        if podcast is not None:
+            target['podcast_mode'] = podcast
+        atomic_write_json(path, doc, mode=0o600)
+
+
+def configure_provider(path, key, provider, entity_id, private):
+    """Select a source per badge; no cross-device or module mutation."""
+    import re
+    if provider not in ('spotify_direct','home_assistant'):
+        raise ValueError('Ungültige Musikquelle.')
+    if provider == 'home_assistant':
+        ha = private.get('home_assistant') or {}
+        if not ha.get('url') or not ha.get('token'):
+            raise ValueError('Home Assistant zuerst am Master einrichten.')
+        if not re.fullmatch(r'media_player\.[a-z0-9_]+',entity_id or ''):
+            raise ValueError('Home Assistant Media-Player auswählen.')
+    elif not authorized_client_id(Path(path).parent / 'spotify_direct_tokens.json'):
+        raise ValueError('Spotify zuerst unter System autorisieren.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target.update(provider=provider, application='curnt_music')
+        if provider == 'home_assistant': target['entity_id']=entity_id
+        atomic_write_json(path,doc,mode=0o600)
+
+
+def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
+                         categories=None, sorting=None, podcast=None,
+                         insert=None, remove=None, docks=None):
+    """Save the combined MUSIC REMOTE form as a single validated transaction.
+
+    Legacy single-section writers remain available for older callers.  With
+    ``mode=None`` only an unconfigured app is activated; previously saved
+    display/media/dock fields are preserved.
+    """
+    import re
+    from curnt.services.tufty_library import CATEGORIES, SORT_MODES, PODCAST_MODES
+    from curnt.services.tufty_dock import normalize_uid
+
+    path = Path(path)
+    if provider not in ('spotify_direct', 'home_assistant'):
+        raise ValueError('Ungültige Musikquelle.')
+    if provider == 'home_assistant':
+        ha = private.get('home_assistant') or {}
+        if not ha.get('url') or not ha.get('token'):
+            raise ValueError('Home Assistant zuerst am Master einrichten.')
+        if not re.fullmatch(r'media_player\.[a-z0-9_]+', entity_id or ''):
+            raise ValueError('Home Assistant Media-Player auswählen.')
+    elif not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
+        raise ValueError('Spotify zuerst unter System autorisieren.')
+
+    if mode is not None:
+        if mode not in DISPLAY_MODES:
+            raise ValueError('Ungültiger Displaymodus.')
+        if not isinstance(categories, list) or any(x not in CATEGORIES for x in categories):
+            raise ValueError('Ungültige Medienkategorie.')
+        if not isinstance(sorting,dict) or any(x not in CATEGORIES or v not in SORT_MODES for x,v in sorting.items()):
+            raise ValueError('Ungültige Mediensortierung.')
+        if podcast is not None and podcast not in PODCAST_MODES:
+            raise ValueError('Ungültige Podcast-Auswahl.')
+        if provider == 'home_assistant' and (podcast == 'latest' or any(v == 'recent' and x != 'tracks' for x,v in sorting.items())):
+            raise ValueError('Diese Option wird für Home Assistant nicht unterstützt.')
+
+    has_docks = insert is not None or remove is not None or docks is not None
+    normalized = {}
+    if has_docks:
+        if insert not in ('transfer','remember','none') or remove not in ('continue','pause'):
+            raise ValueError('Ungültige Dock-Einstellung.')
+        if not isinstance(docks,dict) or len(docks)>100:
+            raise ValueError('Ungültige Dock-Zuordnung.')
+        for uid,target in docks.items():
+            uid = normalize_uid(uid)
+            if uid in normalized or not isinstance(target,str) or not target.strip() or len(target)>256:
+                raise ValueError('Ungültige Dock-Zuordnung.')
+            normalized[uid] = target.strip()
+
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        previous_sorts = media_sort(doc,key) if mode is not None else None
+        target.update(provider=provider, application='curnt_music')
+        if provider == 'home_assistant':
+            target['entity_id'] = entity_id
+        if mode is not None:
+            target['display_mode'] = mode
+            target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
+            target['media_sort'] = {**previous_sorts, **sorting}
+            if podcast is not None:
+                target['podcast_mode'] = podcast
+        if has_docks:
+            target.update(dock_insert_action=insert, dock_remove_action=remove, docks=normalized)
+        atomic_write_json(path, doc, mode=0o600)

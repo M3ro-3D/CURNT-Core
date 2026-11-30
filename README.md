@@ -18,6 +18,8 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 | **Print Monitor** | Monitor configured PrusaLink printers or supported Home Assistant printer entities. Model preview and optional camera snapshots. Explicitly confirmed printer actions when direct control is enabled. |
 | **Timer** | Manual countdowns and named presets. Trigger Home Assistant actions, light sequences and optional audio alerts. Choose one-shot or acknowledgement mode. Timers run on the master, independently of the remote. |
 
+**Seamless app switching:** CURNT Hub allows you to switch between all four applications without returning to the Badgeware launcher or re-establishing the Wi-Fi connection. This turns the Tufty into a multifunctional remote while keeping resource usage low.
+
 Optional PN532 NFC readers allow docks to select rooms, Spotify playback targets and timer speakers. All NFC tags are managed centrally; no separate per-app tag database is needed. The Hub switches between installed apps while retaining the Wi-Fi association. Automatic screen brightness and rear LED feedback can be configured per device.
 
 ## Architecture and requirements

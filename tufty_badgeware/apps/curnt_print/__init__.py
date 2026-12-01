@@ -5,25 +5,25 @@ try:
     import curnt_session as _curnt_session
 except ImportError:
     _curnt_session = None
+
+
+# Show the actual branded startup frame before imports or synchronous network I/O.
+# Connection messages remain delayed; no minimum splash duration is imposed.
+badge.mode(HIRES | VSYNC)
+badge.default_clear = None
+import sys as _sys
+if '/system' not in _sys.path: _sys.path.append('/system')
+import curnt_tufty_ui as _startup_ui
+_startup_ui.splash(screen,image,rect,shape,color,font.smart,False,'',app='print')
+display.update()
+_startup_ui.release_splash()
 if _curnt_session is not None:
     _curnt_session.arm_home()
 
 
-# An app switch retains the previous framebuffer. Blank it *before* imports,
-# network startup or the delayed status splash can expose the previous app.
-# display.update() flushes only pixels (no button polling or extra delay).
-badge.mode(HIRES | VSYNC)
-screen.pen = color.rgb(18, 18, 18)
-screen.clear()
-display.update()
-
 import time
 import json
 import binascii
-try:
-    import urequests as requests
-except ImportError:
-    import requests
 import wifi
 # Gemeinsamer CURNT-Zugang fuer alle Apps; keine app-lokale config.py.
 import sys as _sys
@@ -39,6 +39,15 @@ if SERVER_URL and API_TOKEN:
     except (OSError, RuntimeError, AttributeError):
         pass
 import curnt_tufty_ui as curnt_ui
+import curnt_nfc_context as _nfc_context
+_dock_context=_nfc_context.context
+try:
+    from curnt_shared_config import NFC_ENABLED
+    from .pn532_i2c import read_uid as _read_nfc, sleep as _sleep_nfc
+except ImportError:
+    NFC_ENABLED=False
+_print_nfc_at=None
+_print_nfc_reported=None
 light = curnt_ui.AmbientBrightness(badge,globals().get('set_brightness',lambda _:None),BRIGHTNESS)
 
 BG=color.rgb(18,18,18); WHITE=color.rgb(255,255,255); MUTED=color.rgb(165,165,165)
@@ -78,7 +87,7 @@ def request(endpoint, payload=None):
     response=None
     try:
         headers={'Authorization':'Bearer '+API_TOKEN,'Content-Type':'application/json'}
-        response=net_send(SERVER_URL,BASE+endpoint,payload,headers,requests,wifi,'/system/apps/curnt_print/.master_ip.json')
+        response=net_send(SERVER_URL,BASE+endpoint,payload,headers,wifi,'/system/apps/curnt_print/.master_ip.json')
         data=response.json()
         if response.status_code == 200 and isinstance(data,dict): return data
         if isinstance(data,dict) and data.get('error'): return data
@@ -107,6 +116,31 @@ def refresh_registry():
     old=pid(); printers=data['printers']; selected=next((i for i,p in enumerate(printers) if p['id']==old),0)
     if old!=pid(): frame=None; source='none'; state={}; last_poll=None; last_image=None
     light.configure(data)
+    _dock_context.configure(data)
+
+
+def poll_print_nfc(now, ready):
+    global _print_nfc_at,_print_nfc_reported
+    if not NFC_ENABLED or not _dock_context.minutes: return
+    if _print_nfc_at is not None and time.ticks_diff(now,_print_nfc_at)<5000: return
+    _print_nfc_at=now
+    try: uid=_read_nfc()
+    except Exception: uid=None
+    uid=_dock_context.sample(uid)
+    if uid and uid!=_print_nfc_reported and ready:
+        # Use the same authenticated NFC registry, not a printer action.
+        response=None
+        try:
+            response=net_send(SERVER_URL,'/api/tufty/nfc/scan',{'uid':uid},
+                 {'Authorization':'Bearer '+API_TOKEN,'Content-Type':'application/json'},
+                 wifi,'/system/apps/curnt_print/.master_ip.json')
+            if response.status_code==200: _print_nfc_reported=uid
+        except Exception: pass
+        finally:
+            if response is not None:
+                try: response.close()
+                except Exception: pass
+    if not uid: _print_nfc_reported=None
 
 
 def refresh_state():
@@ -119,6 +153,7 @@ def refresh_state():
     if result.get('job_id')!=state.get('job_id') or result.get('name')!=state.get('name'):
         frame=None; source='none'; last_image=None
     state=result; connected=True
+    _dock_context.configure(result)
 
 
 def refresh_image():
@@ -301,6 +336,9 @@ def run():
         if _curnt_session is not None:
             if _curnt_session.switch_requested():
                 pending=None;frame=None;state.clear();printers.clear()
+                if NFC_ENABLED:
+                    try: _sleep_nfc()
+                    except Exception: pass
                 return
             if hub_blank:
                 if any(badge.pressed(k) for k in KEYS):
@@ -326,6 +364,9 @@ def run():
             pending=None;armed=False;page='monitor'
             hub_blank=True
             light.off()
+            if NFC_ENABLED:
+                try: _sleep_nfc()
+                except Exception: pass
             _curnt_session.display_off()
             continue
         # Association is asynchronous; do not tie the first HTTP request to
@@ -364,6 +405,7 @@ def run():
                 refresh_state();redraw=True
             if pid() and (last_image is None or time.ticks_diff(now,last_image)>=10000):
                 refresh_image();redraw=True
+        poll_print_nfc(time.ticks_ms(),link_ready)
         if api_ready: startup=False
         visible_notice=bool(notice and time.ticks_diff(now,notice_at)<5000)
         redraw=(redraw or last_frame_at is None or visible_notice != last_frame_notice
@@ -374,7 +416,7 @@ def run():
                          curnt_ui.tr('CURNT wird verbunden ...', 'Connecting to CURNT ...') if link_ready and startup_error<2 else
                          curnt_ui.tr('CURNT nicht erreichbar', 'CURNT unavailable') if link_ready else curnt_ui.tr('WLAN wird verbunden ...', 'Connecting to Wi-Fi ...'))
                 if redraw or last_splash!=message:
-                    curnt_ui.splash(screen,image,rect,shape,color,FONT,VECTOR,message)
+                    curnt_ui.splash(screen,image,rect,shape,color,FONT,VECTOR,message,app="print")
                     redraw=True
                     last_splash=message
                 else: redraw=False

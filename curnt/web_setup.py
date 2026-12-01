@@ -896,7 +896,24 @@ def main() -> None:
     start_worker(CONFIG_PATH.parent / 'tufty_music.json',
                  lambda: store_for(CONFIG_PATH).local_role() in {'active', 'standalone'})
     print(f"CURNT Websetup: http://{socket.gethostname()}.local:{PORT}")
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    import threading
+    from curnt.tufty_tls import TuftyHTTPSServer, context, PORT as TLS_PORT
+    with ThreadingHTTPServer((HOST, PORT), Handler) as web:
+        try:
+            tls_context=context(CONFIG_PATH.parent)
+        except Exception:
+            # Keep the browser recovery/restore UI reachable, but never
+            # accept an unverified or plain-text Tufty connection.
+            import logging
+            logging.exception('Tufty TLS unavailable; restore a valid identity or check master clock')
+            tls_context=None
+        with TuftyHTTPSServer((HOST, TLS_PORT), Handler, tls_context, CONFIG_PATH.parent) as tls:
+            print(f"CURNT Tufty HTTPS: port {TLS_PORT}")
+            threading.Thread(target=tls.serve_forever, daemon=True).start()
+            try:
+                web.serve_forever()
+            finally:
+                tls.shutdown()
 
 if __name__ == "__main__":
     main()

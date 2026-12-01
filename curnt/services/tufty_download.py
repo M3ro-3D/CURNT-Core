@@ -52,6 +52,8 @@ def archive_for_device(config_path: Path, key: str, *, source_root: Path = ASSET
 
     paths = [
         source_root / 'curnt_tufty_ui.py',
+        source_root / 'curnt_nfc_context.py',
+        source_root / 'curnt_tls_client.py',
         source_root / 'ICON-LICENSE.txt',
         source_root / 'LICENSE',
         source_root / 'system/assets/fonts/CURNT-Sora-Medium.af',

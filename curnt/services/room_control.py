@@ -398,13 +398,21 @@ def handle(handler,path,method,private):
             return handler.send_json({'rooms':[{'id':k,'name':r['name']} for k,r in registry.items()],'brightness':brightness,
                                       **badgeware.display_ambient_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
                                       **badgeware.caselight_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
+                                      **badgeware.nfc_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
                                       'idle_seconds':idle,'keep_awake_charging':(item or {}).get('room_keep_awake_charging',True),
                                       'passive_docks':(item or {}).get('room_passive_docks',False) is True})
         if endpoint=='dock' and method=='POST':
             uid=normalize_uid(data.get('uid',''))
             from curnt.services.nfc_tags import observe, room_assignments
-            device_key,_=observe(path,handler.headers.get('Authorization'),uid)
             doc=badgeware.load(path)
+            if data.get('retained') is True:
+                from curnt.services.nfc_tags import key_from_auth, known
+                device_key=key_from_auth(doc,handler.headers.get('Authorization'))
+                if device_key is None or not badgeware.nfc_settings(doc,device_key)['nfc_retention_minutes'] or uid not in known(doc):
+                    return handler.send_json({'room':None})
+            else:
+                device_key,_=observe(path,handler.headers.get('Authorization'),uid)
+                doc=badgeware.load(path)
             mapping=room_assignments(doc,device_key,allowed=set(registry))
             return handler.send_json({'room':mapping.get(uid)})
         rid=data.get('room') if method=='POST' else (q.get('room') or [''])[0]

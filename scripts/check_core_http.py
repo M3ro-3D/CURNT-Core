@@ -17,15 +17,33 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
     from curnt.config import load_config
     from curnt.core_runtime import CoreRuntime
     from curnt.gen2.state import Generation2Store
+    import ssl, base64, http.client
+    from curnt.tufty_tls import TuftyHTTPSServer, context, material, IDENTITY, DEVICE_GET, DEVICE_POST
+    tls=TuftyHTTPSServer(('127.0.0.1',0),Handler,context(private))
+    threading.Thread(target=tls.serve_forever,daemon=True).start()
+    _,ca=material(private)
+    client_ctx=ssl.create_default_context(cadata=base64.b64decode(ca))
+    class LocalTLS(http.client.HTTPSConnection):
+        def connect(self):
+            http.client.HTTPConnection.connect(self)
+            self.sock=self._context.wrap_socket(self.sock,server_hostname=IDENTITY)
     s=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     threading.Thread(target=s.serve_forever,daemon=True).start()
     base='http://127.0.0.1:'+str(s.server_port)
     opener=u.build_opener(u.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     count=0
-    def check(path, data=None, expected=200, headers=None):
+    def check(path, data=None, expected=200, headers=None, force_http=False):
         global count
+        route=urllib.parse.urlsplit(path).path
+        if not force_http and route in (DEVICE_GET if data is None else DEVICE_POST):
+            conn=LocalTLS('127.0.0.1',tls.server_port,context=client_ctx,timeout=10)
+            try:
+                conn.request('GET' if data is None else 'POST',path,body=data,headers=headers or {})
+                resp=conn.getresponse();code,b=resp.status,resp.read()
+                assert code==expected,(path,code,b[:100]); count+=1; return b
+            finally:conn.close()
         try:
-            req=u.Request(base+path,data=urllib.parse.urlencode(data).encode() if data is not None else None,headers=headers or {})
+            req=u.Request(base+path,data=(data if isinstance(data,bytes) else urllib.parse.urlencode(data).encode()) if data is not None else None,headers=headers or {})
             with opener.open(req,timeout=10) as r: code,b=r.status,r.read()
         except urllib.error.HTTPError as e: code,b=e.code,e.read()
         assert code==expected,(path,code,b[:100]); count+=1; return b
@@ -71,6 +89,10 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         room_page=check(room_url)
         assert b'name="room_enabled"' in room_page and b'<select name="print_provider"' not in room_page and b'<select name="music_provider"' not in room_page
         check('/api/tufty/room/rooms',expected=403)
+        check('/api/tufty/room/rooms',expected=426,force_http=True)
+        check('/api/tufty/room/command',b'{}',expected=426,force_http=True)
+        credentials=json.loads(check('/multi/badgeware/token',{'csrf_token':csrf,'badgeware_id':key}))
+        assert credentials['token']==entries[key]['token'] and credentials['tls_ca_der_b64']==ca
         check('/multi/badgeware/application',{'csrf_token':csrf,'badgeware_id':key,'room_settings':'add','room_name':'Wohnzimmer'})
         rid=next(iter(badgeware.load(p)['room_control_rooms']))
         room_page=check('/multi/badgeware/application',{'csrf_token':csrf,'badgeware_id':key,'room_settings':'access','room_enabled':'1','room_access':rid})
@@ -96,6 +118,19 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert badgeware.media_sort(badgeware.load(p),key)['artists']=='alphabetical'
         assert badgeware.podcast_mode(badgeware.load(p),key)=='latest'
         token_header={'Authorization':'Bearer '+entries[key]['token']}
+        from curnt.services import nfc_tags
+        assert b'name="nfc_retention_minutes"' in check('/?page=system')
+        check('/system/nfc-assignments',{'csrf_token':csrf,'nfc_retention_present':'1','nfc_retention_enabled':'1','nfc_retention_minutes':'17'})
+        assert nfc_tags.retention_minutes(badgeware.load(p))==17
+        badgeware.configure_visuals(p,key,72,True,35,nfc_reader_enabled=True)
+        assert json.loads(check('/api/tufty/room/rooms',headers=token_header))['nfc_retention_minutes']==17
+        check('/api/tufty/nfc/scan',b'{"uid":"AABBCCDD"}',expected=403)
+        assert json.loads(check('/api/tufty/nfc/scan',b'{"uid":"AABBCCDD"}',headers=token_header))['uid']=='AABBCCDD'
+        check('/system/nfc-assignments',{'csrf_token':'bad','nfc_retention_present':'1'})
+        assert nfc_tags.retention_minutes(badgeware.load(p))==17
+        check('/system/nfc-assignments',{'csrf_token':csrf,'nfc_retention_present':'1'})
+        assert nfc_tags.retention_minutes(badgeware.load(p))==0
+        check('/api/tufty/nfc/scan',b'{"uid":"AABBCCDD"}',headers=token_header,expected=403)
         check('/api/tufty/music/media?category=artists',expected=401)
         from unittest.mock import patch, Mock
         fake=Mock();fake.token_path=private/'spotify_direct_tokens.json'
@@ -144,7 +179,9 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert b'value="M3ro-3D/CURNT-Core"' in system
         assert b'name="github_update_token"' not in system and b'legacy-private-test-token' not in system
         assert b'action="/system/update-install"' not in system
-        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.2','newer':True}))
+        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.3','newer':True}))
+        assert b'action="/system/update-install"' not in check('/?page=system')
+        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.4','newer':True}))
         assert b'action="/system/update-install"' in check('/?page=system')
         cache.unlink()
 
@@ -166,4 +203,4 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         check('/?page=multi',expected=401); check('/diagnostics/backup',expected=401)
         print(f'PASS: {count} HTTP checks, setup, isolation, token uniqueness/revocation and backup restore')
     finally:
-        s.shutdown(); s.server_close()
+        s.shutdown(); s.server_close(); tls.shutdown(); tls.server_close()

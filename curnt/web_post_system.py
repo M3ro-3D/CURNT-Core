@@ -483,7 +483,15 @@ def handle_system_post(self, form, session) -> None:
     if self.path == '/system/nfc-assignments':
         if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
             self.action_redirect('Nur auf dem Master verfügbar.',page='system',kind='error');return
-        from curnt.services.nfc_tags import known, configure_global, configure_catalogue
+        from curnt.services.nfc_tags import known, configure_global, configure_catalogue, configure_retention
+        if _first(form,'nfc_retention_present','')=='1':
+            try:
+                configure_retention(CONFIG_PATH.parent/'tufty_music.json',
+                    _first(form,'nfc_retention_enabled','')=='1',_first(form,'nfc_retention_minutes',''))
+                self.action_redirect('NFC-Zuordnungen gespeichert.',page='system')
+            except ValueError as exc:
+                self.action_redirect(str(exc),page='system',kind='error')
+            return
         from curnt.services.badgeware import load
         data=load(CONFIG_PATH.parent/'tufty_music.json')
         assignments={}

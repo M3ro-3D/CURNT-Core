@@ -46,6 +46,16 @@ def system_section(path, csrf, language='de'):
     room_options = ''.join('<option value="'+esc(rid)+'">'+esc(room.get('name', rid))+'</option>' for rid,room in rooms.items())
     out = '<section id="nfc-tags" class="nfc-master-section"><h2>'+t('NFC-Tags &amp; Räume','NFC tags &amp; rooms')+'</h2>'
     out += '<p class="hint">'+t('1. Tag an den Tufty halten. 2. Name, Raum und gegebenenfalls Spotify-Gerät festlegen. 3. Einmal speichern. Alle Tuftys und Apps verwenden diese Zuordnung.', '1. Scan a tag with a Tufty. 2. Set its name, room and optional Spotify device. 3. Save once. All Tuftys and apps share this assignment.')+'</p>'
+    from curnt.services.nfc_tags import retention_minutes
+    retention=retention_minutes(doc)
+    out += ('<form method="post" action="/system/nfc-assignments" class="nfc-retention-form">'
+            '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="nfc_retention_present" value="1">'
+            '<details class="nfc-add"'+(' open' if retention else '')+'><summary>'+t('NFC-Optionen','NFC options')+'</summary>'
+            '<label><input type="checkbox" name="nfc_retention_enabled" value="1" onchange="this.form.elements.nfc_retention_minutes.disabled=!this.checked"'+(' checked' if retention else '')+'>'
+            +t('Dock-Zuordnung nach Entnahme beibehalten','Keep dock assignment after removal')+'</label>'
+            '<label class="nfc-retention-duration">'+t('Nachlaufzeit (Minuten)','Retention time (minutes)')+'<input type="number" name="nfc_retention_minutes" min="1" max="1440" step="1" value="'+str(retention or 5)+'" required'+(' disabled' if not retention else '')+' style="max-width:110px"></label>'
+            '<p class="hint">'+t('Gilt pro Tufty über alle Apps hinweg. Ein neuer Tag ersetzt die Zuordnung; App-Wechsel und Standby verlängern die Zeit nicht.', 'Applies per Tufty across apps. A new tag replaces the assignment; app switching and standby do not extend the time.')+'</p>'
+            '<button type="submit">'+t('NFC-Optionen speichern','Save NFC options')+'</button></details></form>')
     if recent:
         _, device, uid = recent[0]
         out += ('<p class="nfc-latest"><span>'+t('Zuletzt erkannt','Last scanned')+'</span><b>'+esc(tag_name(tags.get(uid, {}),uid))+'</b>'
@@ -110,5 +120,11 @@ STYLE = """<style>
 .nfc-add-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
 .nfc-add-grid label{min-width:0;display:grid;gap:4px;font-size:.8rem}
 .nfc-save{margin-top:18px!important}
+.nfc-retention-form .nfc-add{margin:8px 0 16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.nfc-retention-form label{margin:10px 0!important;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nfc-retention-form input[type=checkbox]{width:auto!important;margin:0!important}
+.nfc-retention-form input[type=number]{margin:0!important;width:110px!important}
+.nfc-retention-form:not(:has(input[type=checkbox]:checked)) .nfc-retention-duration{display:none!important}
+
 @media(max-width:720px){.nfc-table-header{display:none}.nfc-master-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"tag remove" "name room" "music music";gap:8px 10px}.nfc-tag-cell{grid-area:tag}.nfc-name-cell{grid-area:name}.nfc-room-cell{grid-area:room}.nfc-music-cell{grid-area:music}.nfc-mobile-label{display:block;font-size:.73rem;color:var(--muted);margin:0 0 4px}.nfc-master-row .nfc-remove{grid-area:remove;justify-self:end}.nfc-add-grid{grid-template-columns:1fr}.nfc-master-row .nfc-speaker-cell{grid-column:1/-1;grid-template-columns:1fr;gap:4px}}
 </style>"""

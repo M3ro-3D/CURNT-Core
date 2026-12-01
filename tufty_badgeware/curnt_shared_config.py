@@ -2,7 +2,8 @@
 # Ablage: /curnt_shared_config.py (Stammverzeichnis des Badgeware-Laufwerks).
 # WLAN-Zugangsdaten bleiben in Badgeware /secrets.py.
 # Download credentials from CURNT > Devices > Tufty > Device.
-SERVER_URL = ""
+SERVER_URL = ""  # https://MASTER:8443
+TLS_CA_DER_B64 = ""  # Download from the trusted master, never disable verification
 API_TOKEN = ""
 LANGUAGE = "en"  # en or de; generated from the master language
 

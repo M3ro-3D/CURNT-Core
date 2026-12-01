@@ -85,7 +85,7 @@ def device_body(path, key, csrf, language='de', message=''):
     out += '<button type="submit"'+('' if selected_apps else ' disabled')+'>'+t('Aktivierte Apps herunterladen (.zip)','Download enabled apps (.zip)')+'</button></form>'
     out += '<span class="bw-status">'+(', '.join(APP_LABELS[app] for app in selected_apps) if selected_apps else t('Noch keine App aktiviert','No app enabled'))+'</span></div>'
     out += '<p class="bw-status">'+t('Nur ausgewählte Apps und gemeinsame UI-Dateien. Zugangsdaten bleiben separat.','Enabled apps and shared UI files only. Credentials stay separate.')+'</p>' 
-    out += '<div data-badgeware-details hidden>'+row(t('Master-Adresse','Master address'),'<input aria-label="'+t('Master-Adresse','Master address')+'" type="url" data-badgeware-master-url placeholder="http://192.168.x.x:8080" autocomplete="off">')
+    out += '<div data-badgeware-details hidden>'+row(t('Master-Adresse','Master address'),'<input aria-label="'+t('Master-Adresse','Master address')+'" type="url" data-badgeware-master-url placeholder="https://192.168.x.x:8443" autocomplete="off">')
     out += '<div class="bw-actions"><button type="button" data-badgeware-download disabled>'+t('curnt_shared_config.py herunterladen','Download curnt_shared_config.py')+'</button><span class="bw-status">'+t('Ziel: /curnt_shared_config.py','Target: /curnt_shared_config.py')+'</span></div>'
     out += '<details class="bw-code"><summary>'+t('Dateiinhalt anzeigen / kopieren','Show / copy file contents')+'</summary><label for="badgeware-credentials-'+esc(key)+'">curnt_shared_config.py</label><textarea readonly id="badgeware-credentials-'+esc(key)+'" rows="5" spellcheck="false" data-badgeware-config></textarea><div class="bw-actions"><button type="button" class="secondary" data-badgeware-copy disabled>'+t('Kopieren','Copy')+'</button></div></details><p class="bw-status" data-badgeware-error role="status"></p></div></div>'
     brightness=badgeware.display_brightness(doc,key)
@@ -197,17 +197,17 @@ document.querySelectorAll('[data-badgeware-reveal]').forEach(btn=>btn.addEventLi
  const urlField=card.querySelector('[data-badgeware-master-url]'), copy=card.querySelector('[data-badgeware-copy]'), download=card.querySelector('[data-badgeware-download]');
  if(!details.hidden){details.hidden=true;urlField.oninput=null;config.value='';copy.disabled=true;download.disabled=true;error.textContent='';return;}
  details.hidden=false;btn.disabled=true;copy.disabled=true;download.disabled=true;
- if(!urlField.value)urlField.value=location.origin==='null'?'':location.origin;
+ if(!urlField.value)urlField.value=location.hostname?'https://'+location.hostname+':8443':'';
  try{
   const r=await fetch('/multi/badgeware/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf_token:card.querySelector('[name=csrf_token]').value,badgeware_id:card.dataset.badgewareId})});
-  const x=await r.json();if(!r.ok||!x.token)throw new Error(x.error||'Unavailable');
+  const x=await r.json();if(!r.ok||!x.token||!x.tls_ca_der_b64)throw new Error(x.error||'Unavailable');
   const format=()=>{
     const master=urlField.value.trim().replace(/\/$/,'');
-    if(!/^https?:\/\/[^\s/]+(?::\d+)?$/.test(master)){
-      config.value='';copy.disabled=true;download.disabled=true;error.textContent=card.dataset.language==='en'?'Enter a complete master address without a path (http://IP:8080).':'Bitte eine vollständige Master-Adresse ohne Pfad eintragen (http://IP:8080).';return;
+    if(!/^https:\/\/[a-zA-Z0-9.-]+:8443$/.test(master)){
+      config.value='';copy.disabled=true;download.disabled=true;error.textContent=card.dataset.language==='en'?'Enter a complete master address without a path (https://IP:8443).':'Bitte eine vollständige Master-Adresse ohne Pfad eintragen (https://IP:8443).';return;
     }
     error.textContent='';
-    config.value='SERVER_URL = '+JSON.stringify(master)+'\nAPI_TOKEN = '+JSON.stringify(x.token)+'\nLANGUAGE = '+JSON.stringify(card.dataset.language==='en'?'en':'de')+'\nBRIGHTNESS = 0.5\nMUSIC_SERVICE = "Spotify"\nCASELIGHTS_ENABLED = False\nCASELIGHTS_BRIGHTNESS = 0.12\nNFC_ENABLED = '+(card.dataset.nfcReaderEnabled==='1'?'True':'False')+'\nNFC_I2C_BUS = None\n\ndef make_nfc_i2c():\n    from machine import I2C\n    return I2C() if NFC_I2C_BUS is None else I2C(NFC_I2C_BUS, freq=100000)\n';
+    config.value='SERVER_URL = '+JSON.stringify(master)+'\nTLS_CA_DER_B64 = '+JSON.stringify(x.tls_ca_der_b64)+'\nAPI_TOKEN = '+JSON.stringify(x.token)+'\nLANGUAGE = '+JSON.stringify(card.dataset.language==='en'?'en':'de')+'\nBRIGHTNESS = 0.5\nMUSIC_SERVICE = "Spotify"\nCASELIGHTS_ENABLED = False\nCASELIGHTS_BRIGHTNESS = 0.12\nNFC_ENABLED = '+(card.dataset.nfcReaderEnabled==='1'?'True':'False')+'\nNFC_I2C_BUS = None\n\ndef make_nfc_i2c():\n    from machine import I2C\n    return I2C() if NFC_I2C_BUS is None else I2C(NFC_I2C_BUS, freq=100000)\n';
     copy.disabled=false;download.disabled=false;
   };
   urlField.oninput=format;format();

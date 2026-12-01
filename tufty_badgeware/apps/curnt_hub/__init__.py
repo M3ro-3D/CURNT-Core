@@ -6,6 +6,17 @@ The five existing app buttons and the RESET->Badgeware path are preserved.
 """
 from badgeware import *
 import gc
+import sys
+if '/system' not in sys.path: sys.path.append('/system')
+import curnt_tufty_ui as _ui
+badge.mode(HIRES | VSYNC)
+badge.default_clear = None
+_ui.splash(screen,image,rect,shape,color,font.smart,False,'',app='hub')
+display.update()
+_ui.release_splash()
+gc.collect()
+# Keep no full splash framebuffer or image cache across child apps.
+import curnt_nfc_context
 import wifi  # Must be imported before launch(child) to survive module cleanup.
 import curnt_session
 

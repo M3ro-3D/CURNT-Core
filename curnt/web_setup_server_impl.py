@@ -166,7 +166,17 @@ class Handler(WebHTTPMixin, WebGetMixin, WebPostMixin, BaseHTTPRequestHandler):
             logging.getLogger("curnt.web.timing").warning("FLOW_TIMING page=%s device=%s checkpoints=%s ha_states=%s html_bytes=%s", active_page, current_device_id, checkpoints, len(states), len(result.encode("utf-8")))
         return result
 
+    def do_GET(self):
+        from curnt.tufty_tls import allowed
+        if allowed(self, 'GET'): super().do_GET()
+
+    def do_POST(self):
+        from curnt.tufty_tls import allowed
+        if allowed(self, 'POST'): super().do_POST()
+
     def do_HEAD(self):
+        from curnt.tufty_tls import allowed
+        if not allowed(self, 'HEAD'): return
         if self.path.startswith('/api/tufty/timer/chime/'):
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                 self.send_error(403); return

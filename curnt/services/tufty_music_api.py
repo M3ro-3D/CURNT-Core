@@ -21,6 +21,25 @@ from curnt.services.spotify_direct import PRIVATE_DIR, SpotifyDirect
 SETTINGS = PRIVATE_DIR / 'tufty_music.json'
 # Runtime-only desired dock target, scoped to device and provider/HA entity.
 _DOCK_TARGETS = {}
+_NFC_TARGETS = {}
+
+
+def _remember_nfc(config, desired):
+    key=dock_key(config)
+    if key not in _NFC_TARGETS:
+        _NFC_TARGETS[key]=_DOCK_TARGETS.get(key)
+    if desired:
+        _DOCK_TARGETS[key]=desired
+
+
+def _release_nfc(config):
+    key=dock_key(config)
+    if key in _NFC_TARGETS:
+        previous=_NFC_TARGETS.pop(key)
+        if previous: _DOCK_TARGETS[key]=previous
+        else: _DOCK_TARGETS.pop(key,None)
+    return {'action':'released','target':_DOCK_TARGETS.get(key),'selected_target':_DOCK_TARGETS.get(key)}
+
 
 def dock_key(config):
     provider = config.get('provider','home_assistant')
@@ -44,13 +63,13 @@ def authorize(header, config):
 def authenticated_config(header, config):
     # Existing single-device configuration remains valid. New devices have
     # independently revocable tokens and share only master-owned settings.
-    from curnt.services.badgeware import entries, display_brightness, display_ambient_settings, display_mode, media_categories, media_sort, podcast_mode
+    from curnt.services.badgeware import entries, display_brightness, display_ambient_settings, display_mode, media_categories, media_sort, podcast_mode, nfc_settings
     for key, item in entries(config).items():
         if item.get('application', 'curnt_music') == 'curnt_music' and authorize(header, item):
             from curnt.services.nfc_tags import music_docks
             # Once the master owns room assignments, no app-level UID map is authoritative.
             docks = music_docks(config) if isinstance(config.get('nfc_room_assignments'),dict) else item.get('docks',{})
-            return {**(config if key == 'legacy' else {}), **item, 'docks':docks, 'display_brightness':display_brightness(config, key), **display_ambient_settings(config,key), 'display_mode':display_mode(config,key), 'media_categories':media_categories(config,key), 'media_sort':media_sort(config,key), 'podcast_mode':podcast_mode(config,key), 'caselights_enabled':item.get('caselights_enabled',config.get('caselights_enabled',False) if item.get('token')==config.get('token') else False), 'caselights_brightness':item.get('caselights_brightness',config.get('caselights_brightness',12) if item.get('token')==config.get('token') else 12)}
+            return {**(config if key == 'legacy' else {}), **item, **nfc_settings(config,key), 'docks':docks, 'display_brightness':display_brightness(config, key), **display_ambient_settings(config,key), 'display_mode':display_mode(config,key), 'media_categories':media_categories(config,key), 'media_sort':media_sort(config,key), 'podcast_mode':podcast_mode(config,key), 'caselights_enabled':item.get('caselights_enabled',config.get('caselights_enabled',False) if item.get('token')==config.get('token') else False), 'caselights_brightness':item.get('caselights_brightness',config.get('caselights_brightness',12) if item.get('token')==config.get('token') else 12)}
     return None
 
 
@@ -182,24 +201,31 @@ def dock_command(config, private, payload):
     if payload.get('observe_only') is True:
         desired = normalized.get(normalize_uid(payload['uid']))
         if desired:
-            _DOCK_TARGETS[dock_key(config)] = desired
-        return {'action':'remember' if desired else 'ignore','target':desired}
+            _remember_nfc(config,desired)
+        elif config.get('nfc_retention_minutes',0):
+            _release_nfc(config)
+        result={'action':'remember' if desired else 'ignore','target':desired}
+        if config.get('nfc_retention_minutes',0): result['selected_target']=_DOCK_TARGETS.get(dock_key(config))
+        return result
     music = bridge(config, private)
     current = music.state()
     plan = dock_action(payload['uid'], normalized, current['sources'], current['playing'], current['source'])
     if plan['action'] == 'ignore':
+        if config.get('nfc_retention_minutes',0):
+            _release_nfc(config)
+            return dict(plan,selected_target=_DOCK_TARGETS.get(dock_key(config)))
         return plan
     mode = config.get('dock_insert_action', 'transfer')
     if mode not in ('transfer', 'remember', 'none'):
         raise ValueError('Invalid dock insertion policy')
     if mode == 'none':
-        if payload.get('scoped') is True: _DOCK_TARGETS[dock_key(config)] = plan['target']
+        if payload.get('scoped') is True: _remember_nfc(config,plan['target'])
         return {'action': 'none', 'target': plan['target']}
     if mode == 'remember' and plan['action'] == 'transfer':
         plan = {'action': 'remember', 'target': plan['target']}
     if plan['action'] == 'transfer':
         music.command('select_source', plan['target'])
-    _DOCK_TARGETS[dock_key(config)] = plan['target']
+    _remember_nfc(config,plan['target'])
     return plan
 
 
@@ -296,6 +322,8 @@ def command(config,private,payload):
     if not isinstance(payload,dict): raise ValueError('Expected JSON object')
     action=payload.get('action')
     scoped = payload.get('scoped') is True
+    if action == 'release_dock':
+        return _release_nfc(config)
     if action == 'takeover':
         desired = _DOCK_TARGETS.get(dock_key(config))
         music = bridge(config, private)
@@ -311,6 +339,9 @@ def command(config,private,payload):
             if current['source'] != desired:
                 raise ValueError('Wiedergabe läuft an einem anderen Ziel')
     if action == 'dock':
+        if payload.get('retained') is True:
+            if not config.get('nfc_retention_minutes',0): return _release_nfc(config)
+            payload=dict(payload,observe_only=True)
         return dock_command(config, private, payload)
     if action == 'undock':
         return undock_command(config, private, scoped=payload.get('scoped') is True)
@@ -356,6 +387,7 @@ def command(config,private,payload):
                 raise ValueError('Playback target missing or unknown dock')
             result = music.play_media_on_source(match['id'], match.get('_ha_type',match['media_type']), source)
             if scoped:
+                if payload.get('nfc_auto') is not True: _NFC_TARGETS.pop(dock_key(config),None)
                 _DOCK_TARGETS[dock_key(config)] = source
             elif 'source' in payload:
                 _DOCK_TARGETS.pop(dock_key(config), None)
@@ -375,6 +407,7 @@ def command(config,private,payload):
         raise ValueError('Unsupported command')
     result = bridge(config,private).command(action,payload.get('value'))
     if action == 'select_source':
+        _NFC_TARGETS.pop(dock_key(config),None)
         if scoped: _DOCK_TARGETS[dock_key(config)] = payload['value']
         else: _DOCK_TARGETS.pop(dock_key(config), None)
     return result
@@ -386,6 +419,7 @@ def handle_get(handler, private):
         handler.send_json({'error':'unauthorized'},401); return
     try:
         data = get_state(config,private)
+        data['nfc_retention_minutes'] = config.get('nfc_retention_minutes',0)
         data['selected_target'] = _DOCK_TARGETS.get(dock_key(config))
         data['display_brightness'] = config['display_brightness'] / 100
         for name in ('display_auto_brightness','display_brightness_min','display_brightness_max'):
@@ -413,9 +447,9 @@ def handle_post(handler, private):
         if len(body)!=length: raise ValueError('Incomplete body')
         payload=json.loads(body)
         candidate = payload.get('action') if isinstance(payload, dict) else None
-        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover'):
+        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock'):
             action = candidate
-        if action == 'dock' and isinstance(payload,dict) and payload.get('uid') is not None:
+        if action == 'dock' and isinstance(payload,dict) and payload.get('uid') is not None and payload.get('retained') is not True:
             from curnt.services.nfc_tags import observe
             from curnt import web_setup as _ws
             observe(_ws.CONFIG_PATH.parent/'tufty_music.json', handler.headers.get('Authorization'), payload['uid'])

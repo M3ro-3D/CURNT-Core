@@ -1,0 +1,3 @@
+# 0.7.3rc3 — Startup frame and Room Control confirmation
+
+All four apps now explicitly flush their branded splash frame before network/config initialization. The Hub retains its four stripes. The delayed connection messages are unchanged; no artificial wait. Splash rendering resets the clip and paints the complete screen. Room Control performs bounded, read-only state confirmation after an accepted command (immediate, then 0.5/0.5/1/2 s gaps, stopping as soon as HA confirms). No optimistic state or repeated command. On room change, sleep or link loss, pending confirmation is discarded. Normal 10 s polling and HTTPS configuration are unchanged. Physical validation still required.

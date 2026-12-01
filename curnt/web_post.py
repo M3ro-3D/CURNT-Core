@@ -51,6 +51,28 @@ SATELLITE_MASTER_ONLY_PATHS = {
 
 class WebPostMixin:
     def do_POST(self) -> None:
+        if self.path == '/api/tufty/nfc/scan':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                return self.send_json({'error':'master_only'},403)
+            from curnt.services import badgeware,nfc_tags
+            import json
+            path=CONFIG_PATH.parent/'tufty_music.json'
+            try:
+                doc=badgeware.load(path)
+                auth=self.headers.get('Authorization')
+                key=nfc_tags.key_from_auth(doc,auth)
+                if key is None or not badgeware.nfc_settings(doc,key)['nfc_retention_minutes']:
+                    return self.send_json({'error':'unauthorized'},403)
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=1024: raise ValueError('Invalid body')
+                data=json.loads(self.rfile.read(size))
+                if not isinstance(data,dict): raise ValueError('Invalid body')
+                _,uid=nfc_tags.observe(path,auth,data.get('uid'))
+                return self.send_json({'ok':True,'uid':uid})
+            except (ValueError,TypeError,KeyError):
+                return self.send_json({'error':'invalid_scan'},400)
+            except PermissionError:
+                return self.send_json({'error':'unauthorized'},403)
         if self.path == '/api/tufty/timer/command':
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_json({'error': 'master_only'}, 403); return
@@ -156,7 +178,12 @@ class WebPostMixin:
                 key = _first(form, "badgeware_id", "")
                 if self.path.endswith("/token"):
                     item = badgeware.entries(badgeware.load(path)).get(key)
-                    self.send_json({"token": item["token"]} if item else {"error": "not_found"}, 200 if item else 404)
+                    if not item:
+                        self.send_json({"error":"not_found"},404)
+                    else:
+                        from curnt.tufty_tls import material
+                        _, ca = material(CONFIG_PATH.parent)
+                        self.send_json({"token":item["token"],"tls_ca_der_b64":ca})
                 elif self.path.endswith("/app-package"):
                     from curnt.services.tufty_download import archive_for_device
                     self._curnt_return_page = "device"

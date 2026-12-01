@@ -145,6 +145,12 @@ def caselight_settings(doc, key):
             'caselights_brightness': value / 100.0}
 
 
+def nfc_settings(doc, key):
+    from curnt.services.nfc_tags import retention_minutes
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    return {'nfc_retention_minutes': retention_minutes(doc) if target.get('nfc_reader_enabled') is True else 0}
+
+
 def display_ambient_settings(doc, key):
     """Tufty-local light-sensor controls; never use the master as the sensor."""
     target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})

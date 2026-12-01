@@ -172,7 +172,8 @@ def config(doc, key):
             'presets': [dict(v, alarm=_alarm(v.get('alarm') or {})) for v in presets[:MAX_PRESETS]],
             'brightness': badgeware.display_brightness(doc, key),
             **badgeware.display_ambient_settings(doc,key),
-            **badgeware.caselight_settings(doc,key)}
+            **badgeware.caselight_settings(doc,key),
+            **badgeware.nfc_settings(doc,key)}
 
 
 def configure(path, key, form):
@@ -278,7 +279,8 @@ def _snapshot(run, setup):
             'presets': [{'name':v['name'],'seconds':v['seconds']} for v in setup['presets']],
             'brightness': setup['brightness'],
             **{name:setup[name] for name in ('display_auto_brightness','display_brightness_min','display_brightness_max',
-                                            'caselights_enabled','caselights_brightness')}}
+                                            'caselights_enabled','caselights_brightness')},
+            'nfc_retention_minutes':setup.get('nfc_retention_minutes',0)}
 
 
 def state(config_path, key, setup):
@@ -345,7 +347,8 @@ def command(config_path, key, setup, payload):
                 from curnt.services.tufty_dock import normalize_uid
                 from curnt.services.tufty_audio_outputs import validate_target
                 doc = badgeware.load(config_path)
-                if device(doc,key).get('nfc_reader_enabled') is True:
+                if (device(doc,key).get('nfc_reader_enabled') is True and
+                        (payload.get('retained_dock') is not True or badgeware.nfc_settings(doc,key)['nfc_retention_minutes'])):
                     target = (doc.get('nfc_tag_audio_targets') or {}).get(normalize_uid(uid))
                     # No gong remains no gong; the preset's speaker is its default.
                     if target and alarm.get('speaker') and alarm.get('tone') != 'none':
@@ -852,6 +855,7 @@ def handle(handler, config_path, method):
                 _, uid = observe(config_path, handler.headers.get('Authorization'), body.get('uid'))
                 return handler.send_json({'ok':True,'uid':uid})
             if (isinstance(body,dict) and body.get('command') == 'start' and body.get('dock_uid') is not None
+                    and body.get('retained_dock') is not True
                     and device(badgeware.load(config_path),key).get('nfc_reader_enabled') is True):
                 from curnt.services.nfc_tags import observe
                 observe(config_path,handler.headers.get('Authorization'),body['dock_uid'])

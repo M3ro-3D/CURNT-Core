@@ -8,21 +8,24 @@ try:
     import curnt_session as _session
 except ImportError:
     _session = None
+
+# Show the actual branded startup frame before imports or synchronous network I/O.
+# Connection messages remain delayed; no minimum splash duration is imposed.
+badge.mode(HIRES | VSYNC)
+badge.default_clear = None
+import sys as _sys
+if '/system' not in _sys.path: _sys.path.append('/system')
+import curnt_tufty_ui as _startup_ui
+_startup_ui.splash(screen,image,rect,shape,color,font.smart,False,'',app='timer')
+display.update()
+_startup_ui.release_splash()
 if _session is not None:
     _session.arm_home()
 
-badge.mode(HIRES | VSYNC)
-screen.pen = color.rgb(18,18,18)
-screen.clear()
-display.update()
 
 import json
 import time
 import wifi
-try:
-    import urequests as requests
-except ImportError:
-    import requests
 import sys as _sys
 if '/system' not in _sys.path:
     _sys.path.append('/system')
@@ -37,6 +40,8 @@ try:
 except ImportError:
     NFC_ENABLED = False
 import curnt_tufty_ui as ui
+import curnt_nfc_context as _nfc_context
+_dock_context=_nfc_context.context
 light = ui.AmbientBrightness(badge,globals().get('set_brightness',lambda _:None),BRIGHTNESS)
 hold_leds = ui.HoldLightRamp(badge, CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
 nfc_leds = ui.NfcLightFeedback(badge, CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
@@ -87,7 +92,7 @@ def request(endpoint, payload=None):
     try:
         response = net_send(SERVER_URL, '/api/tufty/timer/' + endpoint, payload,
                             {'Authorization':'Bearer '+API_TOKEN, 'Content-Type':'application/json'},
-                            requests, wifi, '/system/apps/curnt_timer/.master_ip.json')
+                            wifi, '/system/apps/curnt_timer/.master_ip.json')
         result = response.json()
         return result if response.status_code == 200 and isinstance(result,dict) else None
     except Exception:
@@ -103,6 +108,7 @@ def nfc_scan_once():
         uid = nfc_read_uid()
     except Exception:
         uid = None
+    _dock_context.sample(uid)
     nfc_leds.sample(uid, time.ticks_ms())
     return uid
 
@@ -125,11 +131,16 @@ def poll_nfc(now, ready):
 
 
 def start_with_dock(payload):
-    # A historical or debounced UID must not route a new timer to an absent dock.
+    # Physical read wins. Only an explicitly enabled, unexpired lease may route a missing tag.
     if nfc_scanner is not None:
         uid = nfc_scan_once()
         if uid:
             payload['dock_uid'] = uid
+        else:
+            retained=_dock_context.current()
+            if retained:
+                payload['dock_uid']=retained
+                payload['retained_dock']=True
     return request('command',payload)
 
 
@@ -153,6 +164,7 @@ def apply_state(value):
     if not isinstance(value,dict) or 'status' not in value:
         return False
     remote = value
+    _dock_context.configure(value)
     light.configure(value)
     nfc_leds.configure(value)
     hold_leds.configure(value)
@@ -351,6 +363,8 @@ def run():
         except Exception: pass
     last_change = time.ticks_ms()
     painted=None
+    startup=True
+    startup_at=time.ticks_ms()
     ready_before=False
     while True:
         now=time.ticks_ms()
@@ -370,6 +384,7 @@ def run():
         if blank:
             if pressed:
                 blank=False
+                startup=True;startup_at=now
                 if _session is not None: _session.display_on()
                 light.on()
                 last_fetch=None;seen_state=False
@@ -381,6 +396,7 @@ def run():
                 time.sleep_ms(80);badge.poll();continue
         if time.ticks_diff(now,last_change)>=180000:
             blank=True
+            _dock_context.suspend()
             light.off()
             pause_nfc()
             hold_leds.cancel()
@@ -393,7 +409,7 @@ def run():
             last_fetch=now
             apply_state(request('state'))
         ready_before=ready
-        if ready:
+        if ready and seen_state:
             others=poll_keys(now)
             if len(others)==1 and b_pressed_at is None:
                 handle_key(others[0],now)
@@ -406,6 +422,14 @@ def run():
         hold_leds.render(nfc_leds.level(0,now) if hold_leds.key is None else 0,now)
         current=(ready,seen_state,selection,manual_seconds,remote.get('status'),
                  remote.get('run_id'),remaining(now),remote.get('result'),remote.get('audio_error'),message if message_at and time.ticks_diff(now,message_at)<2300 else '')
+        if seen_state: startup=False
+        if startup and not seen_state:
+            if time.ticks_diff(now,startup_at)>=ui.STARTUP_SPLASH_GRACE_MS:
+                problem=ui.tr('CURNT-Konfiguration fehlt','CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else (ui.tr('CURNT nicht erreichbar','CURNT unavailable') if ready else ui.tr('WLAN wird verbunden ...','Connecting to Wi-Fi ...'))
+                if painted!=problem:
+                    ui.splash(screen,image,rect,shape,color,FONT,VECTOR,problem,app='timer')
+                    display.update();painted=problem
+            time.sleep_ms(40);badge.poll();continue
         if current!=painted:
             draw(now,ready)
             display.update()

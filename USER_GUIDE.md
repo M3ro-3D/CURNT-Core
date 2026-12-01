@@ -4,6 +4,8 @@ The five front buttons control all four applications. The diagrams are schematic
 
 ![Front buttons and Hub navigation](docs/core/controls.svg)
 
+If rear lighting is enabled, supported long-press actions ramp from 10% to 80% and return to normal on release/activation. NFC reads have their own light sequence.
+
 ## CURNT Hub
 
 CURNT Hub combines the four individual applications into a single remote control experience. It maintains the Wi-Fi connection when switching between applications, reducing loading times and avoiding unnecessary reconnections.
@@ -18,7 +20,8 @@ The applications are cycled in the following order:
 
 To conserve battery power, Wi-Fi is disconnected when the display goes to sleep and reconnected when the device wakes.
 
-The Hub is optional if you only intend to use a single application.
+The Hub is optional if you only intend to use a single application. Each app has a branded startup screen: green for Music, blue for Room, orange for Print and dark red for Timer. The Hub uses all four colours as vertical stripes. No artificial startup delay is added.
+
 ## Music Remote
 
 ![Music Remote schematic](docs/core/music.svg)
@@ -44,7 +47,7 @@ When music is playing elsewhere, the start screen shows **Choose music** and **T
 | B | Next room if offered; otherwise confirm staged value or shown action | Select device within current category if multiple |
 | Up / Down | Switch light on/off or change target value, depending on device | Open dimmer/fine control when supported |
 
-In lists Up/Down navigates, B selects, A returns. In fine control Up/Down changes the value, B applies, A/C exits. Room and device choices are configured centrally in the web interface. When multiple lights are configured their identifying colors are UI markers, not commanded light colors.
+In lists Up/Down navigates, B selects, A returns. In fine control Up/Down changes the value, B applies, A/C exits. Room and device choices are configured centrally in the web interface. When multiple lights are configured their identifying colors are UI markers, not commanded light colors. After a successful command, Room Control briefly checks for a confirmed state change more frequently. The displayed state remains based on Home Assistant, not an assumed result.
 
 ## Print Monitor
 
@@ -68,3 +71,5 @@ Timers are owned by the master and continue while the remote sleeps or another a
 ## NFC docks
 
 Each tag can have a room, an independent Spotify playback target and an optional timer speaker. Multiple tags may refer to the same room. Opening an app at a stationary dock does not itself transfer Spotify playback; manual takeover is available when appropriate. NFC polling is periodic, so very brief removal/reinsertion may not be detected. NFC options and mappings are stored centrally on the master, while scanning and feedback are local to the Tufty.
+
+Optional **NFC retention** under System → NFC tags → NFC options keeps the last dock assignment for the selected number of minutes after removal (1–1440; disabled by default). A new tag replaces it. The Hub shares the same local assignment and expiry across apps, including Print Monitor while enabled. Manual room/target selection takes precedence until a new tag or expiry. Standby and switching do not extend the retention time; if removal occurs while the reader is suspended, the last actual observation is used conservatively. No automatic Spotify transfer is triggered by restoring a retained assignment. A running timer retains its originally selected speaker. Update all Tufty apps and shared assets together.

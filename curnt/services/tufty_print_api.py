@@ -122,7 +122,7 @@ def authenticate(path,header):
 
 def _ambient_for_auth(path, key):
     doc = badgeware.load(path)
-    return {**badgeware.display_ambient_settings(doc,key),**badgeware.caselight_settings(doc,key)}
+    return {**badgeware.display_ambient_settings(doc,key),**badgeware.caselight_settings(doc,key),**badgeware.nfc_settings(doc,key)}
 
 def fingerprint(config):
     return hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()

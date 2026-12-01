@@ -7,6 +7,7 @@ shared state retained by the hub, besides wifi and Badgeware itself.
 import time
 import wifi
 import gc
+import curnt_nfc_context as nfc_context
 from badgeware import *
 
 ACTIVE = True
@@ -94,6 +95,7 @@ def menu_presses(pressed):
 def display_off():
     """Make the energy contract explicit: no association while display sleeps."""
     global _wifi_sleeping
+    nfc_context.context.suspend()
     if not _wifi_sleeping:
         try:
             wifi.disconnect()
@@ -118,6 +120,9 @@ def after_switch():
     """Badgeware.launch() cleans child modules; finalize GC and telemetry."""
     global _pair_started
     _pair_started = None
+    nfc_context.context.suspend()
+    import curnt_tufty_ui
+    curnt_tufty_ui.release_splash()
     gc.collect()
     if hasattr(gc, 'mem_free'):
         print('CURNT hub free memory:', gc.mem_free())

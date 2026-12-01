@@ -10,17 +10,21 @@ try:
     import curnt_session as _curnt_session
 except ImportError:
     _curnt_session = None
+
+
+# Show the actual branded startup frame before imports or synchronous network I/O.
+# Connection messages remain delayed; no minimum splash duration is imposed.
+badge.mode(HIRES | VSYNC)
+badge.default_clear = None
+import sys as _sys
+if '/system' not in _sys.path: _sys.path.append('/system')
+import curnt_tufty_ui as _startup_ui
+_startup_ui.splash(screen,image,rect,shape,color,font.smart,False,'',app='music')
+display.update()
+_startup_ui.release_splash()
 if _curnt_session is not None:
     _curnt_session.arm_home()
 
-
-# An app switch retains the previous framebuffer. Blank it *before* imports,
-# network startup or the delayed status splash can expose the previous app.
-# display.update() flushes only pixels (no button polling or extra delay).
-badge.mode(HIRES | VSYNC)
-screen.pen = color.rgb(18, 18, 18)
-screen.clear()
-display.update()
 
 
 # Die Zugangsdaten und lokalen Optionen liegen ausschließlich im Badgeware-Root.
@@ -28,17 +32,15 @@ import sys as _sys
 if '/system' not in _sys.path: _sys.path.append('/system')
 from curnt_shared_config import SERVER_URL, API_TOKEN, BRIGHTNESS, MUSIC_SERVICE, NFC_ENABLED, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS
 import curnt_tufty_ui as curnt_ui
+import curnt_nfc_context as _nfc_context
+_dock_context=_nfc_context.context
+_retention_sync=False  # sentinel: no sync yet
+_retention_retry=None
+_charge_prior_uid=None
 light = curnt_ui.AmbientBrightness(badge,globals().get('set_brightness',lambda _:None),BRIGHTNESS)
 hold_leds = curnt_ui.HoldLightRamp(badge,CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
 nfc_leds = curnt_ui.NfcLightFeedback(badge, CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
 
-try:
-    import urequests as requests
-except ImportError:
-    try:
-        import requests
-    except ImportError:
-        requests = None
 try:
     import wifi
 except ImportError:
@@ -199,7 +201,7 @@ def request(path, payload=None):
     is_state_request = path == '/api/tufty/music/state'
     if is_state_request:
         state_request_problem = 'client'
-    if not SERVER_URL or requests is None:
+    if not SERVER_URL or not API_TOKEN:
         return None
     headers = {"Authorization": "Bearer " + API_TOKEN, "Content-Type": "application/json"}
     response = None
@@ -210,7 +212,7 @@ def request(path, payload=None):
             return None
         if is_state_request:
             state_request_problem = 'master'
-        response = net_send(SERVER_URL, path, payload, headers, requests, wifi, '/system/apps/curnt_music/.master_ip.json')
+        response = net_send(SERVER_URL, path, payload, headers, wifi, '/system/apps/curnt_music/.master_ip.json')
         if path == '/api/tufty/music/command':
             code = response.status_code
             try:
@@ -252,7 +254,7 @@ def request(path, payload=None):
 def poll():
     global status, last_track, pulse_until, last_state_poll, connected, BRIGHTNESS, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS, end_poll_at, end_poll_track, end_poll_attempt, next_regular_poll_ms
     global page, index, selected_media, menu_message, last_draw
-    global nfc_pending_uid, nfc_pending_sync, nfc_last_try
+    global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync
     data = request("/api/tufty/music/state")
     if not isinstance(data, dict):
         status = "DEMO" if not SERVER_URL else "CURNT offline"
@@ -261,6 +263,7 @@ def poll():
         next_regular_poll_ms = POLL_MS
         if page == 'volume': page = 'player'
         return
+    _dock_context.configure(data)
     received_at = time.ticks_ms()
     previous_anchor = state.get('position')
     previous_slew = state.get('position_slew', 0)
@@ -279,7 +282,9 @@ def poll():
         if isinstance(data.get(field), str):
             state[field] = data[field]
     state['selected_target'] = data.get('selected_target') if isinstance(data.get('selected_target'),str) else None
-    if not state['selected_target'] and dock_uid and dock_room and nfc_active_uid == dock_uid:
+    if not state['selected_target'] and _dock_context.minutes and dock_uid and dock_room and _dock_context.for_app('music')==dock_uid:
+        _retention_sync=False
+    if not state['selected_target'] and dock_uid and dock_room and nfc_active_uid == dock_uid and not _dock_context.minutes:
         # Master restart: recover the stationary dock without transferring playback.
         state['selected_target'] = dock_room
         if nfc_pending_uid is None:
@@ -448,20 +453,26 @@ def command(action, value=None, **target):
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
     status = curnt_ui.tr('Befehl gesendet', 'Command sent') if accepted else (curnt_ui.tr('Befehl fehlgeschlagen', 'Command failed') if rejected else 'Bestätigung fehlt')
     if accepted:
-        if action == 'dock' and result.get('target'):
+        if action == 'release_dock':
+            state['selected_target'] = result.get('target')
+        elif action == 'dock' and result.get('target'):
             if state.get('selected_target') != result['target'] and page == 'player':
                 index = 0
                 last_draw = None
             state['selected_target'] = result['target']
+        elif action == 'dock' and 'selected_target' in result:
+            state['selected_target']=result['selected_target']
         elif action == 'select_source':
+            _dock_context.manual('music')
             state['selected_target'] = value
         elif action in ('play_media','play_playlist') and target.get('source'):
+            if target.get('nfc_auto') is not True: _dock_context.manual('music')
             state['selected_target'] = target['source']
     # NFC tags can be present as soon as the Music Remote opens. A successful
     # automatic dock/undock report is internal synchronization, not feedback to
     # a button press. Do not mask the idle onboarding labels with the generic
     # 'Befehl gesendet' notice. Still surface failures to the user.
-    if accepted and action in ('dock', 'undock'):
+    if accepted and action in ('dock', 'undock', 'release_dock'):
         notice, notice_at = '', None
     else:
         notice, notice_at = status, time.ticks_ms()
@@ -865,7 +876,7 @@ def draw_text_content(now):
 
 
 def draw_splash(message):
-    curnt_ui.splash(screen,image,rect,shape,color,UI_FONT,VECTOR_FONT,message)
+    curnt_ui.splash(screen,image,rect,shape,color,UI_FONT,VECTOR_FONT,message,app="music")
 
 
 def foreign_playback():
@@ -1391,8 +1402,8 @@ def handle_button(key):
                 return
             state['media_return_page'] = page
             media_index = index
-            if dock_uid and dock_room and nfc_active_uid == dock_uid:
-                select_media(selected_media, source=state.get('selected_target') or dock_room)
+            if dock_uid and dock_room and (nfc_active_uid == dock_uid or _dock_context.for_app('music') == dock_uid) and (not _dock_context.minutes or _dock_context.for_app('music') == dock_uid):
+                select_media(selected_media, source=state.get('selected_target') or dock_room, nfc_auto=True)
             else:
                 load_rooms('sources')
         elif selected_media:
@@ -1509,6 +1520,7 @@ def nfc_scan_once():
         uid = nfc_read_uid()
     except Exception:
         uid = None
+    _dock_context.sample(uid)
     nfc_leds.sample(uid, time.ticks_ms())
     return uid
 
@@ -1521,28 +1533,36 @@ def poll_nfc(now, link_ready):
     Scan reports are retried while the master is temporarily unavailable.
     """
     global dock_uid, dock_room, page, index, menu_message
-    global nfc_pending_uid, nfc_last_try, nfc_active_uid, nfc_sync_only, nfc_pending_sync
+    global nfc_pending_uid, nfc_last_try, nfc_active_uid, nfc_sync_only, nfc_pending_sync, _retention_sync, _charge_prior_uid
     if not NFC_ENABLED or nfc_read_uid is None or screen_off:
         return
     try:
+        previous_retained = _dock_context.current()
         present = usb_present()
+        if present is True and charge_scanner.connected is not True:
+            _charge_prior_uid=previous_retained
         if charge_scanner.connected is True and present is False:
             nfc_sync_only = False
+            if _dock_context.minutes:
+                _dock_context.sample(None)
         event = charge_scanner.tick(present, now, nfc_scan_once) if present is not None else None
         if event is not None:
             kind, uid = event
             if kind == 'undock':
                 nfc_leds.absent()
-                dock_uid, dock_room = None, None
+                _dock_context.sample(None)
+                if not _dock_context.for_app('music'):
+                    dock_uid, dock_room = None, None
                 nfc_pending_uid = nfc_active_uid = None
                 nfc_last_try = None
                 passive_scanner.pause()
                 if link_ready:
                     command('undock')
             elif kind == 'dock':
-                dock_uid, dock_room = None, None
+                if not _dock_context.minutes or dock_uid!=uid:
+                    dock_uid, dock_room = None, None
                 nfc_pending_uid, nfc_last_try = uid, None
-                nfc_pending_sync, nfc_sync_only = nfc_sync_only, False
+                nfc_pending_sync, nfc_sync_only = (nfc_sync_only or bool(_charge_prior_uid and _charge_prior_uid == uid)), False
                 # The USB window already read this UID. Do not query or
                 # send a second dock event in this iteration or 5 s later.
                 passive_scanner.active = uid
@@ -1557,16 +1577,20 @@ def poll_nfc(now, link_ready):
             if scan_due and not candidate and passive_scanner.active is None:
                 nfc_sync_only = False
             if candidate and candidate != nfc_active_uid:
-                dock_uid, dock_room = None, None
+                if not _dock_context.minutes or dock_uid!=candidate:
+                    dock_uid, dock_room = None, None
                 nfc_pending_uid, nfc_last_try = candidate, None
-                nfc_pending_sync, nfc_sync_only = nfc_sync_only, False
+                nfc_pending_sync, nfc_sync_only = (nfc_sync_only or bool(previous_retained and previous_retained == _dock_context.current())), False
 
         if passive_scanner.active is None and not (charge_scanner.remaining and not charge_scanner.reported):
-            dock_uid, dock_room = None, None
+            if not _dock_context.for_app('music'):
+                dock_uid, dock_room = None, None
             nfc_active_uid = None
             # A removed tag must not cause a stale playback transfer later.
             nfc_pending_uid = None
 
+        if _dock_context.minutes and nfc_pending_uid and (_dock_context.for_app('music') != nfc_pending_uid or _dock_context.physical() != nfc_pending_uid):
+            nfc_pending_uid=None
         if (link_ready and nfc_pending_uid and
                 not nfc_leds.busy(time.ticks_ms()) and
                 (nfc_last_try is None or time.ticks_diff(now, nfc_last_try) >= 10000)):
@@ -1575,6 +1599,8 @@ def poll_nfc(now, link_ready):
             result = command('dock', uid, observe_only=nfc_pending_sync)
             if result is not None:
                 nfc_active_uid = uid
+                if _dock_context.minutes:
+                    _retention_sync=uid
                 if result.get('action') not in ('ignore', None) and result.get('target'):
                     dock_uid, dock_room = uid, result['target']
                     if page == 'sources':
@@ -1589,12 +1615,50 @@ def poll_nfc(now, link_ready):
         pass
 
 
+def sync_retained_music(now, ready):
+    global _retention_sync, _retention_retry, dock_uid, dock_room
+    if not _dock_context.minutes and _retention_sync is False:
+        return True
+    desired=_dock_context.for_app('music')
+    if _retention_sync==desired and (_retention_sync is not False):
+        return True
+    if desired and (nfc_pending_uid==desired or (charge_scanner.remaining and not charge_scanner.reported)):
+        return False
+    if not ready or ( _retention_retry is not None and time.ticks_diff(now,_retention_retry)<1000):
+        return False
+    _retention_retry=now
+    if desired:
+        result=command('dock',desired,observe_only=True,retained=True)
+    else:
+        result=command('release_dock')
+    if result is None:
+        return False
+    _retention_sync=desired if _dock_context.minutes else False
+    if not _dock_context.minutes and _dock_context.physical():
+        # Preserve normal dock operation when turning off the optional lease.
+        result=command('dock',_dock_context.physical(),observe_only=True) or result
+        desired=_dock_context.physical() if result.get('target') else None
+    dock_uid,dock_room=(desired,result.get('target')) if desired and result.get('target') else (None,None)
+    if desired and not result.get('target'):
+        # Unmapped tag: master has restored the prior non-NFC target, if any.
+        state['selected_target']=result.get('selected_target')
+    return True
+
+
 def update(startup=False):
     global startup_problem, startup_attempts
     global last_action, last_poll, screen_off, page, index, command_poll_start, command_poll_index, dock_uid, dock_room, menu_message, last_playing_at, end_poll_attempt, last_light_level, last_draw
     global link_was_ready, startup_problem, startup_attempts, connected
-    global nfc_pending_uid, nfc_active_uid, nfc_sync_only
-    buttons = handle_input(time.ticks_ms(), startup)
+    global nfc_pending_uid, nfc_active_uid, nfc_sync_only, player_started, player_key, input_blocked
+    if screen_off or sync_retained_music(time.ticks_ms(),connected and not screen_off):
+        buttons = handle_input(time.ticks_ms(), startup)
+    else:
+        player_started=player_key=None
+        input_blocked=True
+        hold_leds.cancel()
+        if any(badge.pressed(k) or badge.held(k) for k in (BUTTON_A,BUTTON_B,BUTTON_C,BUTTON_UP,BUTTON_DOWN)):
+            last_action=time.ticks_ms()
+        buttons = False
     now = time.ticks_ms()
     # Check the existing association before drawing any startup UI.
     # HOME-without-reset may have preserved Wi-Fi: a gratuitous WLAN splash
@@ -1641,6 +1705,7 @@ def update(startup=False):
     # NFC reporting must not depend on Spotify state being connected: even an
     # unknown tag is recorded globally by the master before any dock action.
     poll_nfc(now, link_ready)
+    sync_retained_music(time.ticks_ms(),link_ready and not screen_off)
     # The NFC I2C transaction can take hundreds of milliseconds. Use a fresh
     # timestamp when rendering the LED effect that began after its first read.
     now = time.ticks_ms()
@@ -1651,6 +1716,7 @@ def update(startup=False):
         last_action = now
     elif not screen_off and time.ticks_diff(now, last_action) >= OFF_MS:
         screen_off = True
+        _dock_context.suspend()
         passive_scanner.pause()
         nfc_leds.cancel()
         nfc_pending_uid = None

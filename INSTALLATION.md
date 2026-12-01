@@ -4,11 +4,11 @@
 
 Use a Debian/Raspberry Pi OS computer with systemd, network connectivity and sudo/root access. The installer installs dependencies with apt and pip and downloads the Sora fonts if necessary. Keep a backup before updating an existing installation. No GitHub account is needed for installation from an archive.
 
-Copy `curnt-core-0.7.1.tar.gz` to the master, then run:
+Copy `curnt-core-0.7.3.tar.gz` to the master, then run:
 
 ```bash
-tar -xzf curnt-core-0.7.1.tar.gz
-cd curnt-core-0.7.1
+tar -xzf curnt-core-0.7.3.tar.gz
+cd curnt-core-0.7.3
 sudo ./scripts/install.sh
 sudo reboot
 ```
@@ -26,14 +26,13 @@ Under **System** configure only the integrations you intend to use.
 
 ## 3. Install Badgeware apps on the Tufty
 
-
 1. Prepare the Tufty 2350 with [Pimoroni Badgeware](https://github.com/pimoroni/badgeware), version 3.1.1. Configure Wi-Fi using Badgeware's `secrets.py` on the device. Never put this file in Git.
 2. Under **Devices**, add a Pimoroni Badgeware device. In its Content pages enable/configure the applications needed. Give every Tufty its own device entry and token.
-3. Open its **Device** page. Download the enabled apps ZIP. Create and download `curnt_shared_config.py` separately. Use the actual LAN address of the master, including port 8080. The generated `LANGUAGE` setting follows the master UI language at download time.
+3. Open its **Device** page. Download the enabled apps ZIP. Create and download `curnt_shared_config.py` separately. Use `https://MASTER:8443` for the actual LAN IP or hostname. The generated configuration includes the installation-specific public CA. Download it on a trusted network; the browser interface is still HTTP. Install matching apps and replace the old `curnt_shared_config.py` once for this upgrade (keep Wi-Fi secrets). The Tufty RTC must have a valid date. The generated `LANGUAGE` setting follows the master UI language at download time.
 4. Connect the Tufty by USB and double-press RESET to expose its drive. Extract the app ZIP to the root (not into a nested ZIP folder); copy the device-specific configuration to `/curnt_shared_config.py`.
 5. Eject the drive safely and restart. Launch an individual application from Badgeware. For all four apps together use the complete HUB package and start CURNT HUB. The Hub cycles Music, Room, Print and Timer. A device-specific subset may not contain every app required by the Hub; use the complete package for the four-app cycle. Deactivated app directories are not automatically deleted by copying a ZIP.
 
-**Updating:** preserve `curnt_shared_config.py` and `secrets.py`. Replace the app and common UI files with the matching release. To change the Tufty language, edit `LANGUAGE = "en"` or `LANGUAGE = "de"` in the shared configuration (or download it again), then restart the app. Existing configurations without LANGUAGE retain German. Do not share the configuration file or device token.
+**Updating:** preserve `secrets.py`. When upgrading from 0.7.2 or earlier, replace `curnt_shared_config.py` with a newly generated HTTPS configuration. If you already use the matching HTTPS configuration from 0.7.3rc1–rc4, keep it. The blank template in the app ZIP must not overwrite your device-specific configuration. Replace the app and common UI files with the matching release. To change the Tufty language, edit `LANGUAGE = "en"` or `LANGUAGE = "de"` in the shared configuration (or download it again), then restart the app. Existing configurations without LANGUAGE retain German. Do not share the configuration file or device token.
 
 ### Why use CURNT Hub?
 
@@ -55,9 +54,11 @@ If you only intend to use a single CURNT application, the Hub is entirely option
 
 Connect a compatible PN532 in I²C mode to the Tufty's Qw/ST connector using a correctly wired cable; check the board labels and voltage requirements. Enable the reader on the Device page and regenerate the shared config. If using Room Control passive docks, enable that option in its Content settings. Scan a tag with an app open, refresh Last NFC scan on the device page, then add its UID under System → NFC tags. Assign a name, room, optional Spotify target and optional timer speaker per UID.
 
+For handheld use after removing the Tufty from its dock, optionally enable **Keep dock assignment after removal** under **System → NFC tags → NFC options** and enter a retention time between 1 and 1440 minutes. The setting is shared by all Tuftys, but each Tufty tracks its own last scanned tag and expiry locally. Install all updated Tufty apps and shared assets to use this feature.
+
 ## 5. Updates and recovery
 
-Download the new **Core** archive from [CURNT-Core Releases](https://github.com/M3ro-3D/CURNT-Core/releases), extract it, run the same installer and reboot. Make a backup in System before updating. Keep runtime data in `/opt/curnt/private/`; do not copy it to GitHub. Program files are installed in `/opt/curnt`. Do not replace the source archive with a copy of the running installation when publishing.
+Download the new **Core** archive from [CURNT-Core Releases](https://github.com/M3ro-3D/CURNT-Core/releases), extract it, run the same installer and reboot. Make a backup in System before updating. Backups made with 0.7.3 include the TLS identity and private keys; keep them secure. Restoring a backup from the same installation preserves Tufty trust. Older backups without TLS identity retain the current CA. Restoring a different installation’s CA requires matching Tufty configurations. The server certificate is automatically renewed within 30 days of expiry; CA expiry requires explicit re-provisioning. See [SECURITY.md](SECURITY.md). Keep runtime data in `/opt/curnt/private/`; do not copy it to GitHub. Program files are installed in `/opt/curnt`. Do not replace the source archive with a copy of the running installation when publishing.
 
 For a basic service check:
 

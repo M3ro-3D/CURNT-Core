@@ -2,12 +2,20 @@
 
 A self-hosted control center for the Pimoroni Tufty 2350. Control music, your smart home, 3D printers and timers from a small physical remote with five front buttons. Use one Tufty or several, portable or permanently mounted.
 
-> **Trusted local network only.** CURNT uses a local HTTP interface and device access tokens. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
+> **Trusted local network only.** CURNT uses a local HTTP web interface and a separate verified HTTPS device API. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
 
 ![Tufty controls](docs/core/controls.svg)
 
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
+
+## The Story Behind CURNT.
+
+CURNT. started in the summer of 2026 as a personal project to make everyday life a little more comfortable, reduce unnecessary screen time and make information available exactly when and where it is needed.
+
+What began as an intelligent E-INK information system eventually led to the development of CURNT Core and its multifunctional remote controls for Pimoroni Badgeware.
+
+If you're interested in the ideas, design decisions and personal motivations behind this project, read [The Story Behind CURNT.](STORY.md).
 
 ## What can you do with CURNT?
 
@@ -20,14 +28,18 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 
 **Seamless app switching:** CURNT Hub allows you to switch between all four applications without returning to the Badgeware launcher or re-establishing the Wi-Fi connection. This turns the Tufty into a multifunctional remote while keeping resource usage low.
 
-Optional PN532 NFC readers allow docks to select rooms, Spotify playback targets and timer speakers. All NFC tags are managed centrally; no separate per-app tag database is needed. The Hub switches between installed apps while retaining the Wi-Fi association. Automatic screen brightness and rear LED feedback can be configured per device.
+Optional PN532 NFC readers allow docks to select rooms, Spotify playback targets and timer speakers. All NFC tags are managed centrally; no separate per-app tag database is needed. Optional, configurable NFC retention preserves a dock assignment across apps after removing the Tufty. The Hub switches between installed apps while retaining the Wi-Fi association. Automatic screen brightness and rear LED feedback can be configured per device.
 
 ## Architecture and requirements
 
 - **Master:** Debian or Raspberry Pi OS with Python 3, systemd, apt, and LAN connectivity. A Raspberry Pi is not required for the master. Raspberry Pi 3B and Debian x86-64 are supported development platforms; not all hardware/OS combinations have been physically validated. A headless machine is sufficient.
 - **Remote:** Pimoroni Tufty 2350, Badgeware 3.1.1, Wi-Fi. Optional PN532 I²C reader and compatible NFC tags for docks.
 - **Optional integrations:** Home Assistant (local URL and long-lived access token); Spotify via Home Assistant or the native Spotify Web API; PrusaLink or Home Assistant printer data; native Raumfeld UPnP or supported Home Assistant media players for timer audio. Availability and controls depend on provider capabilities. Spotify playback and native API access are subject to Spotify account, app and service restrictions.
-- **Network:** master and Tuftys on a trusted LAN; web interface and Tufty API use HTTP TCP 8080. Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
+- **Network:** master and Tuftys on a trusted LAN; web interface uses HTTP TCP 8080; Tufty API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
+
+## Updating to 0.7.3
+
+**Breaking change for Tufty devices:** the device API now requires HTTPS on TCP 8443, without an HTTP fallback. Update the master and all Tufty apps together, and download a new device-specific configuration when upgrading from 0.7.2 or earlier. Existing HTTPS configurations from 0.7.3rc1–rc4 remain valid. Preserve `secrets.py`. See [Installation](INSTALLATION.md) and [release notes](PATCHNOTES_0.7.3.md).
 
 ## Getting started
 

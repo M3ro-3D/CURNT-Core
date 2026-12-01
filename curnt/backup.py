@@ -9,6 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
+TLS_IDENTITY = "tufty_tls/identity.json"
 BACKUP_FORMAT = 2
 MAX_BACKUP_BYTES = 8 * 1024 * 1024
 
@@ -46,7 +47,7 @@ def _safe_member(name: str) -> bool:
         and not path.is_absolute()
         and ".." not in path.parts
         and "\\" not in name
-        and (path.parts[0] in ROOT_FILES or path.parts[0] in DIRECTORIES or path.parts[0] == "backup.json")
+        and (name == TLS_IDENTITY or path.parts[0] in ROOT_FILES or path.parts[0] in DIRECTORIES or path.parts[0] == "backup.json")
     )
 
 
@@ -66,6 +67,10 @@ def create_backup(private_dir: Path, version: str) -> bytes:
             path = private_dir / name
             if path.is_file():
                 archive.write(path, name)
+        identity = private_dir / TLS_IDENTITY
+        if identity.is_file() and not identity.is_symlink():
+            # Single atomic bundle, never the derived PEM or lock file.
+            archive.writestr(TLS_IDENTITY, identity.read_bytes())
         for dirname in sorted(CORE_DIRECTORIES if is_core() else DIRECTORIES):
             base = private_dir / dirname
             if not base.is_dir():
@@ -98,6 +103,14 @@ def inspect_backup(payload: bytes) -> dict:
                     raise BackupError(f"Unzulässiger Pfad im Backup: {info.filename}")
                 if info.file_size > MAX_BACKUP_BYTES:
                     raise BackupError("Eine Datei im Backup ist zu groß.")
+            if names.count(TLS_IDENTITY)>1:
+                raise BackupError("Duplicate Tufty TLS identity")
+            if TLS_IDENTITY in names:
+                from curnt.tufty_tls import validate_identity
+                try:
+                    validate_identity(json.loads(archive.read(TLS_IDENTITY)))
+                except Exception as error:
+                    raise BackupError("Invalid Tufty TLS identity in backup") from error
             manifest = json.loads(archive.read("backup.json").decode("utf-8"))
     except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise BackupError("Backup-ZIP ist beschädigt oder ungültig.") from error
@@ -139,6 +152,13 @@ def restore_backup(payload: bytes, private_dir: Path, *, replace_local_identity:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(info.filename))
                 os.chmod(target, 0o600)
+
+        # A complete backup restores the matching Tufty tokens and CA.
+        # Old backups without a TLS identity leave the local CA untouched.
+        tls_bundle=staging / TLS_IDENTITY
+        if tls_bundle.is_file():
+            from curnt.tufty_tls import restore_identity
+            restore_identity(private_dir,json.loads(tls_bundle.read_text()))
 
         # node.json and cluster.json are not ordinary preferences. On an
         # already initialized device they define local identity/trust and must

@@ -5,23 +5,23 @@ try:
     import curnt_session as _curnt_session
 except ImportError:
     _curnt_session = None
+
+
+# Show the actual branded startup frame before imports or synchronous network I/O.
+# Connection messages remain delayed; no minimum splash duration is imposed.
+badge.mode(HIRES | VSYNC)
+badge.default_clear = None
+import sys as _sys
+if '/system' not in _sys.path: _sys.path.append('/system')
+import curnt_tufty_ui as _startup_ui
+_startup_ui.splash(screen,image,rect,shape,color,font.smart,False,'',app='room')
+display.update()
+_startup_ui.release_splash()
 if _curnt_session is not None:
     _curnt_session.arm_home()
 
 
-# An app switch retains the previous framebuffer. Blank it *before* imports,
-# network startup or the delayed status splash can expose the previous app.
-# display.update() flushes only pixels (no button polling or extra delay).
-badge.mode(HIRES | VSYNC)
-screen.pen = color.rgb(18, 18, 18)
-screen.clear()
-display.update()
-
 import time, json, wifi, math
-try:
-    import urequests as requests
-except ImportError:
-    import requests
 # Gemeinsamer CURNT-Zugang fuer alle Apps; keine app-lokale config.py.
 import sys as _sys
 if '/system' not in _sys.path: _sys.path.append('/system')
@@ -36,6 +36,10 @@ if SERVER_URL and API_TOKEN:
     except (OSError, RuntimeError, AttributeError):
         pass
 import curnt_tufty_ui as curnt_ui
+import curnt_nfc_context as _nfc_context
+_dock_context=_nfc_context.context
+_retention_bound=False
+_retention_try=None
 light = curnt_ui.AmbientBrightness(badge,globals().get('set_brightness',lambda _:None),BRIGHTNESS)
 hold_leds = curnt_ui.HoldLightRamp(badge, CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
 nfc_leds = curnt_ui.NfcLightFeedback(badge, CASELIGHTS_ENABLED and CASELIGHTS_BRIGHTNESS > 0)
@@ -83,6 +87,9 @@ wifi_connection=None
 link_was_ready=False
 api_ready=False
 startup_error=0
+# Bounded, read-only follow-up after an accepted HA command.
+_confirmations={}
+_CONFIRM_DELAYS=(0,500,500,1000,2000)
 
 def request(endpoint,payload=None):
     if not SERVER_URL or not API_TOKEN: return None
@@ -90,7 +97,7 @@ def request(endpoint,payload=None):
     try:
         headers={'Authorization':'Bearer '+API_TOKEN,'Content-Type':'application/json'}
         # Only GET can retry on cached IP; POST never repeats a command.
-        response=net_send(SERVER_URL,'/api/tufty/room/'+endpoint,payload,headers,requests,wifi,'/system/apps/curnt_room/.master_ip.json')
+        response=net_send(SERVER_URL,'/api/tufty/room/'+endpoint,payload,headers,wifi,'/system/apps/curnt_room/.master_ip.json')
 
         if response.status_code!=200: return None
         result=response.json()
@@ -107,9 +114,13 @@ def say(s):
     notice=s; notice_at=time.ticks_ms()
 
 
-def choose_room(rid):
+def choose_room(rid, manual=False):
     global room,room_name,room_status,categories,focus,targets,pending,last_poll,page,online
     if rid not in [r['id'] for r in registry]: return
+    if manual and _dock_context.minutes:
+        _dock_context.manual('room')
+        _dock_context.room_base=rid
+    _confirmations.clear()
     room=rid; room_name=next(r['name'] for r in registry if r['id']==rid); room_status={}; categories=[]; targets={}; focus=0; pending=None; last_poll=None; page='main'; online=False
 
 
@@ -120,6 +131,7 @@ def fetch_rooms():
         online=False;api_ready=False;startup_error+=1;pending=None;return
     api_ready=True;startup_error=0
     registry=result['rooms']
+    _dock_context.configure(result)
     idle_seconds=result.get('idle_seconds',180) if result.get('idle_seconds',180) in (0,60,120,180,300,600,900) else 180
     keep_awake_charging=result.get('keep_awake_charging',True) is True
     new_passive=result.get('passive_docks',False) is True
@@ -133,7 +145,9 @@ def fetch_rooms():
     nfc_leds.configure(result)
     if room not in [r['id'] for r in registry]:
         room=''; categories=[]; pending=None; online=False
-        if registry: choose_room(registry[0]['id'])
+        if registry:
+            base=_dock_context.room_base if _dock_context.minutes else None
+            choose_room(base if base in [r['id'] for r in registry] else registry[0]['id'])
 
 
 def selected(cat=None):
@@ -142,12 +156,50 @@ def selected(cat=None):
     return next((d for d in cat['devices'] if d['id']==eid),next((d for d in cat['devices'] if d['id']==cat['main']),None))
 
 
+def arm_confirmation(entity, action, value):
+    # Scene/script activation has no dependable resulting state to compare.
+    if action not in ('on','off','set','open','close','stop'): return
+    _confirmations[entity]={'action':action,'value':value,'attempt':0,'due':time.ticks_ms()}
+
+
+def confirmation_due(now):
+    return any(time.ticks_diff(now,c['due'])>=0 for c in _confirmations.values())
+
+
+def confirmation_matches(d,c):
+    if not d or not d.get('available'): return False
+    action=c['action']; state=d.get('state'); value=d.get('value')
+    if action in ('on','off'): return state==action
+    if action=='set':
+        target=c['value']
+        # HA reports integer brightness percentages and sometimes fractional setpoints.
+        if d['id'].startswith('light.') and target==0: return state=='off'
+        if d['id'].startswith('light.') and state!='on': return False
+        return isinstance(value,(int,float)) and isinstance(target,(int,float)) and abs(value-target)<=0.01
+    if action=='open': return state in ('open','opening')
+    if action=='close': return state in ('closed','closing')
+    return action=='stop' and state in ('open','closed')
+
+
+def finish_confirmations(success):
+    if not _confirmations: return
+    now=time.ticks_ms()
+    devices={d['id']:d for cat in categories for d in cat['devices']} if success else {}
+    for eid,c in list(_confirmations.items()):
+        if confirmation_matches(devices.get(eid),c):
+            del _confirmations[eid]
+        elif time.ticks_diff(now,c['due'])>=0:
+            c['attempt']+=1
+            if c['attempt']>=len(_CONFIRM_DELAYS): del _confirmations[eid]
+            else: c['due']=time.ticks_add(now,_CONFIRM_DELAYS[c['attempt']])
+
+
 def fetch_state():
     global categories,focus,room_name,room_status,last_poll,online,pending,targets
     last_poll=time.ticks_ms()
-    if not room: online=False; return
+    if not room: online=False; _confirmations.clear(); return
     result=request('state?room='+room)
-    if not result or 'categories' not in result: online=False; pending=None; return
+    if not result or 'categories' not in result: online=False; pending=None; finish_confirmations(False); return
     # Distinct light tiles have the same kind. Preserve focus by the actual
     # HA entity, not by category type, across every API refresh.
     previous = categories[focus] if categories else None
@@ -155,6 +207,7 @@ def fetch_state():
     categories=result['categories']; room_name=result['name']; room_status=result.get('room_status') or {}; online=True
     focus=next((i for i,c in enumerate(categories) if (c['kind'], c['main']) == previous_key),0)
     targets={c['kind']:targets[c['kind']] for c in categories if c['kind'] in targets and any(d['id']==targets[c['kind']] for d in c['devices'])}
+    finish_confirmations(True)
     if pending:
         d=selected()
         if not d or not d['available'] or pending['entity']!=d['id'] or pending['baseline']!=d.get('value') or pending['state']!=d['state']:
@@ -190,6 +243,7 @@ def apply():
         p=dict(entity=d['id'],action=action,value=None,baseline=d.get('value'),state=d['state'])
     if p['entity']!=d['id']: return
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=p['action'],value=p['value'],expected_state=p['state'],expected_value=p['baseline']))
+    if result and result.get('ok'): arm_confirmation(d['id'],p['action'],p['value'])
     say(curnt_ui.tr('Übernommen', 'Applied') if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status')); online=False; last_poll=None
     if page=='dimmer': page='main'
 
@@ -208,6 +262,7 @@ def light_command(action):
         return
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=action,value=None,
                                   expected_state=d['state'],expected_value=d.get('value')))
+    if result and result.get('ok'): arm_confirmation(d['id'],action,None)
     say((curnt_ui.tr('Eingeschaltet', 'Switched on') if action=='on' else curnt_ui.tr('Ausgeschaltet', 'Switched off')) if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status'))
     online=False;last_poll=None
 
@@ -255,7 +310,7 @@ def next_room():
     ids=[r['id'] for r in registry]
     try: current=ids.index(room)
     except ValueError: current=-1
-    choose_room(ids[(current+1)%len(ids)])
+    choose_room(ids[(current+1)%len(ids)],manual=True)
 
 
 def short(key):
@@ -275,7 +330,7 @@ def short(key):
         if key==BUTTON_UP: index=(index-1)%len(entries)
         elif key==BUTTON_DOWN: index=(index+1)%len(entries)
         elif key==BUTTON_B:
-            if page=='rooms': choose_room(entries[index]['id'])
+            if page=='rooms': choose_room(entries[index]['id'],manual=True)
             else: targets[categories[focus]['kind']]=entries[index]['id']; page='main'; pending=None
         return
     if key==BUTTON_A or key==BUTTON_C:
@@ -565,11 +620,46 @@ def nfc_scan_once():
     # One two-pulse acknowledgment on the first successful reader sample.
     # Repeated NFC polling does not restart the effect.
     uid = read_uid()
+    _dock_context.sample(uid)
     nfc_leds.sample(uid, time.ticks_ms())
     return uid
 
 
+def sync_retained_room(now,ready):
+    global _retention_bound,_retention_try
+    if not _dock_context.minutes and _retention_bound is False:
+        return False
+    desired=_dock_context.for_app('room')
+    if desired==_retention_bound:
+        return False
+    if desired is None:
+        if _retention_bound is not False and _retention_bound is not None:
+            base=_dock_context.room_base
+            if base not in [r['id'] for r in registry]:
+                base=registry[0]['id'] if registry else None
+            if base and base!=room: choose_room(base)
+        _retention_bound=None if _dock_context.minutes else False
+        return True
+    if dock_pending==desired or (scanner.remaining and not scanner.reported):
+        return False
+    if not ready or not registry or (_retention_try is not None and time.ticks_diff(now,_retention_try)<1000):
+        return False
+    _retention_try=now
+    result=request('dock',{'uid':desired,'retained':True})
+    if result is None: return False
+    if _retention_bound is False or _retention_bound is None:
+        if _dock_context.room_base is None: _dock_context.room_base=room
+    target=result.get('room')
+    if target and target not in [r['id'] for r in registry]: fetch_rooms()
+    if target in [r['id'] for r in registry] and room!=target: choose_room(target)
+    elif not target and _dock_context.room_base in [r['id'] for r in registry] and room!=_dock_context.room_base:
+        choose_room(_dock_context.room_base)
+    _retention_bound=desired
+    return True
+
+
 def run():
+    global _retention_bound
     global dock_pending,last_dock_try,dock_active_uid,page,pending,screen_blank,last_user_action,last_poll,last_registry,online,link_was_ready,wifi_connection,api_ready,_CURNT_START_MS
     wifi_connection=WiFiConnection(wifi)
     badge.default_clear=None;screen.antialias=X2
@@ -623,7 +713,9 @@ def run():
                 except AttributeError:time.sleep(.08)
                 badge.poll()
                 continue
-        if startup and not api_ready:
+        if sync_retained_room(now,link_was_ready):
+            redraw=True;held_key=None;blocked=True
+        if (startup and not api_ready) or (_dock_context.minutes and _dock_context.for_app('room')!=_retention_bound):
             held_key=None;long_sent=False;blocked=True
             hold_leds.cancel()
         if len(held)>1: blocked=True;held_key=None
@@ -654,12 +746,13 @@ def run():
         elif link_was_ready and not link_ready:
             # Prevent stale HA values from remaining actionable during Wi-Fi loss.
             online=False;api_ready=False;pending=None
+            _confirmations.clear()
             redraw=True
         link_was_ready=link_ready
         if link_ready and held_key is None and page=='main':
             if last_registry is None or time.ticks_diff(now,last_registry)>= (60000 if api_ready else 1500):
                 fetch_rooms();redraw=True
-            if last_poll is None or time.ticks_diff(now,last_poll)>=10000:
+            if last_poll is None or confirmation_due(time.ticks_ms()) or time.ticks_diff(now,last_poll)>=10000:
                 fetch_state();redraw=True
         if NFC_ENABLED:
             try:
@@ -670,21 +763,24 @@ def run():
                     event=scanner.tick(present,now,nfc_scan_once)
                     if removed or (event and event[0]=='undock'):
                         nfc_leds.absent()
+                        _dock_context.sample(None)
                         dock_active_uid=None;dock_pending=None;last_dock_try=None
                         passive_scanner.pause()
                     if event and event[0]=='dock':
                         dock_pending=event[1];last_dock_try=None
                         passive_scanner.active=event[1];passive_scanner.misses=0
                         passive_scanner.next_read=time.ticks_add(now,5000)
-                    if not present and not passive_docks: dock_pending=None
+                    if not present and not passive_docks and not _dock_context.minutes: dock_pending=None
                 # USB-triggered 10x/1s window retains priority. Outside that
                 # window, a passive dock checks one tag every five seconds.
-                if passive_docks and not (scanner.remaining and not scanner.reported):
+                if (passive_docks or (_dock_context.minutes and (present or _dock_context.current()))) and not (scanner.remaining and not scanner.reported):
                     candidate=passive_scanner.tick(now,nfc_scan_once)
                     if candidate and candidate!=dock_active_uid:
                         dock_pending=candidate;last_dock_try=None
-                if passive_docks and passive_scanner.active is None and not (scanner.remaining and not scanner.reported):
+                if (passive_docks or _dock_context.minutes) and passive_scanner.active is None and not (scanner.remaining and not scanner.reported):
                     dock_active_uid=None
+                if _dock_context.minutes and dock_pending and _dock_context.for_app('room')!=dock_pending:
+                    dock_pending=None
                 if (link_ready and dock_pending and not nfc_leds.busy(time.ticks_ms())
                         and (last_dock_try is None or time.ticks_diff(now,last_dock_try)>=10000)):
                     last_dock_try=now; result=request('dock',{'uid':dock_pending})
@@ -692,12 +788,21 @@ def run():
                         if result.get('room') and result['room'] not in [r['id'] for r in registry]:
                             fetch_rooms()
                         if result.get('room') and result['room'] in [r['id'] for r in registry]:
+                            if _dock_context.minutes:
+                                if _retention_bound in (False,None) and _dock_context.room_base is None: _dock_context.room_base=room
+                                _retention_bound=dock_pending
                             choose_room(result['room']);scanner.acknowledge(True);held_key=None;blocked=True
                             redraw=True
+                        elif _dock_context.minutes:
+                            base=_dock_context.room_base
+                            if base not in [r['id'] for r in registry]: base=registry[0]['id'] if registry else None
+                            if base and base!=room: choose_room(base);redraw=True
+                            _retention_bound=dock_pending
                         # Even an unmapped UID must not hammer the API every poll.
                         dock_active_uid=dock_pending
                         dock_pending=None
             except Exception: pass
+        if sync_retained_room(time.ticks_ms(),link_ready): redraw=True;held_key=None;blocked=True
         # The I2C reader can block; use its actual completion time for the
         # local feedback, not the timestamp from before the tag was scanned.
         now=time.ticks_ms()
@@ -711,6 +816,8 @@ def run():
             except Exception:pass
         if idle_seconds>0 and not charge and time.ticks_diff(now,last_user_action)>=idle_seconds*1000:
             pending=None;screen_blank=True
+            _confirmations.clear()
+            _dock_context.suspend()
             passive_scanner.pause();dock_active_uid=None
             nfc_leds.cancel()
             if NFC_ENABLED: nfc_sleep()
@@ -730,7 +837,7 @@ def run():
                          curnt_ui.tr('CURNT wird verbunden ...', 'Connecting to CURNT ...') if link_ready and startup_error<2 else
                          curnt_ui.tr('CURNT nicht erreichbar', 'CURNT unavailable') if link_ready else curnt_ui.tr('WLAN wird verbunden ...', 'Connecting to Wi-Fi ...'))
                 if redraw or last_splash!=message:
-                    curnt_ui.splash(screen,image,rect,shape,color,FONT,VECTOR,message)
+                    curnt_ui.splash(screen,image,rect,shape,color,FONT,VECTOR,message,app="room")
                     redraw=True
                     last_splash=message
                 else: redraw=False

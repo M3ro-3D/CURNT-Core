@@ -417,3 +417,21 @@ def configure_catalogue(path, visible_uids, names, assignments, targets, *, new_
         doc['nfc_room_assignments'] = {uid:rid for uid,rid in mapping.items() if uid in catalogue and rid in rooms}
         doc['nfc_tag_music_targets'] = {uid:target for uid,target in audio.items() if uid in catalogue and uid in mapping}
         atomic_write_json(path,doc,mode=0o600)
+
+
+def retention_minutes(doc):
+    """Zero disables retention; old documents are unchanged."""
+    value=doc.get('nfc_retention_minutes',0)
+    return value if type(value) is int and 0 <= value <= 1440 else 0
+
+
+def configure_retention(path, enabled, minutes):
+    if enabled:
+        try: value=int(minutes)
+        except (ValueError,TypeError): raise ValueError('NFC retention: 1–1440 minutes')
+        if not 1 <= value <= 1440: raise ValueError('NFC retention: 1–1440 minutes')
+    else:
+        value=0
+    with badgeware.locked(path) as doc:
+        doc['nfc_retention_minutes']=value
+        atomic_write_json(path,doc,mode=0o600)

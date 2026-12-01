@@ -35,7 +35,10 @@ def main():
     token = configure(PRIVATE_DIR)
     print('Tufty-Konfiguration aktiviert. In apps/curnt_music/config.py eintragen:')
     print('API_TOKEN = ' + json.dumps(token))
-    print('SERVER_URL = "http://<IPv4-des-Masters>:8080"  # IPv4 aus deinem LAN einsetzen')
+    from curnt.tufty_tls import material
+    _, ca = material(PRIVATE_DIR)
+    print('SERVER_URL = "https://<IPv4-des-Masters>:8443"')
+    print('TLS_CA_DER_B64 = ' + json.dumps(ca))
 
 
 if __name__ == '__main__':

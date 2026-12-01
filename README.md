@@ -13,7 +13,7 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 
 CURNT. started in the summer of 2026 as a personal project to make everyday life a little more comfortable, reduce unnecessary screen time and make information available exactly when and where it is needed.
 
-What began as an intelligent E-INK information system eventually led to the development of CURNT Core and its multifunctional remote controls for Pimoroni Badgeware.
+What began as an intelligent E-INK information system eventually led to the development of CURNT Core, inspired by the Printables Pimoroni Badgeware Cyberdecks Contest and the possibilities offered by the Pimoroni Tufty 2350.
 
 If you're interested in the ideas, design decisions and personal motivations behind this project, read [The Story Behind CURNT.](STORY.md).
 

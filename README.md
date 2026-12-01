@@ -30,6 +30,16 @@ If you're interested in the ideas, design decisions and personal motivations beh
 
 Optional PN532 NFC readers allow docks to select rooms, Spotify playback targets and timer speakers. All NFC tags are managed centrally; no separate per-app tag database is needed. Optional, configurable NFC retention preserves a dock assignment across apps after removing the Tufty. The Hub switches between installed apps while retaining the Wi-Fi association. Automatic screen brightness and rear LED feedback can be configured per device.
 
+## Web interface
+
+Configure your remotes and integrations centrally through CURNT FLOW.
+
+| Music Remote | Room Control |
+| --- | --- |
+| [![Music Remote configuration](docs/screenshots/music-remote.webp)](docs/screenshots/music-remote.webp) | [![Room Control configuration](docs/screenshots/room-control.webp)](docs/screenshots/room-control.webp) |
+
+[View all five web interface screenshots](docs/screenshots/README.md), including Timer, device settings and the Core overview.
+
 ## Architecture and requirements
 
 - **Master:** Debian or Raspberry Pi OS with Python 3, systemd, apt, and LAN connectivity. A Raspberry Pi is not required for the master. Raspberry Pi 3B and Debian x86-64 are supported development platforms; not all hardware/OS combinations have been physically validated. A headless machine is sufficient.

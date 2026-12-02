@@ -803,11 +803,89 @@ class NfcLightFeedback:
         current = elapsed // self.STEP_MS
         return tuple(self.HIGH if i == current else 0.0 for i in range(4))
 
-# Local UI language is set in the separately generated device configuration.
-try:
-    from curnt_shared_config import LANGUAGE as _language
-except ImportError:
-    _language = 'de'  # Existing installations keep their previous language.
+# The master owns the language. Persist only its last valid setting, independently
+# of shared configuration/app updates. The temporary file is also recoverable
+# if power is lost between removing the old FAT entry and renaming the new one.
+_LANGUAGE_PATH = '/curnt_language.dat'
+
+
+def _read_language(path):
+    try:
+        with open(path, 'r') as f:
+            value = f.read(4)
+        if value in ('en\n', 'de\n'):
+            return value[:2]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _load_language():
+    return _read_language(_LANGUAGE_PATH + '.tmp') or _read_language(_LANGUAGE_PATH)
+
+
+def _commit_language_temp():
+    import os
+    tmp = _LANGUAGE_PATH + '.tmp'
+    try:
+        os.rename(tmp, _LANGUAGE_PATH)
+    except OSError:
+        # FAT may refuse to rename over an existing entry. Keep the fully
+        # written temporary record readable until the final rename succeeds.
+        try:
+            os.remove(_LANGUAGE_PATH)
+        except OSError:
+            pass
+        os.rename(tmp, _LANGUAGE_PATH)
+
+
+def _save_language(value):
+    import os
+    tmp = _LANGUAGE_PATH + '.tmp'
+    try:
+        # Never overwrite the only valid record after an interrupted rename.
+        if _read_language(tmp):
+            _commit_language_temp()
+        with open(tmp, 'w') as f:
+            f.write(value + '\n')
+        if _read_language(tmp) != value:
+            return False
+        sync = getattr(os, 'sync', None)
+        if sync:
+            sync()
+        try:
+            _commit_language_temp()
+        except OSError:
+            # The verified temporary record is itself a valid durable cache.
+            pass
+        if sync:
+            sync()
+        return _load_language() == value
+    except (OSError, ValueError):
+        return False
+
+
+_saved_language = _load_language()
+_language = _saved_language or 'en'
+
+
+def language():
+    return _language
+
+
+def apply_language(data):
+    global _language, _saved_language
+    import curnt_power
+    curnt_power.power.configure(data)
+    value = data.get('language') if isinstance(data, dict) else None
+    if value not in ('en', 'de'):
+        return False
+    changed = value != _language
+    _language = value
+    if value != _saved_language and _save_language(value):
+        _saved_language = value
+    return changed
+
 
 def tr(de, en):
     return en if _language == 'en' else de

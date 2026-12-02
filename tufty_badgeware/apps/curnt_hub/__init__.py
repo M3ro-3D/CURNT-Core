@@ -17,6 +17,7 @@ _ui.release_splash()
 gc.collect()
 # Keep no full splash framebuffer or image cache across child apps.
 import curnt_nfc_context
+import curnt_power
 import wifi  # Must be imported before launch(child) to survive module cleanup.
 import curnt_session
 
@@ -29,9 +30,10 @@ APPS = (
 
 # Start a single Badgeware child at a time, and never import other views.
 # The new child's first frame can use Wi-Fi already associated in this process.
-_index = 0
+_index = curnt_power.resume_hub(badge)
 while True:
     # Each Badgeware.launch() sets HOME to reset; the child removes that IRQ.
+    curnt_power.power.activity()
     curnt_session.begin_view(APPS[_index])
     launch(APPS[_index])
     curnt_session.after_switch()

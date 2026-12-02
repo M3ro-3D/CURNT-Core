@@ -32,6 +32,8 @@ class DockContext:
         return self.tag if self.minutes else None
 
     def sample(self,uid,now=None):
+        import curnt_power
+        curnt_power.power.nfc(uid)
         if now is None: now=self.clock.ticks_ms()
         self.current(now)
         if uid:

@@ -51,4 +51,7 @@ def render_content(page, data, private, csrf, message):
         ss = t('Verbunden','Connected') if spotify.get('reason') == 'ok' else t('Nicht verbunden / wird geprüft','Not connected / checking')
         body += '<section><h2>CURNT Core Edition</h2><div class="system-list"><div class="system-row"><span>Home Assistant</span><b>'+hs+'</b></div><div class="system-row"><span>Spotify Web API</span><b>'+ss+'</b></div><div class="system-row"><span>Pimoroni Badgeware</span><b>'+str(len(items(private / 'tufty_music.json')))+' '+t('eingerichtet','registered')+'</b></div></div></section>'
         body += '<section><p class="hint">'+t('Datenquellen unter System konfigurieren. Badgeware-Geräte im CURNT-Verbund hinzufügen.', 'Configure data sources in System. Add Badgeware devices in the CURNT network.')+'</p></section>'
+        from curnt.core_release_notes import render as render_release_notes
+        from curnt.version import VERSION
+        body += render_release_notes('en' if en else 'de', VERSION)
     return body, script

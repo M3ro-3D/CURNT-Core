@@ -40,6 +40,13 @@ try:
 except ImportError:
     NFC_ENABLED = False
 import curnt_tufty_ui as ui
+
+import curnt_power as _power
+def _power_fetch():
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_timer/.master_ip.json')
+def _power_cleanup():
+    light.off(); pause_nfc(); hold_leds.cancel(); hold_leds.render(0,time.ticks_ms())
+
 import curnt_nfc_context as _nfc_context
 _dock_context=_nfc_context.context
 light = ui.AmbientBrightness(badge,globals().get('set_brightness',lambda _:None),BRIGHTNESS)
@@ -163,6 +170,7 @@ def apply_state(value):
     global remote, sample_at, manual_seconds, seen_state, selection
     if not isinstance(value,dict) or 'status' not in value:
         return False
+    ui.apply_language(value)
     remote = value
     _dock_context.configure(value)
     light.configure(value)
@@ -367,6 +375,7 @@ def run():
     startup_at=time.ticks_ms()
     ready_before=False
     while True:
+        _power.power.tick(badge,wifi,BUTTONS+(BUTTON_HOME,),blank,_power_fetch,_power_cleanup,'timer',_session is not None,light.on)
         now=time.ticks_ms()
         if _session is not None and _session.switch_requested(now):
             hold_leds.cancel()
@@ -420,7 +429,7 @@ def run():
         poll_nfc(now,ready)
         now=time.ticks_ms()
         hold_leds.render(nfc_leds.level(0,now) if hold_leds.key is None else 0,now)
-        current=(ready,seen_state,selection,manual_seconds,remote.get('status'),
+        current=(ui.language(),ready,seen_state,selection,manual_seconds,remote.get('status'),
                  remote.get('run_id'),remaining(now),remote.get('result'),remote.get('audio_error'),message if message_at and time.ticks_diff(now,message_at)<2300 else '')
         if seen_state: startup=False
         if startup and not seen_state:

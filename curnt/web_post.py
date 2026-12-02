@@ -198,13 +198,20 @@ class WebPostMixin:
                     self._curnt_return_page = "device"
                     self._curnt_return_device = "badgeware-" + key
                     if "device_visual_settings" in form:
+                        sleep_minutes = None
+                        if "deep_sleep_settings" in form:
+                            sleep_minutes = 0
+                            if _first(form,"deep_sleep_enabled","")=="1":
+                                sleep_minutes = int(_first(form,"deep_sleep_minutes",""))
+                                if not 1 <= sleep_minutes <= 1440: raise ValueError("Ungültige Tiefschlafzeit.")
                         badgeware.configure_visuals(path,key,int(_first(form,"display_brightness","")),
                                                    _first(form,"caselights_enabled","")=="1",
                                                    int(_first(form,"caselights_brightness","")),
                                                    _first(form,"display_auto_brightness","")=="1",
                                                    int(_first(form,"display_brightness_min","10")),
                                                    int(_first(form,"display_brightness_max","100")),
-                                                   _first(form,"nfc_reader_enabled","")=="1")
+                                                   _first(form,"nfc_reader_enabled","")=="1",
+                                                   sleep_minutes)
                     elif "display_settings" in form and "caselights_settings" not in form:
                         badgeware.configure_display(path, key, int(_first(form, "display_brightness", "")))
                     elif "caselights_settings" in form and "display_settings" not in form:

@@ -39,6 +39,14 @@ if SERVER_URL and API_TOKEN:
     except (OSError, RuntimeError, AttributeError):
         pass
 import curnt_tufty_ui as curnt_ui
+
+import curnt_power as _power
+def _power_fetch():
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_print/.master_ip.json')
+def _power_cleanup():
+    light.off()
+    if NFC_ENABLED: _sleep_nfc()
+
 import curnt_nfc_context as _nfc_context
 _dock_context=_nfc_context.context
 try:
@@ -62,7 +70,10 @@ except Exception:
         FONT=font.smart; VECTOR=False
 KEYS=(BUTTON_A,BUTTON_B,BUTTON_C,BUTTON_UP,BUTTON_DOWN)
 CONTROL_A_X, CONTROL_B_X, CONTROL_C_X = curnt_ui.CONTROL_A_X, curnt_ui.CONTROL_B_X, curnt_ui.CONTROL_C_X
-LABELS={'pause':'Pause','resume':curnt_ui.tr('Fortsetzen', 'Resume'),'cancel':curnt_ui.tr('Abbrechen', 'Cancel'),'start':curnt_ui.tr('Starten', 'Start'),'delete':curnt_ui.tr('Datei löschen', 'Delete file')}
+LABELS={'pause':('Pause','Pause'),'resume':('Fortsetzen','Resume'),'cancel':('Abbrechen','Cancel'),'start':('Starten','Start'),'delete':('Datei löschen','Delete file')}
+
+def action_label(action):
+    return curnt_ui.tr(*LABELS[action])
 BASE='/api/tufty/print/'
 printers=[]; selected=0; state={}; frame=None; source='none'; mode='camera'; page='monitor'
 menu=[]; index=0; folder='/usb'; file_selected=None; pending=None; armed=False; notice=''; notice_at=0
@@ -112,6 +123,7 @@ def refresh_registry():
     last_registry=time.ticks_ms(); data=request('printers')
     if not data or 'printers' not in data:
         api_ready=False; startup_error+=1; return
+    curnt_ui.apply_language(data)
     api_ready=True; startup_error=0
     old=pid(); printers=data['printers']; selected=next((i for i,p in enumerate(printers) if p['id']==old),0)
     if old!=pid(): frame=None; source='none'; state={}; last_poll=None; last_image=None
@@ -152,6 +164,7 @@ def refresh_state():
         connected=False; state={}; frame=None; source='none'; return
     if result.get('job_id')!=state.get('job_id') or result.get('name')!=state.get('name'):
         frame=None; source='none'; last_image=None
+    curnt_ui.apply_language(result)
     state=result; connected=True
     _dock_context.configure(result)
 
@@ -171,7 +184,7 @@ def refresh_image():
 
 def open_actions():
     global menu,index,page
-    menu=[{'label':LABELS[a],'action':a} for a in state.get('actions',[]) if a in ('pause','resume','cancel')]
+    menu=[{'label':action_label(a),'action':a} for a in state.get('actions',[]) if a in ('pause','resume','cancel')]
     if any(a in state.get('actions',[]) for a in ('start','delete')): menu.append({'label':curnt_ui.tr('Druckdateien', 'Print files'),'action':'files'})
     if not menu: say(curnt_ui.tr('Keine Steuerung verfügbar', 'No controls available')); return
     index=0; page='actions'
@@ -252,7 +265,7 @@ def draw():
     screen.pen=BG; screen.clear()
     curnt_ui.header(screen,image,rect,shape,color,badge,FONT,VECTOR,'PRINT MONITOR',api_ready)
     if page=='confirm' and pending:
-        p=pending; centered(LABELS[p['action']]+'?',32,32,26,RED if p['action'] in ('cancel','delete') else ORANGE)
+        p=pending; centered(action_label(p['action'])+'?',32,32,26,RED if p['action'] in ('cancel','delete') else ORANGE)
         centered(p['printer_name'],66,24,18); centered(p['name'] or curnt_ui.tr('Aktueller Druck', 'Current print'),94,35,14)
         centered(curnt_ui.tr('Willst du das wirklich?', 'Are you sure?'),132,28,17)
         centered(curnt_ui.tr('Loslassen, dann B drücken', 'Release, then press B') if not armed else curnt_ui.tr('Nochmals B zum Bestätigen', 'Press B again to confirm'),164,24,13,MUTED)
@@ -263,7 +276,7 @@ def draw():
         for i,item in enumerate(menu[start:start+5]):
             y=59+i*28
             if start+i==index: fill(6,y,308,26,PANEL)
-            label(item['label'],13,y,294,26,16,ORANGE if start+i==index else WHITE)
+            label(action_label(item['action']) if item.get('action') in LABELS else curnt_ui.tr('Druckdateien','Print files') if item.get('action')=='files' else item['label'],13,y,294,26,16,ORANGE if start+i==index else WHITE)
         if not menu: centered(curnt_ui.tr('Keine Dateien', 'No files'),95,32,18,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Auswählen', 'Select'),''); return
     if full:
@@ -274,8 +287,8 @@ def draw():
     if not picture(7,51,163,116): label(curnt_ui.tr('Kein Bild', 'No image'),7,77,163,28,16,MUTED,image.CENTER)
     label(curnt_ui.tr('Kamera', 'Camera') if source=='camera' else curnt_ui.tr('Modell', 'Model') if source=='model' else '',9,167,161,16,11,MUTED,image.CENTER)
     label(state.get('name') or '–',176,53,135,28,13); label(curnt_ui.tr('Düse  ', 'Nozzle  ')+temperature(state.get('nozzle')),176,81,135,23,15)
-    label('Bett   '+temperature(state.get('bed')),176,104,135,23,15); label('Rest   '+duration(state.get('remaining')),176,127,135,23,15)
-    label('Zeit   '+duration(state.get('elapsed')),176,150,135,23,15)
+    label(curnt_ui.tr('Bett   ', 'Bed   ')+temperature(state.get('bed')),176,104,135,23,15); label(curnt_ui.tr('Rest   ', 'Left   ')+duration(state.get('remaining')),176,127,135,23,15)
+    label(curnt_ui.tr('Zeit   ', 'Time   ')+duration(state.get('elapsed')),176,150,135,23,15)
     progress=state.get('progress'); progress=max(0,min(100,progress)) if isinstance(progress,(int,float)) else None
     fill(10,185,245,6,PANEL)
     if progress is not None: fill(10,185,int(245*progress/100),6,ORANGE)
@@ -302,7 +315,7 @@ def handle(key):
         elif page=='files':
             if item.get('folder'): open_files(item['path'])
             else:
-                file_selected=item; menu=[{'action':a,'label':LABELS[a]} for a in ('start','delete') if a in state.get('actions',[]) and (a!='delete' or not item.get('read_only',True))]; index=0; page='file_actions'
+                file_selected=item; menu=[{'action':a,'label':action_label(a)} for a in ('start','delete') if a in state.get('actions',[]) and (a!='delete' or not item.get('read_only',True))]; index=0; page='file_actions'
         elif file_selected: prepare(item['action'],file_selected['path'])
         return
     if full:
@@ -332,6 +345,7 @@ def run():
     last_frame_notice=False
     last_splash=None
     while True:
+        _power.power.tick(badge,wifi,KEYS+(BUTTON_HOME,),hub_blank,_power_fetch,_power_cleanup,'print',_curnt_session is not None,light.on)
         redraw=False
         if _curnt_session is not None:
             if _curnt_session.switch_requested():

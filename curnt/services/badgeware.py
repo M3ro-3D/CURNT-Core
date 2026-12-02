@@ -98,7 +98,7 @@ def configure_application(path, key, *, insert=None, remove=None, docks=None):
         atomic_write_json(path, doc, mode=0o600)
 
 
-def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None):
+def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None, deep_sleep_minutes=None):
     """Validate both controls before saving their single shared form."""
     if (type(brightness) is not int or not 5<=brightness<=100 or type(enabled) is not bool
             or type(led_brightness) is not int or not 0<=led_brightness<=100
@@ -106,9 +106,13 @@ def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=Fa
             or not 5 <= min_percent <= max_percent <= 100
             or (nfc_reader_enabled is not None and type(nfc_reader_enabled) is not bool)):
         raise ValueError('Ungültige Display- oder LED-Einstellung.')
+    if deep_sleep_minutes is not None and (type(deep_sleep_minutes) is not int or not 0 <= deep_sleep_minutes <= 1440):
+        raise ValueError('Ungültige Tiefschlafzeit.')
     with locked(path) as doc:
         if key not in entries(doc): raise ValueError('Badgeware-Gerät nicht gefunden.')
         target=doc if key=='legacy' else doc['badgeware'][key]
+        if deep_sleep_minutes is not None:
+            target['deep_sleep_minutes'] = deep_sleep_minutes
         target.update(display_brightness=brightness,caselights_enabled=enabled,caselights_brightness=led_brightness,
                       display_auto_brightness=auto_enabled,display_brightness_min=min_percent,display_brightness_max=max_percent)
         if nfc_reader_enabled is not None:
@@ -149,6 +153,12 @@ def nfc_settings(doc, key):
     from curnt.services.nfc_tags import retention_minutes
     target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
     return {'nfc_retention_minutes': retention_minutes(doc) if target.get('nfc_reader_enabled') is True else 0}
+
+
+def deep_sleep_minutes(doc, key):
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    value = target.get('deep_sleep_minutes', 0)
+    return value if type(value) is int and 0 <= value <= 1440 else 0
 
 
 def display_ambient_settings(doc, key):

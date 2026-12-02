@@ -5,7 +5,6 @@
 SERVER_URL = ""  # https://MASTER:8443
 TLS_CA_DER_B64 = ""  # Download from the trusted master, never disable verification
 API_TOKEN = ""
-LANGUAGE = "en"  # en or de; generated from the master language
 
 # Lokale Startwerte; CURNT kann Helligkeit/Rueckseitenbeleuchtung zur Laufzeit setzen.
 BRIGHTNESS = 0.5

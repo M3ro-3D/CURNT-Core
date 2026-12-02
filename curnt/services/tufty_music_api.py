@@ -45,6 +45,37 @@ def dock_key(config):
     provider = config.get('provider','home_assistant')
     return (config.get('token'), provider, config.get('entity_id') if provider == 'home_assistant' else None)
 LOG = logging.getLogger(__name__)
+DIAG = logging.getLogger("curnt.music_diag")
+
+
+def _diag_header(handler, name, pattern):
+    value = handler.headers.get(name, '')
+    return value if isinstance(value, str) and re.fullmatch(pattern, value) else '-'
+
+
+def _diag_id(handler):
+    return _diag_header(handler, 'X-CURNT-Diag', r'[0-9]{1,12}-[0-9]{1,10}')
+
+
+def _diag_ms(start):
+    return round((time.monotonic() - start) * 1000)
+
+
+def _diag_response(handler, data, status=200):
+    trace = _diag_id(handler)
+    started = time.monotonic()
+    DIAG.info('MUSIC_DIAG response_begin id=%s status=%s', trace, status)
+    try:
+        if status == 200:
+            handler.send_json(data)
+        else:
+            handler.send_json(data, status)
+    except Exception as exc:
+        DIAG.info('MUSIC_DIAG response_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
+        raise
+    else:
+        # Completion here means server-side write returned, not client receipt.
+        DIAG.info('MUSIC_DIAG response_return id=%s elapsed_ms=%s', trace, _diag_ms(started))
 
 
 def settings(path=None):
@@ -200,6 +231,7 @@ def dock_command(config, private, payload):
     normalized = {normalize_uid(k):v for k,v in mapping.items()}
     if payload.get('observe_only') is True:
         desired = normalized.get(normalize_uid(payload['uid']))
+        DIAG.info('MUSIC_DIAG dock_observe target=%r retained=%s', desired, payload.get('retained') is True)
         if desired:
             _remember_nfc(config,desired)
         elif config.get('nfc_retention_minutes',0):
@@ -208,7 +240,9 @@ def dock_command(config, private, payload):
         if config.get('nfc_retention_minutes',0): result['selected_target']=_DOCK_TARGETS.get(dock_key(config))
         return result
     music = bridge(config, private)
+    started = time.monotonic()
     current = music.state()
+    DIAG.info('MUSIC_DIAG dock_before source=%r playing=%s state=%r read_ms=%s', current.get('source'), current.get('playing'), current.get('ha_state'), _diag_ms(started))
     plan = dock_action(payload['uid'], normalized, current['sources'], current['playing'], current['source'])
     if plan['action'] == 'ignore':
         if config.get('nfc_retention_minutes',0):
@@ -223,8 +257,16 @@ def dock_command(config, private, payload):
         return {'action': 'none', 'target': plan['target']}
     if mode == 'remember' and plan['action'] == 'transfer':
         plan = {'action': 'remember', 'target': plan['target']}
+    DIAG.info('MUSIC_DIAG dock_plan mode=%s action=%s target=%r', mode, plan['action'], plan.get('target'))
     if plan['action'] == 'transfer':
-        music.command('select_source', plan['target'])
+        started = time.monotonic()
+        DIAG.info('MUSIC_DIAG transfer_begin target=%r', plan['target'])
+        try:
+            provider_result = music.command('select_source', plan['target'])
+        except Exception as exc:
+            DIAG.info('MUSIC_DIAG transfer_error type=%s elapsed_ms=%s', type(exc).__name__, _diag_ms(started))
+            raise
+        DIAG.info('MUSIC_DIAG transfer_return accepted=%s confirmed=%s elapsed_ms=%s', provider_result.get('accepted') if isinstance(provider_result, dict) else None, provider_result.get('confirmed') if isinstance(provider_result, dict) else None, _diag_ms(started))
     _remember_nfc(config,plan['target'])
     return plan
 
@@ -417,6 +459,10 @@ def handle_get(handler, private):
     config=authenticated_config(handler.headers.get('Authorization'), settings())
     if config is None:
         handler.send_json({'error':'unauthorized'},401); return
+    trace = _diag_id(handler)
+    previous = _diag_header(handler, 'X-CURNT-Diag-Previous', r'[0-9]{1,12}-[0-9]{1,10}:(?:ok|rejected|unknown|error):[0-9]{1,10}')
+    started = time.monotonic()
+    DIAG.info('MUSIC_DIAG state_begin id=%s provider=%s previous_client_ack=%s', trace, config.get('provider', 'home_assistant'), previous)
     try:
         data = get_state(config,private)
         data['nfc_retention_minutes'] = config.get('nfc_retention_minutes',0)
@@ -430,9 +476,11 @@ def handle_get(handler, private):
         data['caselights_enabled'] = config.get('caselights_enabled') is True
         value = config.get('caselights_brightness', 12)
         data['caselights_brightness'] = max(0,min(100,value))/100 if type(value) is int else 0.12
-        handler.send_json(data)
+        DIAG.info('MUSIC_DIAG state_result id=%s target=%r source=%r playing=%s state=%r elapsed_ms=%s', trace, data.get('selected_target'), data.get('source'), data.get('playing'), data.get('ha_state'), _diag_ms(started))
+        _diag_response(handler, data)
     except (ValueError, RuntimeError, OSError) as exc:
-        handler.send_json({'error':str(exc)},503)
+        DIAG.info('MUSIC_DIAG state_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
+        _diag_response(handler, {'error':str(exc)},503)
 
 
 def handle_post(handler, private):
@@ -440,6 +488,9 @@ def handle_post(handler, private):
     if config is None:
         handler.send_json({'error':'unauthorized'},401); return
     action = None
+    trace = _diag_id(handler)
+    started = time.monotonic()
+    DIAG.info('MUSIC_DIAG command_begin id=%s provider=%s', trace, config.get('provider', 'home_assistant'))
     try:
         length=int(handler.headers.get('Content-Length','0'))
         if not 0<length<=2048: raise ValueError('Invalid body length')
@@ -449,28 +500,35 @@ def handle_post(handler, private):
         candidate = payload.get('action') if isinstance(payload, dict) else None
         if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock'):
             action = candidate
+        DIAG.info('MUSIC_DIAG command_input id=%s action=%s tag_suffix=%r observe_only=%s retained=%s', trace, action, str(payload.get('uid'))[-4:] if action == 'dock' and isinstance(payload.get('uid'), str) else None, isinstance(payload,dict) and payload.get('observe_only') is True, isinstance(payload,dict) and payload.get('retained') is True)
+        if action == 'dock':
+            DIAG.info('MUSIC_DIAG nfc_sample_age id=%s ms=%s', trace, _diag_header(handler, 'X-CURNT-Diag-Nfc', r'[0-9]{1,10}'))
         if action == 'dock' and isinstance(payload,dict) and payload.get('uid') is not None and payload.get('retained') is not True:
             from curnt.services.nfc_tags import observe
             from curnt import web_setup as _ws
             observe(_ws.CONFIG_PATH.parent/'tufty_music.json', handler.headers.get('Authorization'), payload['uid'])
         result=command(config,private,payload)
         LOG.info('Tufty command %s acknowledged by provider', action)
-        handler.send_json({'ok':True,**result})
+        DIAG.info('MUSIC_DIAG command_result id=%s action=%s plan=%r target=%r elapsed_ms=%s', trace, action, result.get('action'), result.get('target'), _diag_ms(started))
+        _diag_response(handler, {'ok':True,**result})
     except HTTPError as exc:
         # 4xx is an explicit upstream rejection; 5xx cannot prove that no
         # side effect occurred. Never repeat a non-idempotent write here.
+        DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         rejected = 400 <= exc.code < 500
         LOG.warning('Tufty command %s: upstream HTTP %s', action, exc.code)
         if not rejected:
             refresh_after_uncertain_command(config, action)
-        handler.send_json({'error':str(exc), 'outcome':'rejected' if rejected else 'unknown'},503)
+        _diag_response(handler, {'error':str(exc), 'outcome':'rejected' if rejected else 'unknown'},503)
     except (ValueError, TypeError, KeyError) as exc:
+        DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         LOG.warning('Tufty command %s rejected: %s', action, type(exc).__name__)
-        handler.send_json({'error':str(exc), 'outcome':'rejected'},400)
+        _diag_response(handler, {'error':str(exc), 'outcome':'rejected'},400)
     except (RuntimeError, OSError, HTTPException) as exc:
+        DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         LOG.warning('Tufty command %s: confirmation unavailable (%s)', action, type(exc).__name__)
         refresh_after_uncertain_command(config, action)
-        handler.send_json({'error':str(exc), 'outcome':'unknown'},503)
+        _diag_response(handler, {'error':str(exc), 'outcome':'unknown'},503)
 
 
 def refresh_after_uncertain_command(config, action):

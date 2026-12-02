@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Build synchronized Full/Core release packages from the canonical Full source tree."""
-import argparse, hashlib, gzip, io, json, tarfile
+import argparse, hashlib, gzip, io, json, tarfile, sys
 from check_release_identity import check as check_release_identity
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
 SKIP={'private','cache','preview','logs','venv','.venv','.git','.pytest_cache','__pycache__','waveshare_epd'}
 CORE_SKIP={'audit','docs','examples','flow_browser_fixture.html','firmware','curnt/drivers','curnt/app.py','curnt/app_runtime.py','curnt/app_rendering.py','curnt/app_events.py','curnt/satellite_runtime.py','curnt/boot_splash.py','systemd/curnt-splash.service','systemd/curnt-lighting.service','systemd/curnt-bluetooth-prepare.service','systemd/curnt-multi-node.service','systemd/curnt-satellite-update.service','systemd/curnt-satellite-update.path','tests'}
 # The Core release delivers user help from curnt/web_help.py, not historical
 # root-level RC journals, screenshots or the old browser fixture.
 CORE_ROOT_DOCS={'CORE_EDITION.md','README.md','DEBIAN_X86_64.md',
                 'KNOWN_ISSUES.md','THIRD_PARTY_NOTICES.md','LICENSE_AUDIT.md',
-                'STORY.md','PATCHNOTES_0.7.3.md','PATCHNOTES_0.7.3rc4.md','PATCHNOTES_0.7.3rc3.md','PATCHNOTES_0.7.3rc2.md','PATCHNOTES_0.7.3rc1.md','PATCHNOTES_0.7.1.md','PATCHNOTES_0.7.2.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
+                'STORY.md','PATCHNOTES_0.7.5.md','PATCHNOTES_0.7.5rc3.md','PATCHNOTES_0.7.5rc2.md','PATCHNOTES_0.7.5rc1.md','PATCHNOTES_0.7.4.md','PATCHNOTES_0.7.3.md','PATCHNOTES_0.7.3rc4.md','PATCHNOTES_0.7.3rc3.md','PATCHNOTES_0.7.3rc2.md','PATCHNOTES_0.7.3rc1.md','PATCHNOTES_0.7.1.md','PATCHNOTES_0.7.2.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
 def filtered(rel):
-    if rel.startswith('docs/core/'):
+    if rel.startswith(('docs/core/', 'docs/screenshots/')):
         return False
     if rel.startswith('core_public_docs/'):
         return True
@@ -35,6 +36,8 @@ def build(out):
     if identity_errors:
         raise SystemExit('Release-Identität ungültig: ' + '; '.join(identity_errors))
     version=(ROOT/'VERSION').read_text().strip()
+    from curnt.core_release_notes import validate_history
+    validate_history(version)
     files={}
     for p in sorted(ROOT.rglob('*')):
         rel=p.relative_to(ROOT).as_posix()

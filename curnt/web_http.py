@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 from http.cookies import SimpleCookie
 import urllib.parse
 
@@ -59,6 +60,17 @@ class WebHTTPMixin:
             return
 
     def send_json(self, payload: object, status: int = 200) -> None:
+        path = urllib.parse.urlsplit(getattr(self, 'path', '')).path
+        if status == 200 and isinstance(payload, dict) and path in {
+            '/api/tufty/music/state', '/api/tufty/room/rooms', '/api/tufty/room/state',
+            '/api/tufty/print/printers', '/api/tufty/print/state', '/api/tufty/timer/state',
+        }:
+            # Read the same current master setting as the web UI, not a startup cache.
+            from curnt.web_setup import _ui_language
+            payload = dict(payload, language='en' if _ui_language().lower() == 'en' else 'de')
+            from curnt.web_setup import CONFIG_PATH
+            from curnt.services.tufty_power import setting_for_header
+            payload['deep_sleep_minutes'] = setting_for_header(CONFIG_PATH.parent / 'tufty_music.json', getattr(self, 'headers', {}).get('Authorization'))
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -67,7 +79,9 @@ class WebHTTPMixin:
         self.end_headers()
         try:
             self.wfile.write(raw)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            if getattr(self, 'path', '') in ('/api/tufty/music/state', '/api/tufty/music/command'):
+                logging.getLogger('curnt.music_diag').info('MUSIC_DIAG response_body_disconnected type=%s', type(exc).__name__)
             return
 
     def redirect(self, location: str, *, cookie: str | None = None) -> None:

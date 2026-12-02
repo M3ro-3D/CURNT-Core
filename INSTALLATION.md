@@ -4,11 +4,11 @@
 
 Use a Debian/Raspberry Pi OS computer with systemd, network connectivity and sudo/root access. The installer installs dependencies with apt and pip and downloads the Sora fonts if necessary. Keep a backup before updating an existing installation. No GitHub account is needed for installation from an archive.
 
-Copy `curnt-core-0.7.3.tar.gz` to the master, then run:
+Copy `curnt-core-0.7.5.tar.gz` to the master, then run:
 
 ```bash
-tar -xzf curnt-core-0.7.3.tar.gz
-cd curnt-core-0.7.3
+tar -xzf curnt-core-0.7.5.tar.gz
+cd curnt-core-0.7.5
 sudo ./scripts/install.sh
 sudo reboot
 ```
@@ -28,11 +28,11 @@ Under **System** configure only the integrations you intend to use.
 
 1. Prepare the Tufty 2350 with [Pimoroni Badgeware](https://github.com/pimoroni/badgeware), version 3.1.1. Configure Wi-Fi using Badgeware's `secrets.py` on the device. Never put this file in Git.
 2. Under **Devices**, add a Pimoroni Badgeware device. In its Content pages enable/configure the applications needed. Give every Tufty its own device entry and token.
-3. Open its **Device** page. Download the enabled apps ZIP. Create and download `curnt_shared_config.py` separately. Use `https://MASTER:8443` for the actual LAN IP or hostname. The generated configuration includes the installation-specific public CA. Download it on a trusted network; the browser interface is still HTTP. Install matching apps and replace the old `curnt_shared_config.py` once for this upgrade (keep Wi-Fi secrets). The Tufty RTC must have a valid date. The generated `LANGUAGE` setting follows the master UI language at download time.
+3. Open its **Device** page. Download the enabled apps ZIP. Create and download `curnt_shared_config.py` separately. Use `https://MASTER:8443` for the actual LAN IP or hostname. The generated configuration includes the installation-specific public CA. Download it on a trusted network; the browser interface is still HTTP. Install matching apps and replace the old `curnt_shared_config.py` once for this upgrade (keep Wi-Fi secrets). The Tufty RTC must have a valid date. A new Tufty uses English until it first receives the master web interface language with an existing status response.
 4. Connect the Tufty by USB and double-press RESET to expose its drive. Extract the app ZIP to the root (not into a nested ZIP folder); copy the device-specific configuration to `/curnt_shared_config.py`.
 5. Eject the drive safely and restart. Launch an individual application from Badgeware. For all four apps together use the complete HUB package and start CURNT HUB. The Hub cycles Music, Room, Print and Timer. A device-specific subset may not contain every app required by the Hub; use the complete package for the four-app cycle. Deactivated app directories are not automatically deleted by copying a ZIP.
 
-**Updating:** preserve `secrets.py`. When upgrading from 0.7.2 or earlier, replace `curnt_shared_config.py` with a newly generated HTTPS configuration. If you already use the matching HTTPS configuration from 0.7.3rc1–rc4, keep it. The blank template in the app ZIP must not overwrite your device-specific configuration. Replace the app and common UI files with the matching release. To change the Tufty language, edit `LANGUAGE = "en"` or `LANGUAGE = "de"` in the shared configuration (or download it again), then restart the app. Existing configurations without LANGUAGE retain German. Do not share the configuration file or device token.
+**Updating:** preserve `secrets.py`. When upgrading from 0.7.2 or earlier, replace `curnt_shared_config.py` with a newly generated HTTPS configuration. If you already use the matching HTTPS configuration from 0.7.3 (including rc1–rc4), keep it. The blank template in the app ZIP must not overwrite your device-specific configuration. Replace the app and common UI files with the matching release. To change the Tufty language, select English or German in the master web interface. All apps adopt it on their next normal state/registry response; the last valid language is saved locally and retained during connection loss, Hub app switching and power cycles. Preserve `curnt_language.dat` (and its `.tmp` recovery file, if present) during app updates. Existing LANGUAGE entries are ignored. No restart or new device configuration is required. Do not share the configuration file or device token.
 
 ### Why use CURNT Hub?
 
@@ -68,3 +68,18 @@ sudo journalctl -u curnt.service -n 100 --no-pager
 ```
 
 If the interface cannot be reached, check LAN connectivity and the installation output. The installer is not a substitute for a full device backup. Do not forward the interface port to the Internet. The [Tufty guide](USER_GUIDE.md) explains the app controls.
+
+## Optional automatic deep sleep (experimental)
+
+Enable under the Tufty Device page, Power management; set 1–1440 minutes. Disabled by default. USB power, active playback, running/firing timers, unacknowledged alarms, active/paused print jobs, unknown activity and button use prevent sleep. Only this device's configured music/print services and its timers are checked. While enabled, the device performs authenticated activity checks approximately every 15 seconds; in display standby it briefly reconnects Wi-Fi as needed. NFC is not polled during existing display standby or deep sleep. A new detected NFC tag resets inactivity. Press a front button to wake; NFC, charging and network activity do not automatically wake a sleeping Tufty. Hardware wake and current consumption still require testing.
+
+To automatically resume after a deep-sleep wake, back up your existing Tufty `main.py` and insert this block before its ordinary launcher code (keep all existing lines):
+
+```python
+import sys
+if "/system" not in sys.path: sys.path.append("/system")
+import curnt_power_boot
+curnt_power_boot.resume()
+```
+
+The package does not overwrite your launcher. Without this optional hook, normal Badgeware boot behavior applies. A Hub launched after a button wake can also restore its previous view. Preserve `curnt_language.dat`, your device configuration, and `secrets.py`.

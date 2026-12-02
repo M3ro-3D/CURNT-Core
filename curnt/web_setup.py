@@ -891,6 +891,15 @@ def main() -> None:
     # Import only after web_setup finished defining the aliases consumed by
     # web_setup_server, avoiding a circular import.
     from curnt.web_setup_server import Handler
+    import logging
+    # Focused temporary diagnostic logger, without enabling unrelated debug logs.
+    diag = logging.getLogger('curnt.music_diag')
+    diag.setLevel(logging.INFO if os.environ.get("CURNT_MUSIC_DIAG") == "1" else logging.WARNING)
+    if not diag.handlers:
+        output = logging.StreamHandler()
+        output.setFormatter(logging.Formatter('%(name)s thread=%(thread)d %(message)s'))
+        diag.addHandler(output)
+    diag.propagate = False
     from curnt.services.tufty_timer import start_worker
     from curnt.web_context import store_for
     start_worker(CONFIG_PATH.parent / 'tufty_music.json',

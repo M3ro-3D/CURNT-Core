@@ -58,6 +58,14 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         store=Generation2Store(private); assert store.local_role()=='active'
         assert not store.node_hardware().capabilities()['display']
         runtime=CoreRuntime(cfg); runtime.publish_ha()
+        overview=check('/?page=start')
+        from curnt.core_release_notes import latest, DRAFT
+        from curnt.version import VERSION
+        assert b'id="core-release-notes"' in overview
+        history=latest()
+        assert re.findall(br'data-stable-release="([^"]+)"',overview)==[row[0].encode() for row in history]
+        assert (b'data-release-preview="true"' in overview)==(not history and VERSION.startswith(DRAFT[0]+'rc'))
+        assert ('Release notes' if os.environ.get('CURNT_TEST_LANGUAGE','de')=='en' else 'Versionshinweise').encode() in overview
         b=check('/?page=multi'); csrf=re.search(br'name="csrf_token" value="([^"]+)"',b).group(1).decode()
         p=private/'tufty_music.json'
         check('/multi/badgeware/add',{'csrf_token':csrf,'badgeware_name':'Example Tufty','return_page':'multi'})
@@ -75,6 +83,21 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         device=check(device_url)
         assert b'name="display_brightness"' in device and b'name="display_mode"' not in device
         assert entries[key]['token'].encode() not in device
+        assert b'name="deep_sleep_minutes"' in device
+        power_header={'Authorization':'Bearer '+entries[key]['token']}
+        check('/api/tufty/power/state',expected=401)
+        check('/api/tufty/power/state',expected=426,force_http=True)
+        assert json.loads(check('/api/tufty/power/state',headers=power_header))=={'deep_sleep_minutes':0,'idle':False}
+        form={'csrf_token':csrf,'badgeware_id':key,'device_visual_settings':'1','display_brightness':'50','caselights_brightness':'12','deep_sleep_settings':'1','deep_sleep_enabled':'1','deep_sleep_minutes':'17'}
+        check('/multi/badgeware/device',form)
+        assert badgeware.deep_sleep_minutes(badgeware.load(p),key)==17
+        assert json.loads(check('/api/tufty/power/state',headers=power_header))=={'deep_sleep_minutes':17,'idle':True}
+        other=next(k for k in entries if k!=key)
+        assert json.loads(check('/api/tufty/power/state',headers={'Authorization':'Bearer '+entries[other]['token']}))=={'deep_sleep_minutes':0,'idle':False}
+        check('/multi/badgeware/device',dict(form,deep_sleep_minutes='0'))
+        assert badgeware.deep_sleep_minutes(badgeware.load(p),key)==17
+        check('/multi/badgeware/device',dict(form,deep_sleep_enabled=''))
+        assert badgeware.deep_sleep_minutes(badgeware.load(p),key)==0
         check('/multi/badgeware/device',{'csrf_token':csrf,'badgeware_id':key,'display_settings':'1','display_brightness':'72'})
         check('/multi/badgeware/device',{'csrf_token':csrf,'badgeware_id':key,'caselights_settings':'1','caselights_enabled':'1','caselights_brightness':'35'})
         assert badgeware.display_brightness(badgeware.load(p),key)==72
@@ -144,6 +167,16 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
             tufty_music_api.get_state=lambda *_: {'title':'Test'}
             payload=json.loads(check('/api/tufty/music/state',headers={'Authorization':'Bearer '+entries[key]['token']}))
             assert payload['display_mode']=='text' and payload['display_brightness']==.72
+            initial_language=os.environ.get('CURNT_TEST_LANGUAGE','de')
+            assert payload['language']==initial_language
+            other_language='en' if initial_language=='de' else 'de'
+            w.patch_private_scalar('local','language',other_language)
+            try:
+                for route in ('/api/tufty/music/state','/api/tufty/room/rooms','/api/tufty/room/state?room='+rid):
+                    assert json.loads(check(route,headers=token_header))['language']==other_language
+            finally:
+                w.patch_private_scalar('local','language',initial_language)
+
             assert payload['media_categories']==['playlists','podcasts','artists'] and payload['podcast_mode']=='latest'
         finally:
             tufty_music_api.get_state=original
@@ -181,7 +214,7 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert b'action="/system/update-install"' not in system
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.3','newer':True}))
         assert b'action="/system/update-install"' not in check('/?page=system')
-        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.4','newer':True}))
+        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.6','newer':True}))
         assert b'action="/system/update-install"' in check('/?page=system')
         cache.unlink()
 

@@ -66,6 +66,11 @@ class WebGetMixin:
                 self.send_error(403); return
             from curnt.services.tufty_timer_audio import serve_chime
             serve_chime(self, CONFIG_PATH.parent / 'tufty_music.json'); return
+        if print_path == '/api/tufty/power/state':
+            if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
+                self.send_json({'error':'master_only'},403); return
+            from curnt.services.tufty_power import handle
+            handle(self, CONFIG_PATH.parent / 'tufty_music.json', read_private()); return
         if print_path == '/api/tufty/timer/state':
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_json({'error': 'master_only'}, 403); return

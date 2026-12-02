@@ -13,7 +13,7 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 
 CURNT. started in the summer of 2026 as a personal project to make everyday life a little more comfortable, reduce unnecessary screen time and make information available exactly when and where it is needed.
 
-What began as an intelligent E-INK information system eventually led to the development of CURNT Core, inspired by the Printables Pimoroni Badgeware Cyberdecks Contest and the possibilities offered by the Pimoroni Tufty 2350.
+What began as an intelligent E-INK information system eventually led to the development of CURNT Core, inspired by the [Printables Pimoroni Badgeware Cyberdecks Contest](https://www.printables.com/contest/536-pimoroni-badgeware-cyberdecks) and the possibilities offered by the Pimoroni Tufty 2350.
 
 If you're interested in the ideas, design decisions and personal motivations behind this project, read [The Story Behind CURNT.](STORY.md).
 
@@ -40,6 +40,8 @@ Configure your remotes and integrations centrally through CURNT FLOW.
 
 [View all five web interface screenshots](docs/screenshots/README.md), including Timer, device settings and the Core overview.
 
+The Tufty apps follow the master web interface language automatically, using English only until the first valid master setting, then retaining the last language even offline and after a restart. Core Overview includes release notes for the last five published stable releases, starting with 0.7.5.
+
 ## Architecture and requirements
 
 - **Master:** Debian or Raspberry Pi OS with Python 3, systemd, apt, and LAN connectivity. A Raspberry Pi is not required for the master. Raspberry Pi 3B and Debian x86-64 are supported development platforms; not all hardware/OS combinations have been physically validated. A headless machine is sufficient.
@@ -47,9 +49,11 @@ Configure your remotes and integrations centrally through CURNT FLOW.
 - **Optional integrations:** Home Assistant (local URL and long-lived access token); Spotify via Home Assistant or the native Spotify Web API; PrusaLink or Home Assistant printer data; native Raumfeld UPnP or supported Home Assistant media players for timer audio. Availability and controls depend on provider capabilities. Spotify playback and native API access are subject to Spotify account, app and service restrictions.
 - **Network:** master and Tuftys on a trusted LAN; web interface uses HTTP TCP 8080; Tufty API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
 
-## Updating to 0.7.3
+## Updating to 0.7.5
 
-**Breaking change for Tufty devices:** the device API now requires HTTPS on TCP 8443, without an HTTP fallback. Update the master and all Tufty apps together, and download a new device-specific configuration when upgrading from 0.7.2 or earlier. Existing HTTPS configurations from 0.7.3rc1–rc4 remain valid. Preserve `secrets.py`. See [Installation](INSTALLATION.md) and [release notes](PATCHNOTES_0.7.3.md).
+0.7.5 adds central persistent Tufty language selection and optional automatic deep sleep (experimental and disabled by default). It also includes the automatic NFC dock-transfer menu correction from 0.7.4 and a local history of the latest five stable releases. See [release notes](PATCHNOTES_0.7.5.md) and [Installation](INSTALLATION.md). Existing device-specific HTTPS configurations remain valid. Preserve the local language file and existing launcher when updating.
+
+**Breaking change since 0.7.3 for older Tufty devices:** the device API now requires HTTPS on TCP 8443, without an HTTP fallback. Update the master and all Tufty apps together, and download a new device-specific configuration when upgrading from 0.7.2 or earlier. Existing HTTPS configurations from 0.7.3rc1–rc4 remain valid. Preserve `secrets.py`. See [Installation](INSTALLATION.md) and [release notes](PATCHNOTES_0.7.3.md).
 
 ## Getting started
 

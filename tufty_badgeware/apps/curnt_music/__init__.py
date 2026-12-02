@@ -32,6 +32,14 @@ import sys as _sys
 if '/system' not in _sys.path: _sys.path.append('/system')
 from curnt_shared_config import SERVER_URL, API_TOKEN, BRIGHTNESS, MUSIC_SERVICE, NFC_ENABLED, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS
 import curnt_tufty_ui as curnt_ui
+
+import curnt_power as _power
+def _power_fetch():
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_music/.master_ip.json')
+def _power_cleanup():
+    light.off(); nfc_leds.cancel(); hold_leds.cancel(); lights(0)
+    if NFC_ENABLED and nfc_sleep is not None: nfc_sleep()
+
 import curnt_nfc_context as _nfc_context
 _dock_context=_nfc_context.context
 _retention_sync=False  # sentinel: no sync yet
@@ -196,14 +204,35 @@ except ImportError:
 wifi_connection = None
 link_was_ready = False
 
+_MUSIC_DIAG = False  # Developer-only trace; enable together with CURNT_MUSIC_DIAG=1 on master.
+_diag_seq = 0
+_diag_previous = None
+_diag_last_tag = None
+_diag_tag_at = None
+
+
 def request(path, payload=None):
-    global state_request_problem
+    global state_request_problem, _diag_seq, _diag_previous
     is_state_request = path == '/api/tufty/music/state'
     if is_state_request:
         state_request_problem = 'client'
     if not SERVER_URL or not API_TOKEN:
         return None
     headers = {"Authorization": "Bearer " + API_TOKEN, "Content-Type": "application/json"}
+    is_command = path == '/api/tufty/music/command'
+    if _MUSIC_DIAG:
+        _diag_seq += 1
+        diag_start = time.ticks_ms()
+        trace = str(diag_start) + '-' + str(_diag_seq)
+    if _MUSIC_DIAG and (is_command or is_state_request):
+        headers['X-CURNT-Diag'] = trace
+    if _MUSIC_DIAG and is_state_request and _diag_previous:
+        headers['X-CURNT-Diag-Previous'] = _diag_previous
+    outcome = 'error'
+    if _MUSIC_DIAG and is_command and payload.get('action') == 'dock' and payload.get('uid') == _diag_last_tag and _diag_tag_at is not None:
+        headers['X-CURNT-Diag-Nfc'] = str(max(0, time.ticks_diff(diag_start, _diag_tag_at)))
+    if _MUSIC_DIAG and is_command:
+        print('MUSIC_DIAG command_begin', trace, payload.get('action'))
     response = None
     try:
         if is_state_request:
@@ -220,12 +249,16 @@ def request(path, payload=None):
             except Exception:
                 data = None
             if code == 200 and isinstance(data, dict) and data.get('ok') is True:
+                outcome = 'ok'
+                if _MUSIC_DIAG:
+                    print('MUSIC_DIAG command_result', trace, data.get('action'), data.get('target'))
                 return data
             # A lost/malformed acknowledgement or a 5xx does not establish
             # that playback failed. Only explicit rejection is definitive.
             rejected = (400 <= code < 500 or
                         (isinstance(data, dict) and data.get('outcome') == 'rejected'))
-            print('CURNT command response:', code, 'rejected' if rejected else 'unknown')
+            outcome = 'rejected' if rejected else 'unknown'
+            print('CURNT command response:', code, outcome)
             return {'ok': False, 'outcome': 'rejected' if rejected else 'unknown'}
         if is_state_request:
             state_request_problem = ('auth' if response.status_code in (401, 403) else 'response')
@@ -238,12 +271,19 @@ def request(path, payload=None):
         data = response.json()
         if is_state_request and isinstance(data, dict):
             state_request_problem = None
+            if _MUSIC_DIAG:
+                print('MUSIC_DIAG state', trace, 'target', data.get('selected_target'), 'source', data.get('source'), 'playing', data.get('playing'), 'state', data.get('ha_state'), 'ms', time.ticks_diff(time.ticks_ms(), diag_start))
+            _diag_previous = None
         return data
     except Exception as exc:
         if path == '/api/tufty/music/command':
             print('CURNT command confirmation unavailable:', type(exc).__name__)
         return None
     finally:
+        if _MUSIC_DIAG and is_command:
+            elapsed = max(0, time.ticks_diff(time.ticks_ms(), diag_start))
+            _diag_previous = trace + ':' + outcome + ':' + str(elapsed)
+            print('MUSIC_DIAG client_ack', _diag_previous)
         if response is not None:
             try:
                 response.close()
@@ -263,6 +303,8 @@ def poll():
         next_regular_poll_ms = POLL_MS
         if page == 'volume': page = 'player'
         return
+    if curnt_ui.apply_language(data):
+        last_draw = None
     _dock_context.configure(data)
     received_at = time.ticks_ms()
     previous_anchor = state.get('position')
@@ -282,6 +324,10 @@ def poll():
         if isinstance(data.get(field), str):
             state[field] = data[field]
     state['selected_target'] = data.get('selected_target') if isinstance(data.get('selected_target'),str) else None
+    pending = state.get('pending_dock_transfer')
+    if pending and (state['selected_target'] != pending[0] or data.get('source') == pending[0]):
+        state.pop('pending_dock_transfer', None)
+        last_draw = None
     if not state['selected_target'] and _dock_context.minutes and dock_uid and dock_room and _dock_context.for_app('music')==dock_uid:
         _retention_sync=False
     if not state['selected_target'] and dock_uid and dock_room and nfc_active_uid == dock_uid and not _dock_context.minutes:
@@ -453,6 +499,18 @@ def command(action, value=None, **target):
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
     status = curnt_ui.tr('Befehl gesendet', 'Command sent') if accepted else (curnt_ui.tr('Befehl fehlgeschlagen', 'Command failed') if rejected else 'Bestätigung fehlt')
     if accepted:
+        # Only an acknowledged physical dock transfer owns this transition.
+        # The provider's read cache can still show the previous room. Do not
+        # offer takeover (or controls against that stale source) in that gap.
+        if action == 'dock' and result.get('action') == 'transfer' and result.get('target') and target.get('observe_only') is not True:
+            state['pending_dock_transfer'] = (result['target'], time.ticks_ms())
+            last_draw = None
+            index = 0
+        elif action in ('dock', 'release_dock', 'select_source', 'play_media', 'play_playlist', 'takeover') and not (
+                action == 'dock' and target.get('observe_only') is True and
+                state.get('pending_dock_transfer') and result.get('target') == state['pending_dock_transfer'][0]):
+            if state.pop('pending_dock_transfer', None):
+                last_draw = None
         if action == 'release_dock':
             state['selected_target'] = result.get('target')
         elif action == 'dock' and result.get('target'):
@@ -885,11 +943,11 @@ def foreign_playback():
 
 
 def takeover_available():
-    return foreign_playback() and state.get('playing') is True and state.get('selected_target') in state.get('sources',[])
+    return not state.get('pending_dock_transfer') and foreign_playback() and state.get('playing') is True and state.get('selected_target') in state.get('sources',[])
 
 
 def home_view():
-    if foreign_playback():
+    if state.get('pending_dock_transfer') or foreign_playback():
         return True
     # Keep paused/playing/explicitly resumable media and error states visible.
     if not connected or state.get('playing') or state.get('resume_episode'):
@@ -972,6 +1030,11 @@ def draw_idle_controls():
 
 
 def draw_home(now):
+    pending = state.get('pending_dock_transfer')
+    if pending:
+        draw_key_hint(curnt_ui.tr('Raum wird gewechselt …', 'Switching room …'),160,102,25,16,slot_width=300)
+        draw_key_hint(pending[0],160,138,22,14,slot_width=300)
+        return
     if takeover_available():
         draw_key_hint(state.get('selected_target',''),160,30,23,14,slot_width=300)
         for i, title in enumerate((curnt_ui.tr('Musik auswählen', 'Choose music'),curnt_ui.tr('Musik übernehmen', 'Take over music'))):
@@ -1330,6 +1393,8 @@ def handle_button(key):
     if page == 'player' and NFC_ENABLED and nfc_read_uid is not None and (nfc_sync_only or (nfc_pending_uid and nfc_pending_sync)):
         return
     if page == 'player':
+        if state.get('pending_dock_transfer'):
+            return
         if takeover_available():
             if key in (BUTTON_UP,BUTTON_DOWN):
                 index = 1 - int(index == 1)
@@ -1461,7 +1526,7 @@ def handle_input(now, startup):
     buttons = [x for x in keys if badge.pressed(x)]
     held = [x for x in keys if badge.held(x)]
     if buttons or held: last_action = now
-    if startup or screen_off:
+    if startup or screen_off or (page == 'player' and state.get('pending_dock_transfer')):
         hold_leds.cancel()
         player_started = player_key = None
         if buttons or held: input_blocked = True
@@ -1514,12 +1579,17 @@ def handle_input(now, startup):
 
 
 def nfc_scan_once():
+    global _diag_last_tag, _diag_tag_at
     # Observe the FIRST successful UID read, even during the USB 3-read
     # debounce window. The feedback driver deduplicates all later polls.
     try:
         uid = nfc_read_uid()
     except Exception:
         uid = None
+    if _MUSIC_DIAG and uid != _diag_last_tag:
+        print('MUSIC_DIAG nfc_sample', time.ticks_ms(), str(uid)[-4:] if uid else None)
+        _diag_last_tag = uid
+        _diag_tag_at = time.ticks_ms() if uid else None
     _dock_context.sample(uid)
     nfc_leds.sample(uid, time.ticks_ms())
     return uid
@@ -1596,6 +1666,8 @@ def poll_nfc(now, link_ready):
                 (nfc_last_try is None or time.ticks_diff(now, nfc_last_try) >= 10000)):
             nfc_last_try = now
             uid = nfc_pending_uid
+            if _MUSIC_DIAG:
+                print('MUSIC_DIAG nfc_report', time.ticks_ms(), str(uid)[-4:], 'observe_only', nfc_pending_sync)
             result = command('dock', uid, observe_only=nfc_pending_sync)
             if result is not None:
                 nfc_active_uid = uid
@@ -1706,6 +1778,12 @@ def update(startup=False):
     # unknown tag is recorded globally by the master before any dock action.
     poll_nfc(now, link_ready)
     sync_retained_music(time.ticks_ms(),link_ready and not screen_off)
+    # Let the existing final command read-back run first. A missing or
+    # mismatched confirmation must not suppress manual takeover indefinitely.
+    pending = state.get('pending_dock_transfer')
+    if pending and time.ticks_diff(time.ticks_ms(), pending[1]) >= COMMAND_POLL_MS[-1]:
+        state.pop('pending_dock_transfer', None)
+        last_draw = None
     # The NFC I2C transaction can take hundreds of milliseconds. Use a fresh
     # timestamp when rendering the LED effect that began after its first read.
     now = time.ticks_ms()
@@ -1779,6 +1857,7 @@ try:
     _CURNT_START_MS = time.ticks_ms()
     starting = bool(SERVER_URL)
     while True:
+        _power.power.tick(badge,wifi,(BUTTON_A,BUTTON_B,BUTTON_C,BUTTON_UP,BUTTON_DOWN,BUTTON_HOME),screen_off,_power_fetch,_power_cleanup,'music',_curnt_session is not None,light.on)
         if _curnt_session is not None:
             if _curnt_session.switch_requested():
                 break

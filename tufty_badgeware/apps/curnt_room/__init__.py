@@ -36,6 +36,14 @@ if SERVER_URL and API_TOKEN:
     except (OSError, RuntimeError, AttributeError):
         pass
 import curnt_tufty_ui as curnt_ui
+
+import curnt_power as _power
+def _power_fetch():
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_room/.master_ip.json')
+def _power_cleanup():
+    light.off(); nfc_leds.cancel(); hold_leds.cancel(); hold_leds.render(0,time.ticks_ms())
+    if NFC_ENABLED: nfc_sleep()
+
 import curnt_nfc_context as _nfc_context
 _dock_context=_nfc_context.context
 _retention_bound=False
@@ -51,7 +59,10 @@ from .net_fallback import send as net_send, WiFiConnection
 
 BG=color.rgb(18,18,18); PANEL=color.rgb(31,31,31); EDGE=color.rgb(67,67,67); WHITE=color.rgb(245,245,245); MUTED=color.rgb(165,165,165); GREEN=color.rgb(56,210,124)
 KINDS=['climate','light','cover','fan','humidifier','switch','scene']
-NAMES=[curnt_ui.tr('Heizung', 'Heating'),curnt_ui.tr('Licht', 'Light'),curnt_ui.tr('Rollladen', 'Blind'),curnt_ui.tr('Ventilator', 'Fan'),curnt_ui.tr('Luftfeuchte', 'Humidity'),curnt_ui.tr('Steckdose', 'Socket'),curnt_ui.tr('Szene', 'Scene')]
+NAMES=[('Heizung','Heating'),('Licht','Light'),('Rollladen','Blind'),('Ventilator','Fan'),('Luftfeuchte','Humidity'),('Steckdose','Socket'),('Szene','Scene')]
+
+def kind_name(index):
+    return curnt_ui.tr(*NAMES[index])
 COLORS=[color.rgb(*c) for c in [(239,162,97),(244,206,86),(119,185,239),(126,216,202),(119,185,239),(196,158,242),(196,158,242)]]
 # Fixed, legible colour identifiers from CURNT's Master palette.
 # These are UI markers, never Home Assistant RGB commands.
@@ -130,6 +141,7 @@ def fetch_rooms():
     if not result or 'rooms' not in result:
         online=False;api_ready=False;startup_error+=1;pending=None;return
     api_ready=True;startup_error=0
+    curnt_ui.apply_language(result)
     registry=result['rooms']
     _dock_context.configure(result)
     idle_seconds=result.get('idle_seconds',180) if result.get('idle_seconds',180) in (0,60,120,180,300,600,900) else 180
@@ -200,6 +212,7 @@ def fetch_state():
     if not room: online=False; _confirmations.clear(); return
     result=request('state?room='+room)
     if not result or 'categories' not in result: online=False; pending=None; finish_confirmations(False); return
+    curnt_ui.apply_language(result)
     # Distinct light tiles have the same kind. Preserve focus by the actual
     # HA entity, not by category type, across every API refresh.
     previous = categories[focus] if categories else None
@@ -501,7 +514,7 @@ def draw():
             width=int(274*max(0,min(100,val))/100)
             if width: fill(23,155,width,9,light_ink)
         else: text('Offline',8,106,304,45,32,MUTED)
-        text('Hoch / Runter: Helligkeit',8,177,304,23,14,MUTED)
+        text(curnt_ui.tr('Hoch / Runter: Helligkeit', 'Up / Down: Brightness'),8,177,304,23,14,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Übernehmen', 'Apply') if pending else curnt_ui.tr('Fertig', 'Done'),curnt_ui.tr('Zurück', 'Back'))
         return
     if page in ('rooms','devices'):
@@ -541,8 +554,8 @@ def draw():
         screen.shape(shape.rounded_rectangle(x+inset,y+inset,w-2*inset,h-2*inset,7))
         icon(kind,x+w//2,y+19,ink,not online)
         label=(d['name'] if d and ('slot_id' in c or (kind=='light' and len(c['devices'])>1)) else
-               NAMES[k] if d and d['id']==c['main'] and kind!='scene' else
-               (d['name'] if d else NAMES[k]))
+               kind_name(k) if d and d['id']==c['main'] and kind!='scene' else
+               (d['name'] if d else kind_name(k)))
         if n==3:
             wrapped=card_label(label,x+3,y+31,w-6,24,12,11,WHITE)
             value_y=y+61 if wrapped else y+58
@@ -583,11 +596,11 @@ def draw():
         # Room status stays visible while category details change.
         c=categories[focus];d=selected();ink=device_ink(c,d);screen.pen=EDGE;screen.shape(shape.rounded_rectangle(7,111,306,88,8));screen.pen=PANEL;screen.shape(shape.rounded_rectangle(9,113,302,84,7))
         label=(d['name'] if d and ('slot_id' in c or (c['kind']=='light' and len(c['devices'])>1)) else
-               NAMES[KINDS.index(c['kind'])] if d and d['id']==c['main'] else
-               d['name'] if d else NAMES[KINDS.index(c['kind'])])
+               kind_name(KINDS.index(c['kind'])) if d and d['id']==c['main'] else
+               d['name'] if d else kind_name(KINDS.index(c['kind'])))
         text(label,12,114,296,22,17,ink)
         text(value(d,pending),12,136,296,36,30)
-        text(curnt_ui.tr('Solltemperatur', 'Target temperature') if c['kind']=='climate' else NAMES[KINDS.index(c['kind'])],12,173,296,21,12,MUTED)
+        text(curnt_ui.tr('Solltemperatur', 'Target temperature') if c['kind']=='climate' else kind_name(KINDS.index(c['kind'])),12,173,296,21,12,MUTED)
     d=selected(); b='OK'
     if pending: b=curnt_ui.tr('Übernehmen', 'Apply')
     elif d and d['id'].startswith('light.'): b=curnt_ui.tr('Raum', 'Room') if len(registry)>1 else ''
@@ -673,6 +686,7 @@ def run():
     last_frame_notice=False
     last_splash=None
     while True:
+        _power.power.tick(badge,wifi,KEYS+(BUTTON_HOME,),screen_blank,_power_fetch,_power_cleanup,'room',_curnt_session is not None,light.on)
         redraw=False
         if _curnt_session is not None:
             if _curnt_session.switch_requested():

@@ -4,6 +4,7 @@ Not registered as an HTTP route; callers must enforce pairing and authorization.
 """
 from __future__ import annotations
 import json
+import logging
 import time
 import re
 import hashlib
@@ -138,7 +139,12 @@ class MusicBridge:
             data=json.dumps(data).encode("utf-8"),
             headers={"Authorization": "Bearer " + self.ha.token, "Content-Type": "application/json"},
             method="POST")
+        started = time.monotonic()
         with urllib.request.urlopen(request, timeout=5) as response:
+            if action == 'select_source':
+                logging.getLogger('curnt.music_diag').info(
+                    'MUSIC_DIAG ha_select_source_response status=%s elapsed_ms=%s',
+                    response.status, round((time.monotonic()-started)*1000))
             if not 200 <= response.status < 300:
                 raise RuntimeError("Home Assistant rejected command")
         return {"accepted": True, "confirmed": False}  # state event confirms actual effect

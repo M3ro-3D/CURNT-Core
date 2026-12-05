@@ -213,6 +213,11 @@ function sync(panel){
  if(!panel)return;
  const enabled=(name)=>panel.querySelector('[data-toggle="'+name+'"]')?.checked;
  panel.classList.toggle('has-gong',!!enabled('gong'));
+ const useNfc=panel.querySelector('[data-gong-output]')?.value==='nfc';
+ const speakerLabel=panel.querySelector('[data-speaker-label]');
+ if(speakerLabel)speakerLabel.textContent=useNfc?speakerLabel.dataset.nfc:speakerLabel.dataset.fixed;
+ const hint=panel.querySelector('[data-nfc-gong-hint]');if(hint)hint.hidden=!useNfc;
+ const restoreSetting=panel.querySelector('[data-restore-setting]');if(restoreSetting&&useNfc)restoreSetting.closest('label').hidden=false;
  panel.classList.toggle('has-light',!!enabled('light'));
  panel.classList.toggle('has-ha',!!enabled('ha'));
  panel.classList.toggle('is-ack',panel.querySelector('select[name$="mode"]')?.value==='ack');
@@ -254,7 +259,7 @@ form.addEventListener('invalid',e=>{
 form.addEventListener('submit',()=>form.querySelectorAll('.timer-end-actions').forEach(sync));
 try {
 const speakers=__CURNT_SPEAKERS_JSON__;
- for(const select of form.querySelectorAll('[data-speaker-choice]')){
+ const fillSpeakers=(panel)=>{for(const select of panel.querySelectorAll('[data-speaker-choice]')){
    const previous=select.value;
    for(const item of speakers){
      if(!item.location||!item.name)continue;
@@ -265,9 +270,10 @@ const speakers=__CURNT_SPEAKERS_JSON__;
    select.value=previous;
    const restore=select.closest('.timer-end-actions')?.querySelector('[data-restore-setting]');
    const change=()=>{const chosen=speakers.find(s=>s.location===select.value);
-     if(restore)restore.closest('label').hidden=!!chosen&&chosen.source==='ha';};
-   select.addEventListener('change',change);change();
- }
+     if(restore)restore.closest('label').hidden=select.closest('.timer-end-actions')?.querySelector('[data-gong-output]')?.value!=='nfc'&&!!chosen&&chosen.source==='ha';};
+   select.addEventListener('change',change);select.closest('.timer-end-actions')?.querySelector('[data-gong-output]')?.addEventListener('change',change);change();
+ }};
+ fillSpeakers(form);form.querySelector('#timer-add').addEventListener('click',()=>fillSpeakers(rows.lastElementChild));
 } catch(e) {}
 refresh();
 })();</script>'''
@@ -314,7 +320,9 @@ def _end_actions(prefix, action, alarm, en, tones=None):
     alarm = tufty_timer._alarm(alarm)
     def t(de, english): return esc(english if en else de)
     light = alarm['light']
-    gong_on = alarm['tone'] != 'none' and bool(alarm['speaker'])
+    output = alarm['output']
+    if output == 'legacy': output = 'nfc' if alarm['speaker'] else 'fixed'
+    gong_on = alarm['tone'] != 'none' and (output=='nfc' or bool(alarm['speaker']))
     ha_on = action.get('type','none') != 'none'
     light_on = bool(light['entity'])
     def checkbox(kind, checked, label):
@@ -340,7 +348,10 @@ def _end_actions(prefix, action, alarm, en, tones=None):
     speaker_options = '<option value="">'+t('Kein Lautsprecher','No speaker')+'</option>'
     if speaker_value:
         speaker_options += '<option selected value="'+speaker_value+'">'+t('Zuletzt gewähltes Gerät','Previously selected speaker')+'</option>'
-    result += '<label>'+t('Lautsprecher','Speaker')+'<select data-speaker-choice name="'+prefix+'speaker">'+speaker_options+'</select></label>'
+    output_opts = ''.join('<option value="'+v+'"'+(' selected' if output==v else '')+'>'+label+'</option>' for v,label in (('fixed',t('Fester Lautsprecher','Fixed speaker')),('nfc',t('NFC-Lautsprecher bevorzugen','Prefer NFC speaker'))))
+    result += select('output',output_opts,t('Ausgabemodus','Output mode'),' data-gong-output')
+    result += '<label><span data-speaker-label data-fixed="'+t('Lautsprecher','Speaker')+'" data-nfc="'+t('Fallback-Lautsprecher','Fallback speaker')+'">'+(t('Fallback-Lautsprecher','Fallback speaker') if output=='nfc' else t('Lautsprecher','Speaker'))+'</span><select data-speaker-choice name="'+prefix+'speaker">'+speaker_options+'</select></label>'
+    result += '<p data-nfc-gong-hint class="timer-hint" style="grid-column:1/-1"'+(' hidden' if output!='nfc' else '')+'>'+t('Beim Start wird der Lautsprecher des NFC-Tags gewählt. Ohne Zuordnung gilt der Fallback; ohne Fallback bleibt der Gong stumm.','At start, the NFC tag speaker takes priority. Without an assignment, the fallback is used; without a fallback, no chime plays.')+'</p>'
     result += '<label class="timer-gong-repeat">'+t('Gong alle','Repeat chime')+'<select name="'+prefix+'repeat">'+reps+'</select></label>'
     result += select('restore',restore,t('Musik danach fortsetzen (wenn unterstützt)','Resume music where supported'),' data-restore-setting')
     result += '</div>'

@@ -210,6 +210,9 @@ def get_image(client,config,mode):
 
 def handle(handler,path,method,*,private=None):
     try:
+        from curnt.services.tufty_app_status import check
+        if method=='GET' and urlsplit(handler.path).path.endswith('/printers') and check(Path(path),handler.headers.get('Authorization'),'print'):
+            return handler.send_json({'error':'app_not_configured'},409)
         auth=authenticate(path,handler.headers.get('Authorization'))
         url=urlsplit(handler.path); endpoint=url.path.rsplit('/',1)[-1]; query=parse_qs(url.query)
         data={}

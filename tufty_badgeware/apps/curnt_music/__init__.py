@@ -35,7 +35,7 @@ import curnt_tufty_ui as curnt_ui
 
 import curnt_power as _power
 def _power_fetch():
-    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_music/.master_ip.json')
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_music/.master_ip.json','music')
 def _power_cleanup():
     light.off(); nfc_leds.cancel(); hold_leds.cancel(); lights(0)
     if NFC_ENABLED and nfc_sleep is not None: nfc_sleep()
@@ -263,6 +263,11 @@ def request(path, payload=None):
         if is_state_request:
             state_request_problem = ('auth' if response.status_code in (401, 403) else 'response')
         if response.status_code != 200:
+            if is_state_request and response.status_code==409:
+                data=response.json()
+                if isinstance(data,dict) and data.get('error')=='app_not_configured':
+                    curnt_ui.apply_language(data)
+                    state_request_problem='not_configured'
             if path.startswith('/api/tufty/music/media?'):
                 data = response.json()
                 if isinstance(data, dict) and isinstance(data.get('error'), str):
@@ -293,7 +298,7 @@ def request(path, payload=None):
 
 def poll():
     global status, last_track, pulse_until, last_state_poll, connected, BRIGHTNESS, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS, end_poll_at, end_poll_track, end_poll_attempt, next_regular_poll_ms
-    global page, index, selected_media, menu_message, last_draw
+    global page, index, selected_media, menu_message, last_draw, notice, notice_at
     global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync
     data = request("/api/tufty/music/state")
     if not isinstance(data, dict):
@@ -305,6 +310,9 @@ def poll():
         return
     if curnt_ui.apply_language(data):
         last_draw = None
+        # Do not keep a transient message rendered in the previous language.
+        notice, notice_at = '', None
+        menu_message = ''
     _dock_context.configure(data)
     received_at = time.ticks_ms()
     previous_anchor = state.get('position')
@@ -1316,6 +1324,18 @@ def media_label(category):
     return {'playlists':'Playlists', 'podcasts':'Podcasts', 'artists':curnt_ui.tr('Künstler', 'Artists'), 'albums':curnt_ui.tr('Alben', 'Albums'), 'tracks':curnt_ui.tr('Lieblingssongs', 'Liked songs')}.get(category, 'Playlists')
 
 
+def media_error_label(result, title):
+    # Provider error strings are diagnostics, not translated UI labels.
+    error = str(result.get('error') or '') if isinstance(result, dict) else ''
+    if 'Zugriff verweigert' in error or error in ('unauthorized', 'Forbidden') or 'HTTP 403' in error or 'HTTP 401' in error:
+        return curnt_ui.tr('Zugriff verweigert · Rechte prüfen', 'Access denied · Check permissions')
+    if error == 'Media category disabled':
+        return curnt_ui.tr('Kategorie nicht aktiviert', 'Category not enabled')
+    if error == 'Podcast not advertised':
+        return curnt_ui.tr('Podcast nicht verfügbar', 'Podcast unavailable')
+    return title + curnt_ui.tr(' nicht verfügbar', ' unavailable')
+
+
 def load_media(category, show=None):
     global page, index, menu_message, selected_media
     page, index, selected_media = ('episodes' if show else 'library'), 0, None
@@ -1341,7 +1361,7 @@ def load_media(category, show=None):
         result = request('/api/tufty/music/playlists')
         items = result.get('playlists') if isinstance(result, dict) else None
     state['episodes' if show else 'library_items'] = [x for x in items if isinstance(x, dict) and x.get('id')] if isinstance(items, list) else []
-    menu_message = '' if isinstance(items, list) else (result.get('error', title + curnt_ui.tr(' nicht verfügbar', ' unavailable')) if isinstance(result, dict) else title + curnt_ui.tr(' nicht verfügbar', ' unavailable'))
+    menu_message = '' if isinstance(items, list) else media_error_label(result, title)
 
 
 def select_media(item, **target):
@@ -1481,6 +1501,8 @@ def startup_message(problem, attempts):
         return curnt_ui.tr('Verbindung wird hergestellt ...', 'Connecting ...'), False
     if problem == 'wifi':
         return (curnt_ui.tr('WLAN wird verbunden ...', 'Connecting to Wi-Fi ...') if attempts < 2 else curnt_ui.tr('WLAN-Verbindung ausstehend', 'Wi-Fi connection pending')), True
+    if problem == 'not_configured':
+        return curnt_ui.not_configured_message(), True
     if problem == 'auth':
         return curnt_ui.tr('CURNT-Zugang prüfen', 'Check CURNT credentials'), True
     if attempts < 2:

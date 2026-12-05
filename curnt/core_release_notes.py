@@ -8,7 +8,8 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (("0.7.5", "2026-12-02", (
+HISTORY = (('0.7.6', '2026-12-05', ('Timer: fester Lautsprecher oder NFC-Lautsprecher mit optionalem Fallback für manuelle Timer und Presets.', 'Tiefschlaf: Druckaufträge sperren nur im Print Monitor; nach Aktivität beginnt die vollständige Inaktivitätszeit erneut, auch nach kurzen Timern und Gong-Ausgabe.', 'Tufty-Apps unterscheiden fehlende Konfiguration von einem nicht erreichbaren Master.', 'Englische und deutsche Texte in allen Tufty-Apps korrigiert, einschließlich der Room-Control-Webvorschau und dynamischer Statusmeldungen.'), ('Timer: fixed or NFC-priority chime output with an optional fallback for manual timers and presets.', 'Deep sleep: print jobs block sleep only in Print Monitor; the full inactivity period restarts after activity, including short timers and chime playback.', 'Tufty apps distinguish missing configuration from an unreachable master.', 'Corrected English and German localization across Tufty apps, including the Room Control web preview and dynamic status messages.')),
+ ("0.7.5", "2026-12-02", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Optionaler automatischer Tiefschlaf mit frei einstellbarer Inaktivitätszeit (experimentell); USB-Strom und aktive Dienste verhindern ihn.",
     "Music Remote zeigt während eines eigenen automatischen NFC-Dockwechsels keine vorzeitige Übernahmeauswahl.",

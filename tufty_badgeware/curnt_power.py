@@ -19,6 +19,8 @@ class Power:
         self.own_wifi = False
         self.uid = None
         self.misses = 0
+        self.timer_marker = None
+        self.app = None
 
     def activity(self):
         self.idle_since = self.last_sample = None
@@ -46,6 +48,11 @@ class Power:
 
     def sample(self, data, now):
         self.configure(data)
+        if isinstance(data,dict) and 'timer_activity' in data:
+            marker = data['timer_activity']
+            if marker != self.timer_marker:
+                self.activity()
+                self.timer_marker = marker
         if not self.minutes or not isinstance(data, dict) or data.get('idle') is not True:
             self.activity()
             return False
@@ -68,6 +75,10 @@ class Power:
         self.connect_since = None
 
     def tick(self, badge, wifi, buttons, blank, fetch, cleanup, app, hub, restore=None):
+        if self.app != app:
+            self.app = app
+            self.activity()
+            self.next_check = None
         if not self.minutes:
             if self.own_wifi: self.stop_probe(wifi,blank)
             return
@@ -147,11 +158,11 @@ def resume_hub(badge):
     return 0
 
 
-def fetch_state(net_send,wifi,cache_path):
+def fetch_state(net_send,wifi,cache_path,app):
     from curnt_shared_config import SERVER_URL, API_TOKEN
     response = None
     try:
-        response = net_send(SERVER_URL,'/api/tufty/power/state',None,{'Authorization':'Bearer '+API_TOKEN},wifi,cache_path)
+        response = net_send(SERVER_URL,'/api/tufty/power/state',None,{'Authorization':'Bearer '+API_TOKEN,'X-CURNT-App':app},wifi,cache_path)
         return response.json() if response.status_code == 200 else None
     finally:
         if response is not None: response.close()

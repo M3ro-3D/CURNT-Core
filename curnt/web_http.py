@@ -61,7 +61,7 @@ class WebHTTPMixin:
 
     def send_json(self, payload: object, status: int = 200) -> None:
         path = urllib.parse.urlsplit(getattr(self, 'path', '')).path
-        if status == 200 and isinstance(payload, dict) and path in {
+        if isinstance(payload, dict) and (status == 200 or (status == 409 and payload.get('error')=='app_not_configured')) and path in {
             '/api/tufty/music/state', '/api/tufty/room/rooms', '/api/tufty/room/state',
             '/api/tufty/print/printers', '/api/tufty/print/state', '/api/tufty/timer/state',
         }:

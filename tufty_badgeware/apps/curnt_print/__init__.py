@@ -42,7 +42,7 @@ import curnt_tufty_ui as curnt_ui
 
 import curnt_power as _power
 def _power_fetch():
-    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_print/.master_ip.json')
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_print/.master_ip.json','print')
 def _power_cleanup():
     light.off()
     if NFC_ENABLED: _sleep_nfc()
@@ -93,13 +93,21 @@ except ImportError:
 wifi_connection = None
 link_was_ready = False
 
+app_not_configured = False
+
+
 def request(endpoint, payload=None):
+    global app_not_configured
+    if endpoint=='printers': app_not_configured=False
     if not SERVER_URL or not API_TOKEN: return None
     response=None
     try:
         headers={'Authorization':'Bearer '+API_TOKEN,'Content-Type':'application/json'}
         response=net_send(SERVER_URL,BASE+endpoint,payload,headers,wifi,'/system/apps/curnt_print/.master_ip.json')
         data=response.json()
+        if endpoint=='printers' and response.status_code==409 and isinstance(data,dict) and data.get('error')=='app_not_configured':
+            curnt_ui.apply_language(data);app_not_configured=True
+            return None
         if response.status_code == 200 and isinstance(data,dict): return data
         if isinstance(data,dict) and data.get('error'): return data
     except Exception: pass
@@ -119,11 +127,12 @@ def say(message):
 
 
 def refresh_registry():
-    global printers,selected,last_registry,frame,state,source,last_poll,last_image,api_ready,startup_error
+    global printers,selected,last_registry,frame,state,source,last_poll,last_image,api_ready,startup_error,notice,notice_at
     last_registry=time.ticks_ms(); data=request('printers')
     if not data or 'printers' not in data:
         api_ready=False; startup_error+=1; return
-    curnt_ui.apply_language(data)
+    if curnt_ui.apply_language(data):
+        notice,notice_at='',0
     api_ready=True; startup_error=0
     old=pid(); printers=data['printers']; selected=next((i for i,p in enumerate(printers) if p['id']==old),0)
     if old!=pid(): frame=None; source='none'; state={}; last_poll=None; last_image=None
@@ -156,7 +165,7 @@ def poll_print_nfc(now, ready):
 
 
 def refresh_state():
-    global state,connected,last_poll,frame,source,last_image
+    global state,connected,last_poll,frame,source,last_image,notice,notice_at
     last_poll=time.ticks_ms()
     if not pid(): connected=False; state={}; return
     result=request('state?printer='+enc(pid()))
@@ -164,7 +173,8 @@ def refresh_state():
         connected=False; state={}; frame=None; source='none'; return
     if result.get('job_id')!=state.get('job_id') or result.get('name')!=state.get('name'):
         frame=None; source='none'; last_image=None
-    curnt_ui.apply_language(result)
+    if curnt_ui.apply_language(result):
+        notice,notice_at='',0
     state=result; connected=True
     _dock_context.configure(result)
 
@@ -261,6 +271,26 @@ def picture(x,y,w,h):
     except Exception: return False
 
 
+def printer_status_label(value):
+    # Display only; preserve the raw state for command preconditions.
+    labels = {
+        'IDLE': ('BEREIT', 'IDLE'), 'READY': ('BEREIT', 'READY'),
+        'PRINTING': ('DRUCKT', 'PRINTING'), 'RUNNING': ('DRUCKT', 'PRINTING'),
+        'PAUSED': ('PAUSIERT', 'PAUSED'), 'PAUSING': ('PAUSIERT …', 'PAUSING'),
+        'RESUMING': ('FORTSETZEN', 'RESUMING'), 'FINISHED': ('FERTIG', 'FINISHED'),
+        'STOPPED': ('GESTOPPT', 'STOPPED'), 'CANCELLED': ('ABGEBROCHEN', 'CANCELLED'),
+        'CANCELED': ('ABGEBROCHEN', 'CANCELLED'), 'ERROR': ('FEHLER', 'ERROR'),
+        'ATTENTION': ('ACHTUNG', 'ATTENTION'), 'BUSY': ('BESCHÄFTIGT', 'BUSY'),
+        'HEATING': ('HEIZT', 'HEATING'), 'PREPARING': ('VORBEREIT.', 'PREPARING'),
+        'PREPARE': ('VORBEREIT.', 'PREPARING'), 'STARTING': ('STARTET', 'STARTING'),
+        'STOPPING': ('STOPPT', 'STOPPING'), 'ABORTING': ('BRICHT AB', 'ABORTING'),
+        'OFFLINE': ('OFFLINE', 'OFFLINE'), 'UNAVAILABLE': ('N. VERFÜGBAR', 'UNAVAILABLE'),
+        'UNKNOWN': ('UNBEKANNT', 'UNKNOWN'),
+        'OPERATIONAL': ('BEREIT', 'READY'), 'CONNECTING': ('VERBINDET', 'CONNECTING'),
+    }
+    return curnt_ui.tr(*labels.get(str(value).strip().upper(), ('UNBEKANNT', 'UNKNOWN')))
+
+
 def draw():
     screen.pen=BG; screen.clear()
     curnt_ui.header(screen,image,rect,shape,color,badge,FONT,VECTOR,'PRINT MONITOR',api_ready)
@@ -283,7 +313,7 @@ def draw():
         if not picture(0,25,320,183): centered(curnt_ui.tr('Kein Bild verfügbar', 'No image available'),91,42,19,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Bildquelle', 'Image source'),''); return
     name=state.get('printer_name') or (printers[selected]['name'] if printers else curnt_ui.tr('Kein Drucker', 'No printer'))
-    label(name,9,25,204,24,19); label(state.get('state','OFFLINE'),212,25,100,24,14,ORANGE if connected else MUTED,image.RIGHT)
+    label(name,9,25,204,24,19); label(printer_status_label(state.get('state','OFFLINE')),212,25,100,24,14,ORANGE if connected else MUTED,image.RIGHT)
     if not picture(7,51,163,116): label(curnt_ui.tr('Kein Bild', 'No image'),7,77,163,28,16,MUTED,image.CENTER)
     label(curnt_ui.tr('Kamera', 'Camera') if source=='camera' else curnt_ui.tr('Modell', 'Model') if source=='model' else '',9,167,161,16,11,MUTED,image.CENTER)
     label(state.get('name') or '–',176,53,135,28,13); label(curnt_ui.tr('Düse  ', 'Nozzle  ')+temperature(state.get('nozzle')),176,81,135,23,15)
@@ -426,7 +456,7 @@ def run():
                 or time.ticks_diff(now,last_frame_at)>=60000)
         if startup:
             if time.ticks_diff(now,_CURNT_START_MS) >= splash_grace_ms:
-                message=(curnt_ui.tr('CURNT-Konfiguration fehlt', 'CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else
+                message=(curnt_ui.not_configured_message() if link_ready and app_not_configured else curnt_ui.tr('CURNT-Konfiguration fehlt', 'CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else
                          curnt_ui.tr('CURNT wird verbunden ...', 'Connecting to CURNT ...') if link_ready and startup_error<2 else
                          curnt_ui.tr('CURNT nicht erreichbar', 'CURNT unavailable') if link_ready else curnt_ui.tr('WLAN wird verbunden ...', 'Connecting to Wi-Fi ...'))
                 if redraw or last_splash!=message:

@@ -3,6 +3,7 @@
 The Tufty alone tracks elapsed inactivity. Disabled devices do no provider work.
 """
 import hmac
+import time
 from curnt.services import badgeware
 
 
@@ -37,7 +38,16 @@ def timer_idle(path, key):
         run = t._read(t._runtime_path(path)).get(key) or {}
     return (run.get('status','idle') in ('idle','done','completed','cancelled','acknowledged','stopped','finished','error','missed')
             and run.get('light_phase') not in ('start','on','off')
-            and run.get('restore_status') not in ('pending','reserved'))
+            and run.get('restore_status') not in ('pending','reserved')
+            and not (run.get('audio_dispatch_pending') and time.time() < float(run.get('audio_dispatch_at',0))+120)
+            and time.time() >= float(run.get('audio_power_until') or 0))
+
+
+def timer_activity_marker(path, key):
+    from curnt.services import tufty_timer as t
+    with t._FILE_LOCK:
+        run = t._read(t._runtime_path(path)).get(key) or {}
+    return [run.get(k) for k in ('run_id','status','light_phase','restore_status','audio_dispatch_pending','audio_power_until')]
 
 
 def print_idle(path, header, private, cfg):
@@ -58,7 +68,7 @@ def print_idle(path, header, private, cfg):
     return True
 
 
-def snapshot(path, header, private):
+def snapshot(path, header, private, app=None):
     doc = badgeware.load(path)
     key, item = authorized(doc, header)
     if key is None:
@@ -68,18 +78,26 @@ def snapshot(path, header, private):
         return {'deep_sleep_minutes':0, 'idle':False}
     cfg = doc if key == 'legacy' else item
     try:
-        idle = music_idle(doc, header, private) and timer_idle(path, key) and print_idle(path, header, private, cfg)
+        # Old clients and unrecognized app IDs retain the conservative rule.
+        check_print = app not in ('music', 'room', 'timer')
+        marker = timer_activity_marker(path,key)
+        idle = (music_idle(doc, header, private) and timer_idle(path, key)
+                and (not check_print or print_idle(path, header, private, cfg)))
+        latest_marker = timer_activity_marker(path,key)
+        idle = idle and latest_marker == marker and timer_idle(path,key)
+        marker = latest_marker
     except Exception:
         idle = False
+        marker = None
     # Re-read config: disabling or changing the duration during a slow check
     # must not authorize sleep using the old settings.
     current = setting_for_header(path, header)
-    return {'deep_sleep_minutes':current, 'idle':bool(idle and current == minutes)}
+    return {'deep_sleep_minutes':current, 'idle':bool(idle and current == minutes), 'timer_activity':marker}
 
 
 def handle(handler, path, private):
     try:
-        handler.send_json(snapshot(path, handler.headers.get('Authorization'), private))
+        handler.send_json(snapshot(path, handler.headers.get('Authorization'), private, handler.headers.get('X-CURNT-App')))
     except PermissionError:
         handler.send_json({'error':'unauthorized'},401)
     except Exception:

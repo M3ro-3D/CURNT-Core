@@ -49,11 +49,9 @@ The Tufty apps follow the master web interface language automatically, using Eng
 - **Optional integrations:** Home Assistant (local URL and long-lived access token); Spotify via Home Assistant or the native Spotify Web API; PrusaLink or Home Assistant printer data; native Raumfeld UPnP or supported Home Assistant media players for timer audio. Availability and controls depend on provider capabilities. Spotify playback and native API access are subject to Spotify account, app and service restrictions.
 - **Network:** master and Tuftys on a trusted LAN; web interface uses HTTP TCP 8080; Tufty API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
 
-## Updating to 0.7.5
+## Updating to 0.7.6
 
-0.7.5 adds central persistent Tufty language selection and optional automatic deep sleep (experimental and disabled by default). It also includes the automatic NFC dock-transfer menu correction from 0.7.4 and a local history of the latest five stable releases. See [release notes](PATCHNOTES_0.7.5.md) and [Installation](INSTALLATION.md). Existing device-specific HTTPS configurations remain valid. Preserve the local language file and existing launcher when updating.
-
-**Breaking change since 0.7.3 for older Tufty devices:** the device API now requires HTTPS on TCP 8443, without an HTTP fallback. Update the master and all Tufty apps together, and download a new device-specific configuration when upgrading from 0.7.2 or earlier. Existing HTTPS configurations from 0.7.3rc1–rc4 remain valid. Preserve `secrets.py`. See [Installation](INSTALLATION.md) and [release notes](PATCHNOTES_0.7.3.md).
+0.7.6 improves timer NFC chime routing, deep sleep inactivity handling and localization of the Tufty apps and Room Control web preview. See [release notes](PATCHNOTES_0.7.6.md) and [Installation](INSTALLATION.md). Existing device-specific HTTPS configurations remain valid. Preserve the local language file and existing launcher when updating.
 
 ## Getting started
 

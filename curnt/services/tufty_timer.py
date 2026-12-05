@@ -138,18 +138,21 @@ def _alarm(value):
     mode = item.get('mode', 'once')
     repeat = item.get('repeat', 10)
     speaker = item.get('speaker', '')
+    output = item.get('output', 'legacy')
+    if output not in ('legacy','fixed','nfc'):
+        raise ValueError('Ungültiger Gong-Ausgabemodus')
     tone = item.get('tone', 'gong')
     if mode not in ALARM_MODES or type(repeat) is not int or repeat not in REPEAT_OPTIONS:
         raise ValueError('Ungültiger Alarmmodus')
     from curnt.services.tufty_audio_outputs import validate_target
     if not isinstance(tone,str) or not (tone in ('gong', 'none') or re.fullmatch(r'[a-f0-9]{16}',tone)):
         raise ValueError('Ungültige Klangdatei')
-    return {'mode':mode, 'repeat':repeat, 'speaker':validate_target(speaker), 'tone':tone,
+    return {'mode':mode, 'repeat':repeat, 'speaker':validate_target(speaker), 'tone':tone, 'output':output,
             'restore':item.get('restore', True) is not False,
             'light': _light(item.get('light'), mode)}
 
 
-def _alarm_form(mode, repeat, speaker, restore, tone='gong', private_dir=None, light=None):
+def _alarm_form(mode, repeat, speaker, restore, tone='gong', private_dir=None, light=None, output='legacy'):
     try:
         interval = int(repeat)
     except (ValueError, TypeError):
@@ -158,7 +161,7 @@ def _alarm_form(mode, repeat, speaker, restore, tone='gong', private_dir=None, l
         from curnt.services.tufty_timer_sounds import validate_choice
         tone=validate_choice(private_dir,tone)
     return _alarm({'mode':mode, 'repeat':interval, 'speaker':speaker,
-                   'restore':restore == '1','tone':tone,'light':light})
+                   'restore':restore == '1','tone':tone,'light':light,'output':output})
 
 
 def config(doc, key):
@@ -191,11 +194,11 @@ def configure(path, key, form):
                                first('timer_manual_light_off','2'), first('timer_manual_light_cycles','3'),manual_mode)
     manual_alarm = _alarm_form(manual_mode, first('timer_manual_repeat','10'),
                                first('timer_manual_speaker',''), first('timer_manual_restore','1'),
-                               first('timer_manual_tone','gong'),Path(path).parent,manual_light)
+                               first('timer_manual_tone','gong'),Path(path).parent,manual_light,first('timer_manual_output','legacy'))
     fields = [form.get('timer_name', []), form.get('timer_minutes', []),
               form.get('timer_action', []), form.get('timer_entity', [])]
     optional = ('timer_mode','timer_repeat','timer_speaker','timer_restore','timer_tone',
-                'timer_light_entity','timer_light_on','timer_light_off','timer_light_cycles')
+                'timer_light_entity','timer_light_on','timer_light_off','timer_light_cycles','timer_output')
     for name in optional:
         values = form.get(name, [])
         if not isinstance(values, list) or (name in form and len(values) != len(fields[0])):
@@ -216,10 +219,10 @@ def configure(path, key, form):
         seconds = (_valid_hours_minutes(hours[i], minutes) if separate_hours
                    else _valid_minutes(minutes))
         defaults = {'timer_mode':'once','timer_repeat':'10','timer_speaker':'','timer_restore':'1','timer_tone':'gong',
-                    'timer_light_entity':'','timer_light_on':'5','timer_light_off':'2','timer_light_cycles':'3'}
+                    'timer_output':'legacy','timer_light_entity':'','timer_light_on':'5','timer_light_off':'2','timer_light_cycles':'3'}
         opts = {k: (form[k][i] if k in form else default) for k,default in defaults.items()}
         light = _light_form(opts['timer_light_entity'],opts['timer_light_on'],opts['timer_light_off'],opts['timer_light_cycles'],opts['timer_mode'])
-        alarm = _alarm_form(opts['timer_mode'], opts['timer_repeat'], opts['timer_speaker'], opts['timer_restore'],opts['timer_tone'],Path(path).parent,light)
+        alarm = _alarm_form(opts['timer_mode'], opts['timer_repeat'], opts['timer_speaker'], opts['timer_restore'],opts['timer_tone'],Path(path).parent,light,opts['timer_output'])
         presets.append({'id': uuid.uuid4().hex[:12], 'name': name,
                         'seconds': seconds, 'action': _action(action_name, entity), 'alarm':alarm})
     with badgeware.locked(path) as doc:
@@ -343,15 +346,16 @@ def command(config_path, key, setup, payload):
                 selection = setup['presets'][index-1]
                 seconds, name, action, alarm = selection['seconds'], selection['name'], selection['action'], selection['alarm']
             uid = payload.get('dock_uid')
-            if uid is not None:
+            if uid is not None and alarm['output'] != 'fixed':
                 from curnt.services.tufty_dock import normalize_uid
                 from curnt.services.tufty_audio_outputs import validate_target
                 doc = badgeware.load(config_path)
                 if (device(doc,key).get('nfc_reader_enabled') is True and
                         (payload.get('retained_dock') is not True or badgeware.nfc_settings(doc,key)['nfc_retention_minutes'])):
                     target = (doc.get('nfc_tag_audio_targets') or {}).get(normalize_uid(uid))
-                    # No gong remains no gong; the preset's speaker is its default.
-                    if target and alarm.get('speaker') and alarm.get('tone') != 'none':
+                    # Legacy installations only routed an already enabled speaker.
+                    # Explicit NFC mode also supports NFC-only chimes.
+                    if target and (alarm['output']=='nfc' or alarm.get('speaker')) and alarm.get('tone') != 'none':
                         alarm = dict(alarm, speaker=validate_target(target))
             light_entity = (alarm.get('light') or {}).get('entity')
             if light_entity and any(other_key != key and isinstance(other, dict)
@@ -417,6 +421,7 @@ def _play_owned_audio(config_path, key, run_id, *, sound=None, now=None):
             return False
         if item.get('audio_blocked'):
             return False
+        ha_target = False
         try:
             url = _audio_url(item)
             # Repeat a gong only while the renderer still has our URL selected.
@@ -451,7 +456,15 @@ def _play_owned_audio(config_path, key, run_id, *, sound=None, now=None):
             else:
                 audio.play(target,url)
                 played = {'mode':'upnp'}
+            # Power gating also covers one-shot gongs with music restore disabled.
+            from curnt.services.tufty_timer_sounds import content
+            started = time.time() if sound is None or now is None else now
+            try:
+                duration = audio.mp3_duration_seconds(content(Path(config_path).parent, item['alarm']['tone']))
+            except Exception:
+                duration = None
             fields = {'audio_started':True, 'audio_error':'', 'audio_url':url,
+                      'audio_power_until':started + (duration if duration and duration > 0 else 90) + 2,
                       'audio_driver':played['mode']}
             if 'baseline' in played:
                 fields['audio_baseline'] = played['baseline']
@@ -462,14 +475,6 @@ def _play_owned_audio(config_path, key, run_id, *, sound=None, now=None):
                                             else 'unavailable_for_direct_mp3')
             if (not ha_target and item['status'] in ('finished','error')
                     and item['alarm'].get('restore')):
-                from curnt.services.tufty_timer_sounds import content
-                # Every uploaded sound may have a different playing time.
-                payload = content(Path(config_path).parent, item['alarm']['tone'])
-                duration = audio.mp3_duration_seconds(payload)
-                # In production, start timing after the UPnP Play call has
-                # succeeded (not before its network/setup latency). Tests may
-                # supply a synthetic clock with an injected sound callback.
-                started = time.time() if sound is None or now is None else now
                 fields.update(audio_started_at=started, audio_duration=duration,
                               audio_seen_playing=False,
                               restore_at=started + (duration or 1) + 0.75,
@@ -774,7 +779,10 @@ def check_due(config_path, *, now=None, send=None, sound=None, stop=None, restor
                 item['result']=error
                 if alarm.get('speaker') and alarm.get('tone') != 'none':
                     if item['status'] == 'alarm':item['next_sound_at'] = now
-                    elif item['status'] in ('finished','error'): sound_jobs.append((key,run_id))
+                    elif item['status'] in ('finished','error'):
+                        item['audio_dispatch_pending'] = True
+                        item['audio_dispatch_at'] = now
+                        sound_jobs.append((key,run_id))
                 if (alarm.get('light') or {}).get('entity'):
                     item['light_phase'] = 'start'
                     item['light_next_at'] = now
@@ -804,7 +812,10 @@ def check_due(config_path, *, now=None, send=None, sound=None, stop=None, restor
                         changed=True
         if changed:_write(path,runs)
     for key,run_id in sound_jobs:
-        _play_owned_audio(config_path,key,run_id,sound=sound,now=now)
+        try:
+            _play_owned_audio(config_path,key,run_id,sound=sound,now=now)
+        finally:
+            _update_run(config_path,key,run_id,audio_dispatch_pending=False)
     for key,run_id in light_jobs:
         _tick_light(config_path,key,run_id,now=now)
     for key,run_id in cleanup_jobs:
@@ -840,6 +851,9 @@ def start_worker(config_path, is_master):
 
 def handle(handler, config_path, method):
     try:
+        from curnt.services.tufty_app_status import check
+        if method=='GET' and urlsplit(handler.path).path.endswith('/state') and check(Path(config_path),handler.headers.get('Authorization'),'timer'):
+            return handler.send_json({'error':'app_not_configured'},409)
         key, setup = _auth(config_path, handler.headers.get('Authorization'))
         route = urlsplit(handler.path).path.rsplit('/',1)[-1]
         if route == 'state' and method == 'GET':

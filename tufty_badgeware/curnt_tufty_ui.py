@@ -438,6 +438,10 @@ _splash_app = None
 _splash_marks = None
 
 
+def not_configured_message():
+    return tr('App nicht konfiguriert','App not configured')+'\n'+tr('Bitte im Webinterface einschalten.','Please enable in the web interface.')
+
+
 def splash(screen,image,rect,shape,color,font_obj,vector,message,app=None):
     """Draw the approved 320x240 composition without filesystem access."""
     global _splash_app, _splash_marks
@@ -459,8 +463,13 @@ def splash(screen,image,rect,shape,color,font_obj,vector,message,app=None):
             _rect(screen,shape,0,0,320,240,color.rgb(*SPLASH_COLORS.get(app,_BG)))
         screen.blit(marks[0],rect(32,62,256,52))
         if message:
-            _text(screen,image,rect,font_obj,vector,message,10,126,300,34,15,
-                  color.rgb(255,255,255),image.CENTER)
+            if '\n' in message:
+                first,second=message.split('\n',1)
+                _text(screen,image,rect,font_obj,vector,first,10,119,300,25,15,color.rgb(255,255,255),image.CENTER)
+                _text(screen,image,rect,font_obj,vector,second,10,146,300,25,12,color.rgb(255,255,255),image.CENTER)
+            else:
+                _text(screen,image,rect,font_obj,vector,message,10,126,300,34,15,
+                      color.rgb(255,255,255),image.CENTER)
         screen.blit(marks[1],rect(139,184,41,20))
     finally:
         screen.clip=old_clip

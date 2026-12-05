@@ -11,7 +11,7 @@ CORE_SKIP={'audit','docs','examples','flow_browser_fixture.html','firmware','cur
 # root-level RC journals, screenshots or the old browser fixture.
 CORE_ROOT_DOCS={'CORE_EDITION.md','README.md','DEBIAN_X86_64.md',
                 'KNOWN_ISSUES.md','THIRD_PARTY_NOTICES.md','LICENSE_AUDIT.md',
-                'STORY.md','PATCHNOTES_0.7.5.md','PATCHNOTES_0.7.5rc3.md','PATCHNOTES_0.7.5rc2.md','PATCHNOTES_0.7.5rc1.md','PATCHNOTES_0.7.4.md','PATCHNOTES_0.7.3.md','PATCHNOTES_0.7.3rc4.md','PATCHNOTES_0.7.3rc3.md','PATCHNOTES_0.7.3rc2.md','PATCHNOTES_0.7.3rc1.md','PATCHNOTES_0.7.1.md','PATCHNOTES_0.7.2.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
+                'STORY.md','PATCHNOTES_0.7.6.md','PATCHNOTES_0.7.5.md','PATCHNOTES_0.7.5rc3.md','PATCHNOTES_0.7.5rc2.md','PATCHNOTES_0.7.5rc1.md','PATCHNOTES_0.7.4.md','PATCHNOTES_0.7.3.md','PATCHNOTES_0.7.3rc4.md','PATCHNOTES_0.7.3rc3.md','PATCHNOTES_0.7.3rc2.md','PATCHNOTES_0.7.3rc1.md','PATCHNOTES_0.7.1.md','PATCHNOTES_0.7.2.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
 def filtered(rel):
     if rel.startswith(('docs/core/', 'docs/screenshots/')):
         return False

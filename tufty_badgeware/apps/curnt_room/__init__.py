@@ -39,7 +39,7 @@ import curnt_tufty_ui as curnt_ui
 
 import curnt_power as _power
 def _power_fetch():
-    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_room/.master_ip.json')
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_room/.master_ip.json','room')
 def _power_cleanup():
     light.off(); nfc_leds.cancel(); hold_leds.cancel(); hold_leds.render(0,time.ticks_ms())
     if NFC_ENABLED: nfc_sleep()
@@ -102,7 +102,12 @@ startup_error=0
 _confirmations={}
 _CONFIRM_DELAYS=(0,500,500,1000,2000)
 
+app_not_configured = False
+
+
 def request(endpoint,payload=None):
+    global app_not_configured
+    if endpoint=='rooms': app_not_configured=False
     if not SERVER_URL or not API_TOKEN: return None
     response=None
     try:
@@ -110,6 +115,10 @@ def request(endpoint,payload=None):
         # Only GET can retry on cached IP; POST never repeats a command.
         response=net_send(SERVER_URL,'/api/tufty/room/'+endpoint,payload,headers,wifi,'/system/apps/curnt_room/.master_ip.json')
 
+        if endpoint=='rooms' and response.status_code==409:
+            data=response.json()
+            if isinstance(data,dict) and data.get('error')=='app_not_configured':
+                curnt_ui.apply_language(data);app_not_configured=True
         if response.status_code!=200: return None
         result=response.json()
         return result if isinstance(result,dict) else None
@@ -136,12 +145,13 @@ def choose_room(rid, manual=False):
 
 
 def fetch_rooms():
-    global registry,last_registry,online,room,categories,pending,idle_seconds,keep_awake_charging,active_brightness,api_ready,startup_error,passive_docks,dock_active_uid
+    global registry,last_registry,online,room,categories,pending,idle_seconds,keep_awake_charging,active_brightness,api_ready,startup_error,passive_docks,dock_active_uid,notice,notice_at
     last_registry=time.ticks_ms(); result=request('rooms')
     if not result or 'rooms' not in result:
         online=False;api_ready=False;startup_error+=1;pending=None;return
     api_ready=True;startup_error=0
-    curnt_ui.apply_language(result)
+    if curnt_ui.apply_language(result):
+        notice,notice_at='',0
     registry=result['rooms']
     _dock_context.configure(result)
     idle_seconds=result.get('idle_seconds',180) if result.get('idle_seconds',180) in (0,60,120,180,300,600,900) else 180
@@ -207,12 +217,13 @@ def finish_confirmations(success):
 
 
 def fetch_state():
-    global categories,focus,room_name,room_status,last_poll,online,pending,targets
+    global categories,focus,room_name,room_status,last_poll,online,pending,targets,notice,notice_at
     last_poll=time.ticks_ms()
     if not room: online=False; _confirmations.clear(); return
     result=request('state?room='+room)
     if not result or 'categories' not in result: online=False; pending=None; finish_confirmations(False); return
-    curnt_ui.apply_language(result)
+    if curnt_ui.apply_language(result):
+        notice,notice_at='',0
     # Distinct light tiles have the same kind. Preserve focus by the actual
     # HA entity, not by category type, across every API refresh.
     previous = categories[focus] if categories else None
@@ -451,7 +462,23 @@ def icon(kind,x,y,ink,dim=False):
     symbol.transform = mat3().translate(x-14, y-14)
     screen.shape(symbol)
 
-def fmt(v): return ('%g'%v).replace('.',',')
+def fmt(v):
+    s = '%g' % v
+    return s.replace('.', ',') if curnt_ui.language() == 'de' else s
+
+
+def room_measurements(status):
+    stats = []
+    t, h = status.get('temperature'), status.get('humidity')
+    if t is not None:
+        stats.append(curnt_ui.tr('Ist ', 'Actual ') + fmt(t) + ' ' + str(status.get('temperature_unit') or '°C'))
+    elif status.get('temperature_enabled'):
+        stats.append(curnt_ui.tr('Ist —', 'Actual —'))
+    if h is not None:
+        stats.append(curnt_ui.tr('Feuchte ', 'Humidity ') + fmt(h) + ' %')
+    elif status.get('humidity_enabled'):
+        stats.append(curnt_ui.tr('Feuchte —', 'Humidity —'))
+    return ' · '.join(stats)
 
 def value(d,p=None):
     if not d or not d['available']: return 'Offline'
@@ -533,13 +560,7 @@ def draw():
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Auswählen', 'Select'),'');return
     text(room_name or curnt_ui.tr('Raumsteuerung', 'Room control'),8,23,304,24,19)
     # Room measurements always stay in the header, independent of selected category.
-    stats=[]
-    t=room_status.get('temperature'); h=room_status.get('humidity')
-    if t is not None: stats.append('Ist '+fmt(t)+' '+str(room_status.get('temperature_unit') or '°C'))
-    elif room_status.get('temperature_enabled'): stats.append(curnt_ui.tr('Ist —', 'Actual —'))
-    if h is not None: stats.append('Feuchte '+fmt(h)+' %')
-    elif room_status.get('humidity_enabled'): stats.append(curnt_ui.tr('Feuchte —', 'Humidity —'))
-    text(' · '.join(stats),7,47,306,19,12,MUTED)
+    text(room_measurements(room_status),7,47,306,19,12,MUTED)
     if not categories:
         text(curnt_ui.tr('Keine Funktionen', 'No controls') if online else curnt_ui.tr('CURNT / HA verbinden', 'Connect CURNT / HA') if room else curnt_ui.tr('Räume in CURNT freigeben', 'Enable rooms in CURNT'),8,85,304,60,18,MUTED)
         footer(curnt_ui.tr('A halten: Liste', 'Hold A: List') if len(registry)>1 else '',curnt_ui.tr('Nächster Raum', 'Next room') if len(registry)>1 else '',''); return
@@ -847,7 +868,7 @@ def run():
                 or time.ticks_diff(now,last_frame_at)>=60000)
         if startup:
             if time.ticks_diff(now,_CURNT_START_MS) >= splash_grace_ms:
-                message=(curnt_ui.tr('CURNT-Konfiguration fehlt', 'CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else
+                message=(curnt_ui.not_configured_message() if link_ready and app_not_configured else curnt_ui.tr('CURNT-Konfiguration fehlt', 'CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else
                          curnt_ui.tr('CURNT wird verbunden ...', 'Connecting to CURNT ...') if link_ready and startup_error<2 else
                          curnt_ui.tr('CURNT nicht erreichbar', 'CURNT unavailable') if link_ready else curnt_ui.tr('WLAN wird verbunden ...', 'Connecting to Wi-Fi ...'))
                 if redraw or last_splash!=message:

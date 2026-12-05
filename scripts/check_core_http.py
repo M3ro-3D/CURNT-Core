@@ -91,7 +91,17 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         form={'csrf_token':csrf,'badgeware_id':key,'device_visual_settings':'1','display_brightness':'50','caselights_brightness':'12','deep_sleep_settings':'1','deep_sleep_enabled':'1','deep_sleep_minutes':'17'}
         check('/multi/badgeware/device',form)
         assert badgeware.deep_sleep_minutes(badgeware.load(p),key)==17
-        assert json.loads(check('/api/tufty/power/state',headers=power_header))=={'deep_sleep_minutes':17,'idle':True}
+        active_power=json.loads(check('/api/tufty/power/state',headers=power_header))
+        assert active_power['deep_sleep_minutes']==17 and active_power['idle'] is True and isinstance(active_power['timer_activity'],list)
+        from unittest.mock import patch
+        from curnt.services import tufty_power
+        with patch.object(tufty_power,'print_idle',return_value=False) as printer:
+            for app in ('music','room','timer'):
+                assert json.loads(check('/api/tufty/power/state',headers={**power_header,'X-CURNT-App':app}))['idle'] is True
+            assert printer.call_count == 0
+            assert json.loads(check('/api/tufty/power/state',headers={**power_header,'X-CURNT-App':'print'}))['idle'] is False
+            assert json.loads(check('/api/tufty/power/state',headers=power_header))['idle'] is False
+            assert printer.call_count == 2
         other=next(k for k in entries if k!=key)
         assert json.loads(check('/api/tufty/power/state',headers={'Authorization':'Bearer '+entries[other]['token']}))=={'deep_sleep_minutes':0,'idle':False}
         check('/multi/badgeware/device',dict(form,deep_sleep_minutes='0'))
@@ -111,7 +121,13 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         room_url='/?page=applications_room&device=badgeware-'+key
         room_page=check(room_url)
         assert b'name="room_enabled"' in room_page and b'<select name="print_provider"' not in room_page and b'<select name="music_provider"' not in room_page
+        check('/api/tufty/music/state',expected=401)
+        reply=json.loads(check('/api/tufty/music/state',expected=409,headers={'Authorization':'Bearer '+entries[other]['token']}))
+        assert reply['error']=='app_not_configured' and reply['language']==os.environ.get('CURNT_TEST_LANGUAGE','de')
         check('/api/tufty/room/rooms',expected=403)
+        for route in ('/api/tufty/room/rooms','/api/tufty/print/printers','/api/tufty/timer/state'):
+            reply=json.loads(check(route,expected=409,headers=power_header))
+            assert reply['error']=='app_not_configured' and reply['language']==os.environ.get('CURNT_TEST_LANGUAGE','de')
         check('/api/tufty/room/rooms',expected=426,force_http=True)
         check('/api/tufty/room/command',b'{}',expected=426,force_http=True)
         credentials=json.loads(check('/multi/badgeware/token',{'csrf_token':csrf,'badgeware_id':key}))
@@ -214,7 +230,11 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert b'action="/system/update-install"' not in system
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.3','newer':True}))
         assert b'action="/system/update-install"' not in check('/?page=system')
-        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':'0.7.6','newer':True}))
+        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':VERSION,'newer':True}))
+        assert b'action="/system/update-install"' not in check('/?page=system')
+        major, minor, patch_version = map(int, VERSION.split('.'))
+        next_version = f'{major}.{minor}.{patch_version+1}'
+        cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':next_version,'newer':True}))
         assert b'action="/system/update-install"' in check('/?page=system')
         cache.unlink()
 

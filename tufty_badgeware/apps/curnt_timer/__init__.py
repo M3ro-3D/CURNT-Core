@@ -43,7 +43,7 @@ import curnt_tufty_ui as ui
 
 import curnt_power as _power
 def _power_fetch():
-    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_timer/.master_ip.json')
+    return _power.fetch_state(net_send,wifi,'/system/apps/curnt_timer/.master_ip.json','timer')
 def _power_cleanup():
     light.off(); pause_nfc(); hold_leds.cancel(); hold_leds.render(0,time.ticks_ms())
 
@@ -92,7 +92,12 @@ b_pressed_at = None
 b_long_sent = False
 
 
+app_not_configured = False
+
+
 def request(endpoint, payload=None):
+    global app_not_configured
+    if endpoint=='state': app_not_configured=False
     if not SERVER_URL or not API_TOKEN:
         return None
     response = None
@@ -101,6 +106,8 @@ def request(endpoint, payload=None):
                             {'Authorization':'Bearer '+API_TOKEN, 'Content-Type':'application/json'},
                             wifi, '/system/apps/curnt_timer/.master_ip.json')
         result = response.json()
+        if endpoint=='state' and response.status_code==409 and isinstance(result,dict) and result.get('error')=='app_not_configured':
+            ui.apply_language(result);app_not_configured=True
         return result if response.status_code == 200 and isinstance(result,dict) else None
     except Exception:
         return None
@@ -167,10 +174,11 @@ def say(value):
 
 
 def apply_state(value):
-    global remote, sample_at, manual_seconds, seen_state, selection
+    global remote, sample_at, manual_seconds, seen_state, selection, message, message_at
     if not isinstance(value,dict) or 'status' not in value:
         return False
-    ui.apply_language(value)
+    if ui.apply_language(value):
+        message, message_at = '', None
     remote = value
     _dock_context.configure(value)
     light.configure(value)
@@ -245,6 +253,39 @@ def retry_payload():
     return {'command':'start','preset':index,'seconds':seconds}
 
 
+def timer_title(run, selected_label, showing_run, selected_index):
+    if not showing_run:
+        return ui.tr('Manuell', 'Manual') if selected_index == 0 else selected_label
+    name = str(run.get('name') or selected_label)
+    preset = run.get('preset_index')
+    if preset == 0 or (preset is None and name == 'Manuell'):
+        return ui.tr('Manuell', 'Manual')
+    return name
+
+
+def alarm_note(run):
+    # Only display localized UI text. Raw provider diagnostics stay on Master.
+    error = run.get('audio_error') or run.get('result')
+    if not error:
+        return ui.tr('B drücken zum Quittieren', 'Press B to acknowledge')
+    translations = {
+        'Gong gestoppt: Lautsprecherquelle geändert': ('Gong gestoppt: Quelle geändert', 'Chime stopped: source changed'),
+        'Gong-Ende nicht nachweisbar; Spotify nicht automatisch fortgesetzt': ('Gong-Ende unklar · Spotify nicht fortgesetzt', 'Chime end unconfirmed · Spotify not resumed'),
+        'Lautsprecher-Gong konnte nicht gestartet werden': ('Gong fehlgeschlagen', 'Chime failed'),
+        'Home-Assistant-Mediaplayer nicht verfügbar': ('Lautsprecher nicht verfügbar', 'Speaker unavailable'),
+        'Home-Assistant-Lautsprecher nicht erreichbar': ('Lautsprecher nicht erreichbar', 'Speaker unreachable'),
+        'MP3-Ausgabe würde laufende Musik unterbrechen; keine sichere Wiederherstellung möglich': ('Gong blockiert: Musik läuft', 'Chime blocked: music playing'),
+        'HA-Aktion fehlgeschlagen': ('HA-Aktion fehlgeschlagen', 'HA action failed'),
+        'Aktion vor Master-Neustart nicht bestätigbar': ('Aktion nicht bestätigt', 'Action not confirmed'),
+        'Lichtsequenz fehlgeschlagen': ('Lichtsequenz fehlgeschlagen', 'Light sequence failed'),
+        'Master war nicht rechtzeitig erreichbar': ('Master nicht rechtzeitig erreichbar', 'Master not reached in time'),
+    }
+    pair = translations.get(str(error))
+    if pair:
+        return ui.tr(*pair)
+    return ui.tr('Gong prüfen · B quittieren', 'Check chime · B acknowledge') if run.get('audio_error') else ui.tr('Aktion prüfen · B quittieren', 'Check action · B acknowledge')
+
+
 def draw(now, network_ok):
     screen.pen=BG
     screen.clear()
@@ -253,8 +294,8 @@ def draw(now, network_ok):
     alarm=remote.get('status')=='alarm'
     processing=remote.get('status')=='firing'
     done=terminal()
-    title = str(remote.get('name') or label()) if active or done or alarm or processing else label()
-    text(ui.tr("Manuell", "Manual") if title == "Manuell" else title,9,31,302,29,19,WHITE)
+    title = timer_title(remote, label(), active or done or alarm or processing, selection)
+    text(title,9,31,302,29,19,WHITE)
     if active:
         seconds=remaining(now)
         top=ui.tr('LÄUFT', 'RUNNING') if seconds>0 else ui.tr('WIRD ABGESCHLOSSEN', 'FINISHING')
@@ -281,7 +322,7 @@ def draw(now, network_ok):
     ratio=(remaining(now)/float(remote.get('seconds') or 1)) if active else 1.0
     if ratio>0:
         fill(bar_x,bar_y,max(1,int(bar_w*min(1,ratio))),7,ORANGE if (done or alarm) else GREEN)
-    note = (str(remote.get('audio_error') or remote.get('result') or ui.tr('B drücken zum Quittieren', 'Press B to acknowledge')) if alarm else
+    note = (alarm_note(remote) if alarm else
             ui.tr('B: Zurücksetzen · B halten: Neustart', 'B: Reset · Hold B: Restart') if done else
             ui.tr('Timer läuft auf dem Master', 'Timer running on master') if active else
             ui.tr('Hoch / Runter: ± 30 Sekunden', 'Up / Down: ± 30 seconds') if selection==0 else
@@ -434,7 +475,7 @@ def run():
         if seen_state: startup=False
         if startup and not seen_state:
             if time.ticks_diff(now,startup_at)>=ui.STARTUP_SPLASH_GRACE_MS:
-                problem=ui.tr('CURNT-Konfiguration fehlt','CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else (ui.tr('CURNT nicht erreichbar','CURNT unavailable') if ready else ui.tr('WLAN wird verbunden ...','Connecting to Wi-Fi ...'))
+                problem=ui.not_configured_message() if ready and app_not_configured else ui.tr('CURNT-Konfiguration fehlt','CURNT configuration missing') if not (SERVER_URL and API_TOKEN) else (ui.tr('CURNT nicht erreichbar','CURNT unavailable') if ready else ui.tr('WLAN wird verbunden ...','Connecting to Wi-Fi ...'))
                 if painted!=problem:
                     ui.splash(screen,image,rect,shape,color,FONT,VECTOR,problem,app='timer')
                     display.update();painted=problem

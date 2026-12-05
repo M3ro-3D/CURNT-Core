@@ -1,5 +1,6 @@
 """Master-only Room Control. No polling workers; only allow-listed HA entities/services."""
 import hmac, json, math, re, uuid
+from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.parse import urlsplit, parse_qs
 from curnt.services import badgeware
@@ -381,6 +382,9 @@ def command(ha,kind,eid,action,value,expected=None):
 
 def handle(handler,path,method,private):
     try:
+        from curnt.services.tufty_app_status import check
+        if method=='GET' and urlsplit(handler.path).path.endswith('/rooms') and check(Path(path),handler.headers.get('Authorization'),'room'):
+            return handler.send_json({'error':'app_not_configured'},409)
         registry,brightness=authenticate(path,handler.headers.get('Authorization'))
         u=urlsplit(handler.path); endpoint=u.path.rsplit('/',1)[-1]; q=parse_qs(u.query); data={}
         if method=='POST':

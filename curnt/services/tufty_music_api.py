@@ -456,6 +456,9 @@ def command(config,private,payload):
 
 
 def handle_get(handler, private):
+    from curnt.services.tufty_app_status import check
+    if check(Path(SETTINGS),handler.headers.get('Authorization'),'music'):
+        return handler.send_json({'error':'app_not_configured'},409)
     config=authenticated_config(handler.headers.get('Authorization'), settings())
     if config is None:
         handler.send_json({'error':'unauthorized'},401); return

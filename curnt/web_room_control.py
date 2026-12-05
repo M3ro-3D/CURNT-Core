@@ -184,7 +184,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), ha_areas=N
             col=a.get('color') if a.get('color') in rc.LIGHT_COLOR_VALUES else rc.light_color(old_light,eid)
             out+='<div class="rc-nav-item" data-kind="'+esc(kind)+'" data-pair="'+esc(kind+'|'+eid)+'" data-color="'+esc(col)+'"></div>'
         out+='</div><div class="rc-nav-add"><button type="button" class="rc-nav-add-btn">+ '+t('Kachel hinzufügen','Add tile')+'</button></div><div class="rc-nav-error" role="status"></div></div></div><div class="rc-actions"><button>'+t('Raum speichern','Save room')+'</button></div></div>'
-        out+='<aside class="rc-tu-block"><div class="rc-tu-label">'+t('Tufty-Vorschau','Tufty preview')+'</div><div class="rc-tu-screen" role="img" aria-label="'+t('Raumansicht des Tufty','Tufty room preview')+'"><div class="rc-tu-head"><span>CURNT ROOM CONTROL</span><span>▰</span></div><div class="rc-tu-name">'+esc(r['name'])+'</div><div class="rc-tu-room-status"></div><div class="rc-tu-content"><span class="rc-note">'+t('Funktionen aktivieren','Enable controls')+'</span></div><div class="rc-tu-foot"><span>‹ A</span><span>B · OK</span><span>C ›</span></div></div><div class="rc-preview-fallback">'+''.join('<span>'+esc(names[k])+'</span>' for k in cats)+'</div></aside></div></form>'+form('remove',rid)+'<div class="rc-delete"><button class="secondary" onclick="return confirm(\''+t('Raum für alle Tuftys entfernen?','Remove room for all Tuftys?')+'\')">'+t('Raum für alle entfernen','Remove room for all')+'''</button></div></form></details>'''+form('assignment',rid)+'<label class="module-switch rc-room-switch" title="'+t('Auf diesem Tufty verwenden','Use on this Tufty')+'"><input type="checkbox" name="room_assigned" value="1" aria-label="'+t('Auf diesem Tufty verwenden','Use on this Tufty')+'"'+(' checked' if granted else '')+'><span class="module-switch-label" data-room-switch-label>'+('AN' if granted else 'AUS')+'</span><span class="module-switch-track" aria-hidden="true"><span class="module-switch-knob"></span></span></label><span class="rc-room-switch-status" role="status" aria-live="polite"></span></form><div class="rc-room-order-actions"><button type="button" class="rc-room-move-up" aria-label="'+t('Raum nach oben','Move room up')+'" title="'+t('Nach oben','Up')+'">↑</button><button type="button" class="rc-room-move-down" aria-label="'+t('Raum nach unten','Move room down')+'" title="'+t('Nach unten','Down')+'">↓</button></div><span class="rc-room-order-status" role="status" aria-live="polite"></span></div>'
+        out+='<aside class="rc-tu-block"><div class="rc-tu-label">'+t('Tufty-Vorschau','Tufty preview')+'</div><div class="rc-tu-screen" role="img" aria-label="'+t('Raumansicht des Tufty','Tufty room preview')+'"><div class="rc-tu-head"><span>CURNT ROOM CONTROL</span><span>▰</span></div><div class="rc-tu-name">'+esc(r['name'])+'</div><div class="rc-tu-room-status"></div><div class="rc-tu-content"><span class="rc-note">'+t('Funktionen aktivieren','Enable controls')+'</span></div><div class="rc-tu-foot"><span>‹ A</span><span>B · OK</span><span>C ›</span></div></div><div class="rc-preview-fallback">'+''.join('<span>'+esc(names[k])+'</span>' for k in cats)+'</div></aside></div></form>'+form('remove',rid)+'<div class="rc-delete"><button class="secondary" onclick="return confirm(\''+t('Raum für alle Tuftys entfernen?','Remove room for all Tuftys?')+'\')">'+t('Raum für alle entfernen','Remove room for all')+'''</button></div></form></details>'''+form('assignment',rid)+'<label class="module-switch rc-room-switch" title="'+t('Auf diesem Tufty verwenden','Use on this Tufty')+'"><input type="checkbox" name="room_assigned" value="1" aria-label="'+t('Auf diesem Tufty verwenden','Use on this Tufty')+'"'+(' checked' if granted else '')+'><span class="module-switch-label" data-room-switch-label>'+(t('AN','ON') if granted else t('AUS','OFF'))+'</span><span class="module-switch-track" aria-hidden="true"><span class="module-switch-knob"></span></span></label><span class="rc-room-switch-status" role="status" aria-live="polite"></span></form><div class="rc-room-order-actions"><button type="button" class="rc-room-move-up" aria-label="'+t('Raum nach oben','Move room up')+'" title="'+t('Nach oben','Up')+'">↑</button><button type="button" class="rc-room-move-down" aria-label="'+t('Raum nach unten','Move room down')+'" title="'+t('Nach unten','Down')+'">↓</button></div><span class="rc-room-order-status" role="status" aria-live="polite"></span></div>'
     out+='</div>'
     # State values come from the already available HA cache; never request HA on editor load.
     payload={e:rc.model(e,s) for e,s in states.items() if e in entities}
@@ -199,7 +199,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), ha_areas=N
             if kind not in rc.KINDS or not rc.valid_entity(kind,eid):continue
             if not any(x['id']==eid for x in entity_options[kind]):
                 entity_options[kind].append({'id':eid,'name':eid,'area':''})
-    catalog_json=json.dumps({'entities':entity_options,'classes':names,'colors':[(value,label_en if en else label_de) for value,label_de,label_en in rc.LIGHT_COLORS], 'texts':{'class':t('Geräteklasse','Device class'),'entity':t('Gerät / Gruppe / Szene','Device / group / scene'),'color':t('Kennfarbe auf Tufty','Tufty identifier colour'),'up':t('Nach oben','Move up'),'down':t('Nach unten','Move down'),'remove':t('Entfernen','Remove'),'invalid':t('Kachel ohne Gerät','Tile missing device'),'duplicate':t('Gerät mehrfach ausgewählt','Device used more than once')}} ,separators=(',',':'),ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
+    catalog_json=json.dumps({'entities':entity_options,'classes':names,'colors':[(value,label_en if en else label_de) for value,label_de,label_en in rc.LIGHT_COLORS], 'language':language,'texts':{'room':t('Raum','Room'),'actual':t('Ist','Actual'),'humidity':t('Feuchte','Humidity'),'noControls':t('Keine Funktionen','No controls'),'chooseDevice':t('Gerät wählen','Select device'),'noState':t('Noch kein HA-Status','No HA status yet'),'target':t('Solltemperatur','Target temperature'),'lastState':t('Letzter HA-Stand','Last HA state'),'on':t('An','On'),'off':t('Aus','Off'),'open':t('Offen','Open'),'closed':t('Zu','Closed'),'switchOn':t('AN','ON'),'switchOff':t('AUS','OFF'),'loadingAreas':t('HA-Räume werden geladen …','Loading HA areas …'),'noAreas':t('Keine HA-Räume vorhanden.','No HA areas available.'),'areaError':t('HA-Räume nicht geladen. Eigenen Raum eingeben oder erneut öffnen.','Could not load HA areas. Enter a manual room or reopen.'),'extraLights':t('Weitere Lampen hinzufügen','Add more lights'),'class':t('Geräteklasse','Device class'),'entity':t('Gerät / Gruppe / Szene','Device / group / scene'),'color':t('Kennfarbe auf Tufty','Tufty identifier colour'),'up':t('Nach oben','Move up'),'down':t('Nach unten','Move down'),'remove':t('Entfernen','Remove'),'invalid':t('Kachel ohne Gerät','Tile missing device'),'duplicate':t('Gerät mehrfach ausgewählt','Device used more than once')}} ,separators=(',',':'),ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     out+='</section><script type="application/json" id="rc-preview-state">'+state_json+'</script><script type="application/json" id="rc-entity-catalog">'+catalog_json+'</script>'+SCRIPT
     return out
 
@@ -207,6 +207,9 @@ SCRIPT=r'''<script>
 (()=>{
   const root=document.querySelector('.rc-rooms');if(!root)return;
   const states=JSON.parse(document.getElementById('rc-preview-state')?.textContent||'{}');
+  const tileData=JSON.parse(document.getElementById('rc-entity-catalog')?.textContent||'{}');
+  const tileTexts=tileData.texts||{};
+  const number=v=>tileData.language==='en'?String(v):String(v).replace('.',',');
   // Areas are queried directly from HA when the editor is opened. Cached options
   // keep the page usable even if HA is temporarily offline.
   const roomList=root.querySelector('.rc-room-order-list');
@@ -254,7 +257,7 @@ SCRIPT=r'''<script>
     area.addEventListener('change',sync);sync();
     addSection.addEventListener('toggle',async()=>{
       if(!addSection.open||loaded)return;
-      loaded=true;status.textContent='HA-Räume werden geladen …';
+      loaded=true;status.textContent=tileTexts.loadingAreas;
       try{
         const csrf=addForm.querySelector('input[name="csrf_token"]').value;
         const response=await fetch('/multi/badgeware/ha-areas',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:new URLSearchParams({csrf_token:csrf})});
@@ -263,8 +266,8 @@ SCRIPT=r'''<script>
         const keep=area.value;area.querySelectorAll('option:not([value=""])').forEach(el=>el.remove());
         Object.entries(payload.areas).sort((a,b)=>a[1].localeCompare(b[1])).forEach(([id,name])=>{const option=document.createElement('option');option.value=id;option.textContent=name;area.appendChild(option)});
         area.value=keep&&payload.areas[keep]?keep:'';sync();
-        status.textContent=Object.keys(payload.areas).length?'':'Keine HA-Räume vorhanden.';
-      }catch(e){loaded=false;status.textContent='HA-Räume nicht geladen. Eigenen Raum eingeben oder erneut öffnen.'}
+        status.textContent=Object.keys(payload.areas).length?'':tileTexts.noAreas;
+      }catch(e){loaded=false;status.textContent=tileTexts.areaError}
     });
   }
 
@@ -289,7 +292,7 @@ SCRIPT=r'''<script>
       if(!isMain&&input.checked)count++;
     });
     const counter=row.querySelector('.rc-extra-count');
-    if(counter)counter.textContent=(row.dataset.kind==='light'?'Weitere Lampen hinzufügen':(root.dataset.extraLabel||'Weitere Einzelgeräte'))+' ('+count+' '+(root.dataset.selectedLabel||'ausgewählt')+')';
+    if(counter)counter.textContent=(row.dataset.kind==='light'?tileTexts.extraLights:(root.dataset.extraLabel||'Weitere Einzelgeräte'))+' ('+count+' '+(root.dataset.selectedLabel||'ausgewählt')+')';
     if(row.dataset.kind==='light'){
       const primary=row.querySelector('.rc-main-color');
       const oldMain=row.dataset.currentMain;
@@ -306,8 +309,6 @@ SCRIPT=r'''<script>
     }
   }
   function sync(group){let n=1;rows(group).forEach(row=>{row.querySelector('.rc-order').value=n++;row.querySelector('.rc-drag').setAttribute('aria-disabled',!enabled(row));updateExtras(row)});}
-  const tileData=JSON.parse(document.getElementById('rc-entity-catalog')?.textContent||'{}');
-  const tileTexts=tileData.texts||{};
   function navOptions(form){
     const entries=[];
     form.querySelectorAll('.rc-nav-item').forEach(item=>{
@@ -419,7 +420,7 @@ SCRIPT=r'''<script>
       enabledRows.map(row=>({row,kind:row.dataset.kind,eid:row.querySelector('.rc-main').value,ink:row.dataset.kind==='light'?(row.querySelector('.rc-main-color')?.value||colors.light):colors[row.dataset.kind],label:row.dataset.previewName}));
     out.replaceChildren();
     const summary=form.closest('.rc-existing-room')?.querySelector('.rc-room-summary-meta');if(summary){const granted=form.closest('.rc-room-shell')?.querySelector('.rc-room-switch input[name=room_assigned]')?.checked;summary.textContent=active.length+' '+root.dataset.functionsLabel+' · '+(granted?root.dataset.assignedLabel:root.dataset.unassignedLabel);}
-    form.querySelector('.rc-tu-name').textContent=form.querySelector('input[name="room_name"]').value||'Raum';
+    form.querySelector('.rc-tu-name').textContent=form.querySelector('input[name="room_name"]').value||tileTexts.room;
     const roomStatus=form.querySelector('.rc-tu-room-status');
     const sensorBox=form.querySelector('.rc-room-sensors');
     const tempSelect=form.querySelector('.rc-room-temperature');
@@ -436,16 +437,16 @@ SCRIPT=r'''<script>
     const measured=temp?.current;
     const humidity=humidityEid?states[humidityEid]?.current:null;
     let stats=[];
-    if(tempEid||climateId)stats.push('Ist '+(measured===undefined||measured===null?'—':String(measured).replace('.',',')+' '+(temp.current_unit||'°C')));
-    if(humidityEid)stats.push('Feuchte '+(humidity===undefined||humidity===null?'—':String(humidity).replace('.',',')+' %'));
+    if(tempEid||climateId)stats.push(tileTexts.actual+' '+(measured===undefined||measured===null?'—':number(measured)+' '+(temp.current_unit||'°C')));
+    if(humidityEid)stats.push(tileTexts.humidity+' '+(humidity===undefined||humidity===null?'—':number(humidity)+' %'));
     roomStatus.textContent=stats.join(' · ');
     form.querySelector('.rc-preview-fallback').hidden=true;
-    if(!active.length){out.appendChild(text('span','rc-note','Keine Funktionen'));return;}
+    if(!active.length){out.appendChild(text('span','rc-note',tileTexts.noControls));return;}
     const value=(o)=>{const eid=o.eid,m=states[eid];
-      if(!eid)return ['—','Gerät wählen'];if(!m||!m.available)return ['—','Noch kein HA-Status'];
+      if(!eid)return ['—',tileTexts.chooseDevice];if(!m||!m.available)return ['—',tileTexts.noState];
       if(m.mode==='value'&&m.value!==null){const unit=eid.startsWith('climate.')?'°':'%';
-        return [String(m.value).replace('.',',')+unit,o.kind==='climate'?'Solltemperatur':'Letzter HA-Stand']}
-      return [{on:'An',off:'Aus',open:'Offen',closed:'Zu'}[m.state]||'—','Letzter HA-Stand'];};
+        return [number(m.value)+unit,o.kind==='climate'?tileTexts.target:tileTexts.lastState]}
+      return [{on:tileTexts.on,off:tileTexts.off,open:tileTexts.open,closed:tileTexts.closed}[m.state]||'—',tileTexts.lastState];};
     if(active.length<=3){active.forEach(o=>{const row=o.row,kind=o.kind,card=text('div','rc-tu-card',''),select=row.querySelector('.rc-main');
       const ink=o.ink;
       card.style.borderColor=active[0]===o?ink:'#444';
@@ -466,7 +467,7 @@ SCRIPT=r'''<script>
     const shell=switchForm.closest('.rc-room-shell');
     const meta=shell.querySelector('.rc-room-summary-meta');
     const update=()=>{
-      label.textContent=input.checked?'AN':'AUS';
+      label.textContent=input.checked?tileTexts.switchOn:tileTexts.switchOff;
       const count=meta.textContent.split(' ')[0];
       meta.textContent=count+' '+root.dataset.functionsLabel+' · '+(input.checked?root.dataset.assignedLabel:root.dataset.unassignedLabel);
     };
@@ -482,7 +483,7 @@ SCRIPT=r'''<script>
       }catch(err){input.checked=!input.checked;update();status.textContent=root.dataset.switchError;}
       finally{input.disabled=false;}
     });
-    input.addEventListener('change',()=>{label.textContent=input.checked?'AN':'AUS';switchForm.requestSubmit()});
+    input.addEventListener('change',()=>{label.textContent=input.checked?tileTexts.switchOn:tileTexts.switchOff;switchForm.requestSubmit()});
   });
   root.querySelectorAll('form:has(.rc-categories)').forEach(form=>{
     const group=form.querySelector('.rc-categories');sync(group);initNavigation(form);draw(form);

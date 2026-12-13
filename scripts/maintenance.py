@@ -9,6 +9,7 @@ from curnt.config import load_config
 from curnt.gen2.context import local_effective_data
 from curnt.services.data import timezone
 from curnt.services.backlight import parse_time
+from curnt.time_windows import recent_night_end, night_ends_today, night_window_status
 
 STATE_DIR = Path('/var/lib/curnt')
 STATE_FILE = STATE_DIR / 'last_daily_reboot'
@@ -37,10 +38,17 @@ def main() -> int:
     tz = timezone(str(config.get('local', 'timezone', 'Europe/Berlin')))
     now = datetime.now(tz)
     from curnt.edition import is_core
-    target = parse_time('00:00' if is_core() else str(display.get('night_end', '00:00')))
-    if not _within_window(now, target):
-        return 0
-    today = now.date().isoformat()
+    core = is_core()
+    boundary = None if core else recent_night_end(config.data, now)
+    if boundary is None:
+        # Never reboot at the weekday time during an active weekend night.
+        # If today's schedule has no night, retain the established daily check.
+        if not core and (night_ends_today(config.data, now) or night_window_status(config.data, now).active):
+            return 0
+        target = parse_time('00:00' if core else str(display.get('night_end', '00:00')))
+        if not _within_window(now, target):
+            return 0
+    today = (boundary or now).date().isoformat()
     try:
         if STATE_FILE.read_text(encoding='utf-8').strip() == today:
             return 0
@@ -48,8 +56,15 @@ def main() -> int:
         pass
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(today + '\n', encoding='utf-8')
-    subprocess.run(['/usr/bin/systemctl', 'reboot'], check=False)
-    return 0
+    try:
+        result = subprocess.run(['/usr/bin/systemctl', 'reboot'], check=False)
+    except OSError:
+        STATE_FILE.unlink(missing_ok=True)
+        raise
+    if result.returncode:
+        # Do not consume the daily maintenance opportunity on a failed request.
+        STATE_FILE.unlink(missing_ok=True)
+    return result.returncode
 
 
 if __name__ == '__main__':

@@ -32,7 +32,8 @@ class WeatherModule:
 
     def visible_fingerprint(self, states, entities: Mapping[str, object], *, display_design="overview", kind="weather"):
         values = []
-        rounded_keys = {"outside_temperature", "temperature", "temperature_today_min", "temperature_today_max", "indoor_temperature"}
+        rounded_keys = {"outside_temperature", "temperature", "temperature_today_min", "temperature_today_max",
+                        "temperature_tomorrow_min", "temperature_tomorrow_max", "indoor_temperature"}
         for key in (
             "outside_temperature", "temperature", "temperature_today_min", "temperature_today_max",
             "temperature_tomorrow_min", "temperature_tomorrow_max",
@@ -43,7 +44,8 @@ class WeatherModule:
             value = str(state.state if state else "")
             if display_design == "curnt" and key in rounded_keys:
                 try:
-                    value = str(int(round(float(value.replace(",", ".")))))
+                    numeric = number(states, entity_id)
+                    value = "" if numeric is None else f"{numeric:.0f}"
                 except Exception:
                     pass
             values.append(value)
@@ -57,13 +59,8 @@ class WeatherModule:
 
         if trigger == "temperature":
             entity_id = str(entities.get("outside_temperature") or entities.get("temperature") or "").strip()
-            state = states.get(entity_id) if entity_id else None
-            raw = str(state.state if state else "").strip()
-            try:
-                visible = f"{float(raw):.0f}"
-            except (TypeError, ValueError):
-                visible = raw.lower() if raw.lower() not in {"unknown", "unavailable", "none"} else ""
-            return (trigger, visible)
+            numeric = number(states, entity_id)
+            return (trigger, "" if numeric is None else f"{numeric:.0f}")
         if trigger == "weather_statement":
             names = ("precipitation", "precipitation_probability", "wind_speed", "wind_gusts",
                      "temperature_today_min", "temperature_today_max", "temperature_tomorrow_min", "temperature_tomorrow_max")

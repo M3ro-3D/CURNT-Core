@@ -92,6 +92,8 @@ def validate_config(
         issues.append(ConfigIssue("error", "overview.refresh_event_edge", "muss activation, deactivation oder change sein"))
     if overview_refresh_mode in {"event", "time_and_event"} and not str(overview.get("refresh_event_entity", "")).strip():
         issues.append(ConfigIssue("error", "overview.refresh_event_entity", "wird für ereignisbasierte Overview-Aktualisierung benötigt"))
+    if design_mode == "curnt" and bool(overview.get("event_light_enabled", False)) and not str(overview.get("refresh_event_entity", "")).strip():
+        issues.append(ConfigIssue("error", "overview.refresh_event_entity", "wird für die Ereignisbeleuchtung benötigt"))
     for key in ("event_light_start", "event_light_end"):
         raw = str(overview.get(key, "06:00" if key.endswith("start") else "23:00") or "").strip()
         try:

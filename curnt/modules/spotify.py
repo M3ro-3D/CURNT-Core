@@ -48,6 +48,14 @@ class SpotifyModule:
         conditions = self.intrinsic_conditions(config)
         if not conditions:
             return False
+        from curnt.services import raumfeld_multiroom as multiroom
+        if multiroom.enabled():
+            for condition in conditions:
+                if condition.get('attribute')=='source':
+                    state=states.get(condition['entity_id'])
+                    if not multiroom.matches((getattr(state,'attributes',{}) or {}).get('source'),condition['value'],True):return False
+                elif not evaluate_conditions((condition,),states,logic="and",limit=None).matched:return False
+            return True
         return evaluate_conditions(conditions, states, logic="and", limit=None).matched
 
     def event_refresh_fingerprint(self, states, entities: Mapping[str, object]):

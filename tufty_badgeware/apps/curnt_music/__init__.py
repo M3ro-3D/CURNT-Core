@@ -328,6 +328,14 @@ def poll():
     # HA position/duration may transition between null and numbers. Strict
     # type(None) checking would otherwise silently discard valid progress.
     was_takeover = takeover_available()
+    old_group=(state.get("raumfeld_action"),state.get("raumfeld_job"))
+    for field in ("raumfeld_action","raumfeld_job","actual_source"):
+        state[field]=data.get(field)
+    if old_group!=(state.get("raumfeld_action"),state.get("raumfeld_job")):
+        last_draw=None
+        if state.get("raumfeld_job") in ("done","failed") and old_group[1]!=state.get("raumfeld_job"):
+            notice=curnt_ui.tr("Gruppe geändert","Group changed") if state["raumfeld_job"]=="done" else curnt_ui.tr("Gruppenwechsel fehlgeschlagen","Group change failed")
+            notice_at=time.ticks_ms()
     for field in ('title', 'artist', 'album', 'source'):
         if isinstance(data.get(field), str):
             state[field] = data[field]
@@ -428,7 +436,7 @@ def poll():
 
     status = curnt_ui.tr('CURNT verbunden', 'CURNT connected')
     connected = True
-    if page == 'player' and was_takeover != takeover_available():
+    if page == 'player' and (was_takeover != takeover_available() or old_group[0]!=state.get("raumfeld_action")):
         index = 0
         last_draw = None
     # Artwork is requested only on a changed URL or a bounded retry.
@@ -490,7 +498,7 @@ def update_cover(reference, mode='cover'):
 
 
 def command(action, value=None, **target):
-    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw
+    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page
     if not SERVER_URL:
         status = curnt_ui.tr('Demo: kein Master', 'Demo: no master')
         return
@@ -502,7 +510,15 @@ def command(action, value=None, **target):
     if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
         payload['expected_source'] = state.get('source')
     payload.update(target)
+    if action in ("join","leave"):
+        payload["expected_source"]=state.get("selected_target")
+        payload["source"]=state.get("actual_source") or state.get("source")
+        state["raumfeld_job"]="pending";last_draw=None;page="player"
+        draw()
+        try:display.update(True)
+        except Exception:pass
     result = request("/api/tufty/music/command", payload)
+    if action in ("join","leave") and not (isinstance(result,dict) and result.get("ok") is True):state["raumfeld_job"]="failed"
     accepted = isinstance(result, dict) and result.get('ok') is True
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
     status = curnt_ui.tr('Befehl gesendet', 'Command sent') if accepted else (curnt_ui.tr('Befehl fehlgeschlagen', 'Command failed') if rejected else 'Bestätigung fehlt')
@@ -613,7 +629,7 @@ def label(value, x, y, w, h, size=12, ink=WHITE):
     # Point form avoids wrapping in tight rects; explicit clipping protects
     # neighbouring elements, including glyph descenders and scrolling text.
     old_clip = screen.clip
-    screen.clip = rect(x, y, w, h)
+    screen.clip = rect(max(0,x-2), max(0,y-2), min(320,x+w+2)-max(0,x-2), min(240,y+h+2)-max(0,y-2))
     try:
         overlay_text(value, None, size, None, ink, point=(x, y))
     finally:
@@ -623,10 +639,10 @@ def label(value, x, y, w, h, size=12, ink=WHITE):
 def center_label(value, cx, y, h, size, ink=WHITE):
     screen.font = UI_FONT
     width = screen.measure_text(value, size if VECTOR_FONT else 1)[0]
-    label(value, max(0, int(cx-width/2)), y, min(320, int(width)+2), h, size, ink)
+    label(value, max(0, int(cx-width/2)), y, min(320, int(width)+8), h, size, ink)
 
 
-def marquee(value, x, y, w, h, size, now, ink=WHITE, row_center=None):
+def marquee(value, x, y, w, h, size, now, ink=WHITE, row_center=None, centered=False):
     value = str(value or '').replace('\n',' ')
     screen.font = UI_FONT
     width = screen.measure_text(value, size if VECTOR_FONT else 1)[0]
@@ -641,12 +657,13 @@ def marquee(value, x, y, w, h, size, now, ink=WHITE, row_center=None):
             offset = max(0,distance-int(max(0,phase-2000-travel)*28/1000))
         elif phase > 1000:
             offset = min(distance,int((phase-1000)*28/1000))
+    inset = max(0, int((w-width)/2)) if centered and not distance else 0
     old_clip = screen.clip
     screen.clip = rect(x,y,w,h)
     screen.pen = ink
     try:
         if row_center is None:
-            overlay_text(value, None, size, None, ink, point=(x-int(offset), y))
+            overlay_text(value, None, size, None, ink, point=(x+inset-int(offset), y))
         else:
             # Keep the clip tied to the row. Give the string its full width
             # so horizontal scrolling never causes a second wrapped line.
@@ -703,9 +720,9 @@ def text_layout(field, value, width, height, max_size, min_size, max_rows):
 def draw_metadata(field, value, x, y, w, h, max_size, min_size, rows, now, ink=WHITE, centered=False):
     size, lines, step = text_layout(field, value, w, h, max_size, min_size, rows)
     for i, line in enumerate(lines):
-        line_width = min(w, int(screen.measure_text(line, size if VECTOR_FONT else 1)[0]+.9999)+2) if centered else w
+        line_width = min(w, int(screen.measure_text(line, size if VECTOR_FONT else 1)[0]+.9999)+8) if centered else w
         line_x = x+(w-line_width)//2 if centered else x
-        marquee(line, line_x, y+i*step, line_width, min(step,h-i*step), size, now, ink)
+        marquee(line, line_x, y+i*step, line_width, min(step,h-i*step), size, now, ink, centered=centered)
     return len(lines)*step
 
 
@@ -753,17 +770,11 @@ def draw_time(value, x, cy, w, size, right=False, centered=False):
     screen.pen = MUTED
     old_clip = screen.clip
     screen.clip = rect(x,cy-12,w,24)
-    if centered:
-        # Centre measured text in the entire free space, not the reserved
-        # maximum-width time slot. The bar itself must never move.
-        text_width = min(w, int(screen.measure_text(value,size if VECTOR_FONT else 1)[0]+.9999))
-        x += (w-text_width)//2
-        w = text_width
     try:
         # Both fields use the same bar center; use a separate calibration for
         # digits/colon rather than the optical lift of mixed-case menu labels.
         overlay_text(value, (x, cy-12-(TIME_OPTICAL_LIFT if VECTOR_FONT else 0), w, 24), size,
-                     (image.RIGHT if right else image.LEFT,image.MIDDLE), MUTED)
+                     (image.CENTER if centered else image.RIGHT if right else image.LEFT,image.MIDDLE), MUTED)
     finally:
         screen.clip = old_clip
 
@@ -902,9 +913,9 @@ def draw_volume():
     rounded(20,148,280,14,7,PANEL)
     if volume_pending:
         rounded(20,148,int(280*volume_pending/100),14,7,GREEN)
-    draw_aligned('A -2%',10,201,90,31,14)
-    draw_aligned('B OK' if volume_pending!=volume_initial else curnt_ui.tr('B Zurück', 'B Back'),108,201,96,31,14,GREEN)
-    draw_aligned('C +2%',215,201,90,31,14)
+    center_label('A -2%',CONTROL_A_X,218,20,14)
+    center_label('B OK' if volume_pending!=volume_initial else curnt_ui.tr('B Zurück', 'B Back'),CONTROL_B_X,218,20,14,GREEN)
+    center_label('C +2%',CONTROL_C_X,218,20,14)
 
 
 def draw_text_content(now):
@@ -954,7 +965,14 @@ def takeover_available():
     return not state.get('pending_dock_transfer') and foreign_playback() and state.get('playing') is True and state.get('selected_target') in state.get('sources',[])
 
 
+def home_actions():
+    a=[('choose',curnt_ui.tr('Musik auswählen','Choose music'))]
+    if takeover_available():a.append(('takeover',curnt_ui.tr('Musik übernehmen','Take over music')))
+    if connected and state.get('raumfeld_action')=='join':a.append(('join',curnt_ui.tr('Wiedergabe beitreten','Join playback')))
+    return a
+
 def home_view():
+    if state.get('raumfeld_job')=='pending':return True
     if state.get('pending_dock_transfer') or foreign_playback():
         return True
     # Keep paused/playing/explicitly resumable media and error states visible.
@@ -1038,12 +1056,15 @@ def draw_idle_controls():
 
 
 def draw_home(now):
+    if state.get('raumfeld_job')=='pending':
+        draw_key_hint(curnt_ui.tr('Gruppe wird geändert …','Changing group …'),160,102,35,18,slot_width=300)
+        return
     pending = state.get('pending_dock_transfer')
     if pending:
         draw_key_hint(curnt_ui.tr('Raum wird gewechselt …', 'Switching room …'),160,102,25,16,slot_width=300)
         draw_key_hint(pending[0],160,138,22,14,slot_width=300)
         return
-    if takeover_available():
+    if takeover_available() and state.get('raumfeld_action')!='join':
         draw_key_hint(state.get('selected_target',''),160,30,23,14,slot_width=300)
         for i, title in enumerate((curnt_ui.tr('Musik auswählen', 'Choose music'),curnt_ui.tr('Musik übernehmen', 'Take over music'))):
             y = 60 + i*65
@@ -1056,6 +1077,19 @@ def draw_home(now):
         center_label(curnt_ui.tr('Auswählen', 'Select'),CONTROL_B_X,218,20,13,GREEN)
         if notice_at is not None and time.ticks_diff(now,notice_at)<3500:
             label(curnt_ui.tr('Bestätigung fehlt','Confirmation missing') if notice=='Bestätigung fehlt' else notice,12,187,296,22,12,MUTED)
+        return
+    actions=home_actions()
+    if len(actions)>1:
+        draw_key_hint(state.get('selected_target','')+'  ·  '+state.get('source',''),160,30,23,13,slot_width=300)
+        h=45 if len(actions)==3 else 58
+        for i,(action,title) in enumerate(actions):
+            y=58+i*(h+5)
+            rounded(12,y,296,h,7,GREEN if index == i else PANEL)
+            if index==i:rounded(14,y+2,292,h-4,6,BG)
+            draw_key_hint(title,160,y+max(2,(h-25)//2),25,17,slot_width=272)
+        center_label(curnt_ui.tr('Auswählen','Select'),CONTROL_B_X,218,20,13,GREEN)
+        if state.get('raumfeld_job')=='failed' and notice_at is not None and time.ticks_diff(now,notice_at)<3500:
+            label(curnt_ui.tr('Gruppenwechsel fehlgeschlagen','Group change failed'),12,202,296,16,11,RED)
         return
     draw_media_hint()
     # Central cue stays clear of the two lower button explanations.
@@ -1396,7 +1430,9 @@ def load_rooms(mode):
     rooms = result.get('sources') if isinstance(result, dict) else None
     room_choices = [room for room in rooms if isinstance(room, str) and room] if isinstance(rooms, list) else []
     menu_message = '' if isinstance(rooms, list) else curnt_ui.tr('Räume nicht verfügbar', 'Rooms unavailable')
-    if mode == 'transfer' and state.get('source') in room_choices:
+    if mode == 'transfer' and state.get('raumfeld_action')=='leave':
+        room_choices.insert(0,{'name':curnt_ui.tr('Wiedergabe verlassen','Leave playback'),'raumfeld_leave':True})
+    elif mode == 'transfer' and state.get('source') in room_choices:
         index = room_choices.index(state['source'])
 
 
@@ -1415,7 +1451,8 @@ def handle_button(key):
     if page == 'player':
         if state.get('pending_dock_transfer'):
             return
-        if takeover_available():
+        if state.get('raumfeld_job')=='pending':return
+        if takeover_available() and state.get('raumfeld_action')!='join':
             if key in (BUTTON_UP,BUTTON_DOWN):
                 index = 1 - int(index == 1)
             elif key == BUTTON_B:
@@ -1424,6 +1461,15 @@ def handle_button(key):
                     index = 0
                 else:
                     load_media('playlists')
+            return
+        actions=home_actions() if state.get('raumfeld_action')=='join' else []
+        if len(actions)>1:
+            if key==BUTTON_UP:index=(index-1)%len(actions)
+            elif key==BUTTON_DOWN:index=(index+1)%len(actions)
+            elif key==BUTTON_B:
+                action=actions[min(index,len(actions)-1)][0]
+                if action=='choose':load_media('playlists')
+                else:command(action,source=state['source']);index=0
             return
         if home_view() and key in (BUTTON_A,BUTTON_B,BUTTON_C):
             return
@@ -1471,7 +1517,11 @@ def handle_button(key):
     elif key == BUTTON_B:
         if page == 'transfer':
             target = items[index]
-            if target == state.get('source'):
+            if isinstance(target,dict) and target.get('raumfeld_leave'):
+                if state.get('raumfeld_action')=='leave' and command('leave'):
+                    page,index,menu_message='player',0,''
+                else:menu_message=curnt_ui.tr('Gruppenwechsel fehlgeschlagen','Group change failed')
+            elif target == state.get('source'):
                 page, index, menu_message = 'player', 0, ''
             elif not connected or not state['playing']:
                 menu_message = curnt_ui.tr('Keine laufende Wiedergabe', 'No active playback')
@@ -1548,7 +1598,7 @@ def handle_input(now, startup):
     buttons = [x for x in keys if badge.pressed(x)]
     held = [x for x in keys if badge.held(x)]
     if buttons or held: last_action = now
-    if startup or screen_off or (page == 'player' and state.get('pending_dock_transfer')):
+    if startup or screen_off or (page == 'player' and (state.get('pending_dock_transfer') or state.get('raumfeld_job')=='pending')):
         hold_leds.cancel()
         player_started = player_key = None
         if buttons or held: input_blocked = True

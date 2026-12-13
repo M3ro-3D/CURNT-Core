@@ -53,6 +53,9 @@ class HomeAssistantClient:
         self._last_successful_contact: datetime | None = None
         self._ws: websocket.WebSocket | None = None
         self._forecast_cache: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
+        self._forecast_pending: set[str] = set()
+        self._forecast_retry: dict[str, float] = {}
+        self._forecast_thread = None
 
     @staticmethod
     def _to_ws_url(url: str) -> str:
@@ -167,6 +170,42 @@ class HomeAssistantClient:
     def get(self, entity_id: str) -> EntityState | None:
         with self._lock:
             return self.states.get(entity_id)
+
+    def cached_hourly_forecast(self, entity_id: str, *, max_age_seconds: int = 600) -> list[dict[str, Any]]:
+        """Optional render enrichment: a cache miss never blocks the renderer."""
+        import time
+        entity_id = str(entity_id or "").strip()
+        if not entity_id.startswith("weather.") or self._stop.is_set():
+            return []
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            cached = self._forecast_cache.get(entity_id)
+            if cached and (now - cached[0]).total_seconds() < max_age_seconds:
+                return [dict(item) for item in cached[1]]
+            if entity_id not in self._forecast_pending and time.monotonic() >= self._forecast_retry.get(entity_id, 0):
+                self._forecast_pending.add(entity_id)
+                if self._forecast_thread is None:
+                    self._forecast_thread = threading.Thread(target=self._refresh_forecasts, name="ha-weather-forecast", daemon=True)
+                    self._forecast_thread.start()
+        return []
+
+    def _refresh_forecasts(self) -> None:
+        import time
+        while True:
+            with self._lock:
+                if self._stop.is_set() or not self._forecast_pending:
+                    self._forecast_pending.clear()
+                    self._forecast_thread = None
+                    return
+                entity_id = next(iter(self._forecast_pending))
+            try:
+                self.hourly_forecast(entity_id)
+            except Exception:
+                LOG.debug("HA weather refresh failed", exc_info=True)
+            finally:
+                with self._lock:
+                    self._forecast_pending.discard(entity_id)
+                    self._forecast_retry[entity_id] = time.monotonic() + 60
 
     def hourly_forecast(self, entity_id: str, *, max_age_seconds: int = 600) -> list[dict[str, Any]]:
         """Return HA's hourly weather forecast, cached and failure-safe.
@@ -484,3 +523,4 @@ class DisabledHomeAssistantClient:
     def snapshot(self, entity_ids=None) -> dict[str, EntityState]: return {}
     def get(self, entity_id: str): return None
     def hourly_forecast(self, entity_id: str): return []
+    def cached_hourly_forecast(self, entity_id: str, **kwargs): return []

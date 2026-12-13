@@ -50,10 +50,10 @@ def system_section(path, csrf, language='de'):
     retention=retention_minutes(doc)
     out += ('<form method="post" action="/system/nfc-assignments" class="nfc-retention-form">'
             '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="nfc_retention_present" value="1">'
-            '<details class="nfc-add"'+(' open' if retention else '')+'><summary>'+t('NFC-Optionen','NFC options')+'</summary>'
+            '<details class="nfc-add"'+(' open' if retention else '')+'><summary>'+t('NFC-Optionen','NFC options')+'</summary><div class="nfc-retention-row">'
             '<label><input type="checkbox" name="nfc_retention_enabled" value="1" onchange="this.form.elements.nfc_retention_minutes.disabled=!this.checked"'+(' checked' if retention else '')+'>'
             +t('Dock-Zuordnung nach Entnahme beibehalten','Keep dock assignment after removal')+'</label>'
-            '<label class="nfc-retention-duration">'+t('Nachlaufzeit (Minuten)','Retention time (minutes)')+'<input type="number" name="nfc_retention_minutes" min="1" max="1440" step="1" value="'+str(retention or 5)+'" required'+(' disabled' if not retention else '')+' style="max-width:110px"></label>'
+            '<label class="nfc-retention-duration">'+t('Nachlaufzeit (Minuten)','Retention time (minutes)')+'<input type="number" name="nfc_retention_minutes" min="1" max="1440" step="1" value="'+str(retention or 5)+'" required'+(' disabled' if not retention else '')+' style="max-width:110px"></label></div>'
             '<p class="hint">'+t('Gilt pro Tufty über alle Apps hinweg. Ein neuer Tag ersetzt die Zuordnung; App-Wechsel und Standby verlängern die Zeit nicht.', 'Applies per Tufty across apps. A new tag replaces the assignment; app switching and standby do not extend the time.')+'</p>'
             '<button type="submit">'+t('NFC-Optionen speichern','Save NFC options')+'</button></details></form>')
     if recent:
@@ -121,7 +121,8 @@ STYLE = """<style>
 .nfc-add-grid label{min-width:0;display:grid;gap:4px;font-size:.8rem}
 .nfc-save{margin-top:18px!important}
 .nfc-retention-form .nfc-add{margin:8px 0 16px;padding:12px 0;border-bottom:1px solid var(--line)}
-.nfc-retention-form label{margin:10px 0!important;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nfc-retention-row{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.nfc-retention-form label{margin:6px 0!important;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .nfc-retention-form input[type=checkbox]{width:auto!important;margin:0!important}
 .nfc-retention-form input[type=number]{margin:0!important;width:110px!important}
 .nfc-retention-form:not(:has(input[type=checkbox]:checked)) .nfc-retention-duration{display:none!important}

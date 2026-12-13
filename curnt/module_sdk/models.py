@@ -184,3 +184,5 @@ class DeclarativeModuleManifest:
     preview_entities: tuple[PreviewEntity, ...] = ()
     preview_config: tuple[tuple[str, Any], ...] = ()
     compatibility_min_curnt: str = ""
+    hue_effect: str = ""
+    hue_state: LedStateRule | None = None

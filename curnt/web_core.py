@@ -15,10 +15,10 @@ def master_backup_section(csrf, language='de', *, core=False):
                                 'Contains credentials and device tokens. Keep private. ')+note+'</p>'
           '<a class="button" href="/diagnostics/backup">'+t('Backup herunterladen','Download backup')+'</a>'
           '<form method="post" action="/diagnostics/restore" id="'+kind+'-restore" style="margin-top:18px">'+hidden+
-          '<label>'+t('Backup wiederherstellen','Restore backup')+
+          '<div class="compact-form-row"><label>'+t('Backup wiederherstellen','Restore backup')+
           '<input type="file" id="'+kind+'-backup-file" accept=".zip,application/zip" required></label>'
           '<input type="hidden" name="backup_data" id="'+kind+'-backup-data"><button>'+t('Backup hochladen und wiederherstellen',
-          'Upload and restore backup')+'</button></form></section>')
+          'Upload and restore backup')+'</button></div></form></section>')
     script=('''<script>(function(){const kind='''+repr(kind)+''';const f=document.getElementById(kind+'-restore');if(!f)return;
         f.addEventListener('submit',async e=>{e.preventDefault();const file=document.getElementById(kind+'-backup-file').files[0];if(!file)return;
         const data=new Uint8Array(await file.arrayBuffer());let b='';for(let i=0;i<data.length;i+=32768)b+=String.fromCharCode(...data.subarray(i,i+32768));
@@ -50,7 +50,6 @@ def render_content(page, data, private, csrf, message):
         hs = t('Nicht aktiviert','Disabled') if not home_assistant_enabled(data) else t('Verbunden','Connected') if ha.get('connected') else t('Nicht verbunden','Not connected')
         ss = t('Verbunden','Connected') if spotify.get('reason') == 'ok' else t('Nicht verbunden / wird geprüft','Not connected / checking')
         body += '<section><h2>CURNT Core Edition</h2><div class="system-list"><div class="system-row"><span>Home Assistant</span><b>'+hs+'</b></div><div class="system-row"><span>Spotify Web API</span><b>'+ss+'</b></div><div class="system-row"><span>Pimoroni Badgeware</span><b>'+str(len(items(private / 'tufty_music.json')))+' '+t('eingerichtet','registered')+'</b></div></div></section>'
-        body += '<section><p class="hint">'+t('Datenquellen unter System konfigurieren. Badgeware-Geräte im CURNT-Verbund hinzufügen.', 'Configure data sources in System. Add Badgeware devices in the CURNT network.')+'</p></section>'
         from curnt.core_release_notes import render as render_release_notes
         from curnt.version import VERSION
         body += render_release_notes('en' if en else 'de', VERSION)

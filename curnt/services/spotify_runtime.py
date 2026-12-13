@@ -370,6 +370,8 @@ class MasterStateClient:
         self._ha = ha
         self._spotify = spotify
         self._prusa = prusa
+        self._hue_ambient = None
+        self._shared_artwork_cache = True
 
     def __getattr__(self, name):
         return getattr(self._ha, name)
@@ -383,8 +385,10 @@ class MasterStateClient:
         self._ha.start()
         self._spotify.start()
         if self._prusa: self._prusa.start()
+        if self._hue_ambient: self._hue_ambient.start()
 
     def stop(self):
+        if self._hue_ambient: self._hue_ambient.stop()
         if self._prusa: self._prusa.stop()
         self._spotify.stop()
         self._ha.stop()

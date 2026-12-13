@@ -6,7 +6,6 @@ from curnt.modules.public_transport.module import PublicTransportModule
 from curnt.modules.spotify import SpotifyModule
 from curnt.modules.warnings import WarningsModule
 from curnt.modules.weather import WeatherModule
-from curnt.modules.meshcoretastic import MeshCoreTasticModule
 
 
 # Single registry for every built-in display module. Core policy code consumes
@@ -20,7 +19,6 @@ _BUILTIN_MODULES = tuple(
         FootballModule,
         PublicTransportModule,
         SpotifyModule,
-        MeshCoreTasticModule,
         WeatherModule,
     )
 )

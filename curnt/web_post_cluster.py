@@ -221,6 +221,8 @@ def handle_cluster_post(self, form, session) -> None:
         device_id = _first(form, "device_id").strip()
         removed, remote_unpaired = remove_node(CLUSTER_PATH, device_id)
         if removed and device_id:
+            from curnt.services.hue_modules import remove_output
+            remove_output(CONFIG_PATH.parent,device=device_id)
             # Web and runtime are separate process concerns. Queue an explicit
             # volatile-state drop so remove → pair never depends on restarting
             # the active master process.
@@ -253,7 +255,9 @@ def handle_cluster_post(self, form, session) -> None:
         if _first(form, "confirm_remove_offline_standby") != "yes":
             raise ValueError("Das Entfernen des CURNT-Satellites wurde nicht bestätigt.")
         store = store_for(CONFIG_PATH)
-        remove_offline_standby(store)
+        removed_id=remove_offline_standby(store)
+        from curnt.services.hue_modules import remove_output
+        remove_output(CONFIG_PATH.parent,device=removed_id)
         self.action_redirect("CURNT-Satellite wurde entfernt.", page="multi", device=return_device)
         return
     if self.path == "/multi/retry":

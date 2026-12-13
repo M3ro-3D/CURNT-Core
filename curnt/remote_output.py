@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from curnt.gen2.capabilities import NodeCapabilities
-from curnt.lighting.color_utils import cover_palette, dominant_rgb
+from curnt.lighting.artwork import spotify_palette
 import logging
 import threading
 import time
@@ -15,6 +15,7 @@ from curnt.evaluation_context import EvaluationContext
 from curnt.services.football_logos import load_football_logo
 from curnt.display.refresh import wall_slot_id
 from curnt.time_windows import night_window_status
+from curnt.refresh_policy import night_presentation_transition
 from curnt.lighting.intents import (
     ha_baseline_intent, night_blackout_intent,
     notification_intent, off_intent, overview_event_intent, presentation_effect_intent,
@@ -92,6 +93,14 @@ class RemoteOutputMixin:
                 override = value
             else:
                 self._multi_remote_overrides.pop(target.device_id, None)
+        # Lighting follows the presentation that was actually rendered for the
+        # device. This is intentionally not a second presentation election: a
+        # long-lived PresentationRequest (Spotify has no expiry of its own) must
+        # not keep owning the LEDs after the e-paper has already changed away.
+        rendered_kinds = getattr(self, "_multi_rendered_runtime_kinds", {})
+        rendered_kind = str(rendered_kinds.get(target.device_id, "")).strip()
+        if rendered_kind:
+            return rendered_kind
         controllers = getattr(self, "_multi_presentations", None)
         if controllers is None:
             controllers = self._multi_presentations = {}
@@ -104,14 +113,6 @@ class RemoteOutputMixin:
         configs = load_module_configs(target.config)
         ha_client = getattr(self, "ha", None)
         ha_available = bool(ha_client.is_available()) if ha_client is not None and hasattr(ha_client, "is_available") else True
-        # Lighting follows the presentation that was actually rendered for the
-        # device. This is intentionally not a second presentation election: a
-        # long-lived PresentationRequest (Spotify has no expiry of its own) must
-        # not keep owning the LEDs after the e-paper has already changed away.
-        rendered_kinds = getattr(self, "_multi_rendered_runtime_kinds", {})
-        rendered_kind = str(rendered_kinds.get(target.device_id, "")).strip()
-        if rendered_kind:
-            return rendered_kind
         selection, runtime_view = select_runtime_presentation(
             target.config, states, now=now, controller=controller,
             ha_available=ha_available, notification=getattr(self, "_notification", None),
@@ -161,7 +162,7 @@ class RemoteOutputMixin:
         entities = dict(target.config.get("entities", {}))
         entity_id = str(entities.get("spotify_entity", entities.get("spotify", "")))
         spotify_entity = states.get(entity_id)
-        if runtime_kind == "spotify" and spotify_entity is not None:
+        if runtime_kind == "spotify" and spotify_entity is not None and str(spotify_entity.state).lower() == "playing":
             attrs = spotify_entity.attributes
             try:
                 duration = float(attrs.get("media_duration", 0) or 0)
@@ -197,33 +198,28 @@ class RemoteOutputMixin:
                 # cover arrives instead of flashing an intermediate palette.
                 return {"_defer": True, "_sync_key": "spotify-artwork-pending|" + track_identity}
 
-            # Spotify lighting is track-atomic: a newly announced track may not
-            # become visible until its artwork has actually been loaded and the
-            # final palette has been derived.  Keeping the previous timed effect
-            # alive lets its normal 5-second end fade finish naturally; once it
-            # reaches zero the strip stays dark while artwork is pending.  Never
-            # substitute white/old colours for an incomplete new track.
+            if duration <= 0:
+                return {"_defer": True, "_sync_key": "spotify-timeline-pending|" + track_identity}
+            # Retain the previous ambient frame until the matching new artwork
+            # is ready; the node will perform a local colour crossfade.
             try:
-                cover = self._spotify_cover(spotify_entity)
-                if cover is None:
+                artwork = spotify_palette(self, spotify_entity)
+                if artwork is None:
                     return {"_defer": True, "_sync_key": "spotify-artwork-pending|" + track_identity}
-                colours = cover_palette(cover, count=5)
-                if not colours:
-                    return {"_defer": True, "_sync_key": "spotify-palette-pending|" + track_identity}
+                colours, rgb = artwork
                 palette = [[int(r), int(g), int(b), 0] for r, g, b in colours]
-                rgb = dominant_rgb(cover)
                 primary = [int(rgb[0]), int(rgb[1]), int(rgb[2]), 0]
             except Exception:
                 LOG.debug("Spotify-LED-Palette noch nicht bereit", exc_info=True)
                 return {"_defer": True, "_sync_key": "spotify-palette-pending|" + track_identity}
             if duration <= 0:
-                # A timed effect cannot be derived without a real timeline.
-                # Never substitute a 1-second pseudo-track: that creates rapid
-                # local refreshes and visible flashing. Keep the strip off and
-                # let the next HA state with a valid duration establish it.
-                return {"command": "off", "_sync_key": "off|timed_progress-no-duration"}
+                return {"_defer": True, "_sync_key": "spotify-timeline-pending|" + track_identity}
             artwork_state[target.device_id] = {"track": track_identity, "album": album_identity, "picture": picture_identity}
             timeline_key = "|".join((track_identity, artist_identity, f"{duration:.3f}", ",".join(str(v) for colour in palette for v in colour), f"{brightness:.3f}"))
+            drift = (str(dict(target.config.get("display_design", {})).get("mode", "overview")).lower() == "curnt"
+                     and kind in {"ws2812", "sk6812"}
+                     and dict(target.config.get("spotify", {})).get("ambient_drift") is True)
+            timeline_key += "|drift" if drift else ""
             return {
                 "command": "timed_progress",
                 "duration_seconds": duration,
@@ -239,8 +235,10 @@ class RemoteOutputMixin:
                 "progress_color": [0, 0, 0, 255] if kind == "sk6812" else [255, 255, 255, 0],
                 "progress_mode": "center_out",
                 "brightness_steps": [25, 50, 75, 100],
-                "fade_in_seconds": 5.0,
-                "fade_out_seconds": 5.0,
+                "fade_in_seconds": 0.0,
+                "fade_out_seconds": 0.0,
+                "crossfade_seconds": 5.0,
+                "ambient_drift": drift,
                 "brightness": brightness,
                 "timeline_key": timeline_key,
                 "_sync_key": "timed_progress|" + timeline_key,
@@ -284,7 +282,12 @@ class RemoteOutputMixin:
             ha_baseline_intent(target.config, self._ha_light_brightness(target, states)),
             off_intent(),
         )
-        return dict(decision.command)
+        command = dict(decision.command)
+        if (command.get("command") == "off" and spotify_entity is not None
+                and str(spotify_entity.state).lower() in {"paused", "idle", "off", "stopped", "standby"}
+                and (runtime_kind == "spotify" or target.device_id in getattr(self, "_multi_spotify_artwork_state", {}))):
+            command["fade_seconds"] = 2.0
+        return command
 
     def _push_multi_nodes(
         self,
@@ -299,15 +302,19 @@ class RemoteOutputMixin:
         resync: bool = False,
         trigger_reason: str = "",
         preserve_event: bool = False,
+        selected_targets=None,
     ) -> None:
         manager = getattr(self, "_display_manager", None)
         store = getattr(self, "_gen2_store", None)
         if manager is None or store is None:
             return
-        try:
-            targets = manager.remote_targets(include_unreachable=resync)
-        except TypeError:
-            targets = manager.remote_targets()
+        if selected_targets is not None:
+            targets = list(selected_targets)
+        else:
+            try:
+                targets = manager.remote_targets(include_unreachable=resync)
+            except TypeError:
+                targets = manager.remote_targets()
         if device_ids is not None:
             wanted = {str(value) for value in device_ids}
             targets = [target for target in targets if target.device_id in wanted]
@@ -482,7 +489,17 @@ class RemoteOutputMixin:
             manual_urgent = override_kind is not None or forced_module is not None
             trigger_urgent = bool(triggered and design == "curnt")
             transition_urgent = trigger_reason in {"warning", "warning_return", "notification_cleared", "boot", "override_expired", "frame_expired"}
-            urgent = manual_urgent or trigger_urgent or transition_urgent or cadence_due
+            # For pull nodes keep desired truth separate from the physically
+            # accepted presentation used by lighting. Sleeping nodes retain
+            # their own wake/refresh authority.
+            power_caps = dict(member.capabilities.get("power", {})) if isinstance(member.capabilities, dict) and isinstance(member.capabilities.get("power", {}), dict) else {}
+            battery_pull_mode = bool(power_caps.get("battery_operation", False)) and bool(power_caps.get("deep_sleep_enabled", False))
+            pull_kinds = getattr(self, "_multi_pull_desired_kinds", None)
+            if pull_kinds is None:
+                pull_kinds = self._multi_pull_desired_kinds = {}
+            previous_kind = (pull_kinds if battery_pull_mode else rendered_kinds).get(target.device_id)
+            night_transition_due = design == "curnt" and night_presentation_transition(previous_kind, runtime_kind)
+            urgent = manual_urgent or trigger_urgent or transition_urgent or cadence_due or night_transition_due
             hardware_override_reasons = {"warning", "warning_return", "notification_cleared", "input", "input_noop"}
             hardware_override = trigger_reason in hardware_override_reasons
             # Keep wire concerns independent even where the current product rules
@@ -557,8 +574,9 @@ class RemoteOutputMixin:
             remote_entities = dict(target.config.get("entities", {}))
             weather_forecast_entity = str(remote_entities.get("weather_forecast", "")).strip()
             weather_hourly_forecast = (
-                tuple(self.ha.hourly_forecast(weather_forecast_entity) or ())
-                if weather_forecast_entity and runtime_catalog.builtin_visual_eligible("weather") else ()
+                tuple(self.ha.cached_hourly_forecast(weather_forecast_entity) or ())
+                if weather_forecast_entity and runtime_catalog.builtin_visual_eligible("weather")
+                and (runtime_kind in {"weather", "ventilation", "morning", "day", "evening", "overview"} or forced_module == "weather") else ()
             )
             # Renderer input is read-only; no full recursive config copy is
             # required for every remote frame. Target.config itself is already
@@ -617,8 +635,6 @@ class RemoteOutputMixin:
                 input_enabled=input_enabled,
                 display_mode=design,
             )
-            power_caps = dict(member.capabilities.get("power", {})) if isinstance(member.capabilities, dict) and isinstance(member.capabilities.get("power", {}), dict) else {}
-            battery_pull_mode = bool(power_caps.get("battery_operation", False)) and bool(power_caps.get("deep_sleep_enabled", False))
             if battery_pull_mode and trigger_reason in {"hello", "hello_resync", "night_start", "night_end"}:
                 LOG.info(
                     "ESP-WAKE %s render_finished reason=%s frame=%s render_ms=%.1f",
@@ -689,12 +705,15 @@ class RemoteOutputMixin:
                     cadence_slots[cadence_key] = cadence_slot
                 rendered_kinds[target.device_id] = runtime_kind
                 rendered_keys[target.device_id] = presentation_identity
+                if battery_pull_mode:
+                    pull_kinds[target.device_id] = runtime_kind
                 return
 
             if battery_pull_mode:
                 # Battery nodes fetch the single latest desired frame when awake.
                 # Do not mark a sleeping node unreachable merely because push is impossible.
                 frame_state.commit(target.device_id, desired)
+                pull_kinds[target.device_id] = runtime_kind
                 if overview_decision is not None:
                     self._overview_scheduler.commit(overview_decision, current_time)
                 if cadence_due and cadence_key is not None and cadence_slot is not None:
@@ -789,6 +808,15 @@ class RemoteOutputMixin:
                     item = (target, dict(request))
                     if request.get("trigger_reason") in {"hello", "hello_resync", "night_start", "night_end"}:
                         events.insert(0, item)
+                    elif request.get("trigger_reason") == "state_event":
+                        # Each state event reads the newest snapshot on execution.
+                        # Multiple pending ordinary state events need just one evaluation.
+                        existing = next((i for i, (t, r) in enumerate(events)
+                                         if t.device_id == target.device_id and r.get("trigger_reason") == "state_event"), None)
+                        if existing is None:
+                            events.append(item)
+                        else:
+                            events[existing] = item
                     else:
                         events.append(item)
                 else:

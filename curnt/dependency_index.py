@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from curnt.module_sdk.config_store import effective_module_config
-from curnt.overview_refresh import OVERVIEW_EVENT_DEPENDENCY, overview_event_enabled, overview_event_entity
+from curnt.overview_refresh import OVERVIEW_EVENT_DEPENDENCY, overview_event_enabled, overview_event_entity, overview_event_light_enabled
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def build_display_dependency_index(config: dict[str, Any], manifests: Iterable[A
     # Overview may use one arbitrary HA entity purely as its refresh clock. It
     # is a display dependency, not a module condition/trigger, so route it with
     # a reserved internal consumer marker.
-    if overview_event_enabled(config):
+    if overview_event_enabled(config) or overview_event_light_enabled(config):
         _add(mapping, overview_event_entity(config), OVERVIEW_EVENT_DEPENDENCY)
 
     # Built-ins: reuse the canonical registry resolver rather than a second

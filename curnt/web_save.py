@@ -15,7 +15,6 @@ MODULE_SCOPE_ROOTS = {
     "warnings": {"modules"},
     "printer": {"modules", "printer"},
     "spotify": {"modules", "spotify"},
-    "meshcoretastic": {"modules"},
 }
 SEPARATE_FORM_ROOTS = {"custom_modules"}
 

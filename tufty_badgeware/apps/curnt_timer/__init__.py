@@ -56,6 +56,8 @@ nfc_scanner = PassiveDockScanner() if NFC_ENABLED else None
 nfc_pending = None
 nfc_last_try = None
 from .net_fallback import send as net_send, WiFiConnection
+from .tap_acceleration import TapAcceleration
+tap_acceleration = TapAcceleration(time.ticks_diff)
 
 # Use the shared CURNT Sora font; preserve Badgeware's MonaSans fallback.
 try:
@@ -325,7 +327,7 @@ def draw(now, network_ok):
     note = (alarm_note(remote) if alarm else
             ui.tr('B: Zurücksetzen · B halten: Neustart', 'B: Reset · Hold B: Restart') if done else
             ui.tr('Timer läuft auf dem Master', 'Timer running on master') if active else
-            ui.tr('Hoch / Runter: ± 30 Sekunden', 'Up / Down: ± 30 seconds') if selection==0 else
+            ui.tr('±30 s · Schnell tippen: größere Schritte', '±30 s · Tap rapidly: larger steps') if selection==0 else
             ui.tr('Zeitraum im Webinterface definiert', 'Duration set in web interface'))
     text(note,7,182,306,20,12,MUTED)
     fill(7,217,306,1,EDGE)
@@ -338,7 +340,10 @@ def draw(now, network_ok):
 
 def handle_key(key, now):
     global selection, manual_seconds, last_fetch
+    if key not in (BUTTON_UP, BUTTON_DOWN) or selection != 0 or remote.get('status') in ('running','alarm','firing'):
+        tap_acceleration.reset()
     if not seen_state:
+        tap_acceleration.reset()
         say(ui.tr('Master verbinden', 'Connect master'))
         return
     if key == BUTTON_B:
@@ -360,13 +365,14 @@ def handle_key(key, now):
         elif key == BUTTON_C:
             selection=(selection+1)%(len(remote.get('presets') or [])+1)
         elif key == BUTTON_UP and selection==0:
-            manual_seconds=min(12*3600,manual_seconds+30)
+            manual_seconds=min(12*3600,manual_seconds+tap_acceleration.step(1,now))
         elif key == BUTTON_DOWN and selection==0:
-            manual_seconds=max(30,manual_seconds-30)
+            manual_seconds=max(30,manual_seconds+tap_acceleration.step(-1,now))
 
 
 def handle_b_long():
     global last_fetch
+    tap_acceleration.reset()
     if not seen_state or not terminal():
         return
     reply = start_with_dock(retry_payload())
@@ -418,6 +424,7 @@ def run():
     while True:
         _power.power.tick(badge,wifi,BUTTONS+(BUTTON_HOME,),blank,_power_fetch,_power_cleanup,'timer',_session is not None,light.on)
         now=time.ticks_ms()
+        tap_acceleration.expire(now)
         if _session is not None and _session.switch_requested(now):
             hold_leds.cancel()
             hold_leds.render(0, now)
@@ -425,6 +432,7 @@ def run():
             remote.clear()
             return
         if _session is not None and _session.pair_pending():
+            tap_acceleration.reset()
             b_pressed_at=None;b_long_sent=False
             hold_leds.cancel()
             hold_leds.render(0, now)
@@ -433,6 +441,7 @@ def run():
         if pressed or badge.held(BUTTON_B): last_change=now
         if blank:
             if pressed:
+                tap_acceleration.reset()
                 blank=False
                 startup=True;startup_at=now
                 if _session is not None: _session.display_on()
@@ -445,6 +454,7 @@ def run():
             else:
                 time.sleep_ms(80);badge.poll();continue
         if time.ticks_diff(now,last_change)>=180000:
+            tap_acceleration.reset()
             blank=True
             _dock_context.suspend()
             light.off()
@@ -463,7 +473,10 @@ def run():
             others=poll_keys(now)
             if len(others)==1 and b_pressed_at is None:
                 handle_key(others[0],now)
+            elif others:
+                tap_acceleration.reset()
         else:
+            tap_acceleration.reset()
             b_pressed_at=None;b_long_sent=False
             hold_leds.cancel()
             if len(pressed)==1: say(ui.tr('WLAN verbinden', 'Connect Wi-Fi'))

@@ -128,6 +128,10 @@ def render_module_builder(username: str, csrf_token: str, message: str = "", dat
 <small>CURNT erlaubt Zusatzmodulen keinen direkten GPIO-Zugriff. Die Ziel-KI darf ausschließlich die dokumentierte CURNT-LED-Abstraktion und freigegebene Effekte verwenden.</small></div>
 </div>
 
+<div class="creator-step"><b>{'Hue room lighting' if language=='en' else 'Hue-Raumbeleuchtung'}</b>
+<label><input type="checkbox" id="creator-hue"> {'Offer optional Hue output' if language=='en' else 'Optionale Hue-Ausgabe anbieten'}</label>
+<label>{'Colour / state mapping' if language=='en' else 'Farben / Zustandszuordnung'}<textarea id="creator-hue-description" placeholder="{'e.g. red flag: red, yellow flag: yellow, otherwise release lighting' if language=='en' else 'z. B. rote Flagge: Rot, gelbe Flagge: Gelb, sonst Beleuchtung freigeben'}"></textarea></label>
+<small>{'Uses the centrally paired bridge only while the module is active in CURNT Mode. No direct API access or lamp IDs in the module.' if language=='en' else 'Verwendet die zentral gekoppelte Bridge nur im aktiven CURNT-Fokus. Keine direkten API-Zugriffe oder Lampen-IDs im Modul.'}</small></div>
 <div class="creator-step"><button type="button" id="generate-ai-prompt">KI-Prompt erzeugen</button> <button type="button" class="secondary" id="copy-ai-prompt">Prompt kopieren</button>
 <textarea id="ai-prompt-output" readonly placeholder="Hier erscheint der vollständige Prompt."></textarea></div>
 </form></section>
@@ -218,6 +222,8 @@ Für API-2-Config-Felder gilt zentral: gerätespezifischer Override → verbundw
 
 LED
 LED-Effekt gewünscht: ${{led==='yes'?'ja':'nein'}}
+Optionale Hue-Ausgabe gewünscht: ${{checked('creator-hue')?'ja':'nein'}}
+Hue-Farben / Zustände: ${{checked('creator-hue')?(valueOf('creator-hue-description')||'passende Zustände deklarieren'):'keine'}}
 Beschreibung: ${{valueOf('creator-led-description')||'keine'}}
 Effekt-Trigger: ${{valueOf('creator-led-trigger')||'nur während der Modulanzeige'}}
 Verhalten ohne geeignete Hardware: ${{valueOf('creator-led-fallback')}}
@@ -251,6 +257,7 @@ VERBINDLICHE CURNT-GRENZEN
 - API-2-TRANSFORM: Kleine kontrollierte Transformationen sind strip/upper/lower/prefix:/suffix:/truncate:/scale:/round:/clamp:. Maximal 8; keine freie Ausdruckssprache und keine Condition-Ersatzlogik.
 - API-2-PREVIEW: Statische [preview]-Beispielentities/config nur für die explizite Vorschau sind erlaubt. Sie dürfen echte Live-Werte nicht überschreiben und niemals Runtime-/HA-Daten verändern.
 - API-2-LED-STATE: Zustandsabhängige LEDs nur deklarativ via [led.state] source + map auf bekannte CURNT-Effekte; solid_red/yellow/green/blue/white sind zulässig. Keine freien Farben, GPIOs oder Hardwarezugriffe.
+- API-2-HUE: Optional unabhängig von [led]. Nur [hue] effect oder [hue.state] source + map + fallback. Erlaubt: solid_red, solid_yellow, solid_green, solid_blue, solid_white, leerer String = Licht freigeben. Maximal 32 Zustände, source wie bei led.state. Nur angeben, wenn gewünscht; [compatibility] min_curnt = "0.7.7-rc16" verwenden. Keine Bridge-Zugangsdaten, IP-Adressen, Leuchten-IDs, direkten API-Zugriffe oder eigene Priorisierung. Die Master-Konfiguration bestimmt Lampen und Helligkeit je CURNT/Modul. Nur das aktive CURNT-Fokusmodul darf die Raumbeleuchtung beanspruchen.
 - API-2-COMPAT: Neue Module API 2. Optional [compatibility] min_curnt = "0.6.7". API 1 ist nur Legacy-Kompatibilität.
 - API-2-LAYOUT: Nutze bei Bedarf verschachtelbare container/group mit direction vertical/horizontal, align left/center/right/stretch, justify start/center/end/space_between, gap sowie width/height als auto/fill/Nfr/N%/Pixelzahl. Blatt-Elemente dürfen align left/center/right verwenden. Textrollen: hero, title, heading, body, small, caption. Keine freien x/y-Koordinaten.
 - API-2-ASSETS: Lokale Bundle-Grafiken ausschließlich mit type = "image" aus assets/ referenzieren. SVG und PNG sind erlaubt. Unterstützt: width/height mit auto, max_width/max_height, align left/center/right, fit contain/cover, when und fallback_asset. Dynamische Auswahl darf einfache {{alias}}-Platzhalter im asset-Pfad verwenden, z. B. assets/tracks/{{circuit_id}}.svg plus sources.circuit_id. Keine URLs, absoluten Pfade, .. oder freien Dateisystemzugriffe. Für E-Paper-Outlines bevorzugt SVG + contain.
@@ -271,7 +278,7 @@ AUSGABE
 2. API 2 mit mindestens einem Ausgabekanal: layouts.overview, layouts.curnt oder [notification]. Biete nur sinnvolle Kanäle an; CURNT zeigt nicht angebotene Kanäle in der Modulkonfiguration deaktiviert. Notification ersetzt kein Layout.
 3. Definiere alle benötigten entity/text/number/boolean/select-Konfigurationsfelder; keine privaten Defaults.
 4. Verwende defensive fallbacks.
-5. Falls LED-Effekt gewünscht und technisch unterstützt: [led] mit einem erlaubten effect und required passend zum gewünschten Fallback.
+5. Falls LED-Effekt gewünscht und technisch unterstützt: [led] mit einem erlaubten effect und required passend zum gewünschten Fallback. Falls Hue gewünscht: optionales [hue] gemäß API-2-HUE unabhängig von LED-Hardware.
 6. README mit Installations-/Integrationshinweis, aber ohne private Beispieldaten.
 7. Erkläre nach dem Bundle kurz, welche Felder der Nutzer nach Import zuordnen und welche Anzeige-/Refresh-Bedingungen er in CURNT einstellen soll.
 8. Keine Python-, JavaScript-, Shell- oder Netzwerklogik im Bundle.`;

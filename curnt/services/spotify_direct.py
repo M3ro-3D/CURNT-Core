@@ -244,7 +244,12 @@ class SpotifyDirect:
                                 [a.get('uri') for a in artists if isinstance(a,dict)]}
 
     def _device_id(self, name):
-        matches = [d['id'] for d in self._devices() if d.get('name') == name and d.get('id') and not d.get('is_restricted')]
+        from curnt.services import raumfeld_multiroom as multiroom
+        devices=[d for d in self._devices() if d.get('id') and not d.get('is_restricted')]
+        if multiroom.enabled(self.token_path.parent):
+            active=[d['name'] for d in devices if d.get('is_active') is True and d.get('name')]
+            name=multiroom.resolve(name,[d.get('name') for d in devices],active[0] if len(active)==1 else None,True)
+        matches = [d['id'] for d in devices if d.get('name') == name and name]
         if len(matches) != 1: raise ValueError('Spotify device missing or ambiguous')
         return matches[0]
 
@@ -268,6 +273,7 @@ class SpotifyDirect:
             self._api('/me/player/'+action+'?'+urllib.parse.urlencode(query),'PUT')
         elif action in paths:
             path,method=paths[action]
+            if device_id:path+='?'+urllib.parse.urlencode({'device_id':device_id})
             self._api(path,method)
         else: raise ValueError('Unsupported Spotify command')
         return {'accepted':True,'confirmed':False}

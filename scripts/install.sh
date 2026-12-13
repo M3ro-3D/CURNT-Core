@@ -107,11 +107,11 @@ if [[ "${SOURCE_DIR}" != "${INSTALL_DIR}" ]]; then
   # same-sized files from an older RC installed, so content checks are mandatory.
   rsync -a --checksum --delete \
     --exclude private --exclude cache --exclude preview --exclude logs \
-    --exclude assets/fonts --exclude waveshare_epd --exclude venv --exclude .venv --exclude .git \
+    --exclude /assets/fonts --exclude waveshare_epd --exclude venv --exclude .venv --exclude .git \
     "${SOURCE_DIR}/" "${INSTALL_DIR}/"
   UNSYNCED="$(rsync -a --checksum --delete --dry-run --itemize-changes \
     --exclude private --exclude cache --exclude preview --exclude logs \
-    --exclude assets/fonts --exclude waveshare_epd --exclude venv --exclude .venv --exclude .git \
+    --exclude /assets/fonts --exclude waveshare_epd --exclude venv --exclude .venv --exclude .git \
     "${SOURCE_DIR}/" "${INSTALL_DIR}/")"
   if [[ -n "${UNSYNCED}" ]]; then
     echo "[FEHLER] Programmdateien wurden nicht vollständig nach ${INSTALL_DIR} übertragen:" >&2
@@ -203,6 +203,8 @@ find private -type d -exec chmod 0750 {} +
 find private -type f -exec chmod 0600 {} +
 chown -R root:root "${INSTALL_DIR}/curnt" "${INSTALL_DIR}/scripts" "${INSTALL_DIR}/systemd"
 chmod -R a+rX "${INSTALL_DIR}/curnt"
+# Public client sources are needed by the unprivileged web service.
+chmod -R a+rX "${INSTALL_DIR}/tufty_badgeware"
 chmod +x scripts/*.sh scripts/*.py
 chown root:root EDITION
 chmod 0644 EDITION

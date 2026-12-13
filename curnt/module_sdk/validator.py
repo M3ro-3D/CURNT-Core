@@ -825,6 +825,40 @@ def validate_module_directory(path: Path) -> ModuleValidationResult:
             result.add("led.effect", "Bei led.state ist led.effect nur als identischer Fallback zulässig.", "warning")
         led_state = LedStateRule(source=state_source, effect_map=tuple(effect_map), fallback_effect=fallback_effect)
 
+    # Hue is a separate optional output capability; no bridge credentials or
+    # device identifiers may appear in this contract. The master resolves it.
+    hue_effect = ""
+    hue_state = None
+    if "hue" in data:
+        raw_hue = data["hue"]
+        if api_version != 2 or not isinstance(raw_hue, dict):
+            result.add("hue", "Hue requires a declarative API-2 table.")
+        else:
+            allowed_hue = {"", "solid_red", "solid_yellow", "solid_green", "solid_blue", "solid_white"}
+            if set(raw_hue) - {"effect", "state"}:
+                result.add("hue", "Only effect and state are allowed.")
+            hue_effect = str(raw_hue.get("effect", "")).strip()
+            if hue_effect not in allowed_hue:
+                result.add("hue.effect", "Unsupported Hue effect.")
+            if "state" in raw_hue:
+                rule = raw_hue["state"]
+                if not isinstance(rule, dict) or set(rule) - {"source", "map", "fallback"}:
+                    result.add("hue.state", "Invalid declarative Hue state rule.")
+                else:
+                    source = str(rule.get("source", "")).strip()
+                    mapping = rule.get("map", {})
+                    fallback = str(rule.get("fallback", hue_effect)).strip()
+                    if not source.startswith(("config.", "entity.", "literal.")) or not source.partition(".")[2]:
+                        result.add("hue.state.source", "Use config.*, entity.* or literal.*.")
+                    if not isinstance(mapping, dict) or not 1 <= len(mapping) <= 32 or any(not isinstance(v,str) or v not in allowed_hue for v in mapping.values()):
+                        result.add("hue.state.map", "Use up to 32 known solid Hue effects (empty releases output).")
+                    elif fallback not in allowed_hue:
+                        result.add("hue.state.fallback", "Unsupported Hue effect.")
+                    else:
+                        hue_state = LedStateRule(source=source, effect_map=tuple((str(k),v) for k,v in mapping.items()), fallback_effect=fallback)
+            if not hue_effect and hue_state is None:
+                result.add("hue", "Declare an effect or a state rule.")
+
     if api_version == 1:
         result.add("module.api_version", "API 1 ist Legacy. Bestehende Module bleiben kompatibel; neue Module sollen API 2 verwenden.", "warning")
 
@@ -846,6 +880,7 @@ def validate_module_directory(path: Path) -> ModuleValidationResult:
             led_effect=led_effect, led_required=led_required, led_state=led_state,
             notification=notification, remote_assets=tuple(remote_assets), preview_entities=tuple(preview_entities),
             preview_config=tuple(preview_config), compatibility_min_curnt=compatibility_min_curnt,
+            hue_effect=hue_effect, hue_state=hue_state,
         )
     return result
 

@@ -105,22 +105,10 @@ def module_runtime_catalog_for_config(
     tz = ZoneInfo(str(dict(data.get("local", {})).get("timezone", "UTC")))
     now = now or datetime.now(tz)
     states = normalize_states(states_raw)
-    # Module-owned runtime facts join the same condition engine as HA states.
-    # MeshCoreTastic exposes "Neue Nachricht" without a second eligibility engine.
-    try:
-        from pathlib import Path
-        from curnt.modules.meshcoretastic.module import MeshCoreTasticModule, SYNTHETIC_STATE_ID
-        definition = MeshCoreTasticModule()
-        recent = definition._recent(data, now)
-        active = bool(recent)
-        attrs = {"friendly_name": "MeshCoreTastic · Neue Nachricht"}
-        if recent:
-            stamp = recent[0].received_at or recent[0].timestamp
-            attrs["latest_received_at"] = stamp.isoformat()
-        states = dict(states)
-        states[SYNTHETIC_STATE_ID] = EntityState(SYNTHETIC_STATE_ID, "on" if active else "off", attrs)
-    except Exception:
-        pass
+    # MeshCore is suspended; retain an explicit inactive state for existing conditions.
+    states = dict(states)
+    mesh_state = "curnt.meshcoretastic_new_message"
+    states[mesh_state] = EntityState(mesh_state, "off", {"friendly_name": "MeshCore (suspended)"})
     manager = module_manager_for_config(data)
     view = regular_view(data, now, manager)
     design = str(dict(data.get("display_design", {})).get("mode", "overview")).strip().lower()
@@ -278,6 +266,8 @@ def presentation_requests_for_config(
                     ).matched:
                         curnt_focus_candidates.append((playlist_priorities.get(default_module, 1), f"custom_module:{default_module}"))
 
+    if override == "meshcoretastic":
+        override = None
     if override:
         requests.append(PresentationRequest(
             key=f"override-{override}", kind=str(override), priority=5_000,

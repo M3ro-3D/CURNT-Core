@@ -145,13 +145,13 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
             # option during a room-assignment request.
             if action=='settings' or 'room_enabled' in form:
                 target['room_enabled']=v('room_enabled')=='1'
-            if action=='settings' or 'room_idle_seconds' in form:
+            if (action=='settings' and badgeware.hardware_type(target)!='presto') or 'room_idle_seconds' in form:
                 idle=int(v('room_idle_seconds','180'))
                 if idle not in (0,60,120,180,300,600,900): raise ValueError('Ungültiger Displaytimer')
                 target['room_idle_seconds']=idle
-            if action=='settings' or 'room_keep_awake_charging' in form:
+            if (action=='settings' and badgeware.hardware_type(target)!='presto') or 'room_keep_awake_charging' in form:
                 target['room_keep_awake_charging']=v('room_keep_awake_charging')=='1'
-            if action=='settings':
+            if action=='settings' and badgeware.hardware_type(target)!='presto':
                 # Optional per-Tufty passive NFC search; defaults off.
                 target['room_passive_docks']=v('room_passive_docks')=='1'
         elif action=='tag_assignment':
@@ -321,6 +321,8 @@ def authenticate(path,header):
             target=doc if key=='legacy' else item
             if target.get('room_enabled') is not True: break
             allowed=target.get('room_access',[])
+            if badgeware.hardware_type(item)=='presto':
+                allowed=list(badgeware.presto_room_choices(doc,key))
             registry=rooms(doc)
             ordered=ordered_room_ids(registry,target.get('room_order',[]))
             return {rid:registry[rid] for rid in ordered if rid in allowed},badgeware.display_brightness(doc,key)
@@ -403,6 +405,7 @@ def handle(handler,path,method,private):
                                       **badgeware.display_ambient_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
                                       **badgeware.caselight_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
                                       **badgeware.nfc_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
+                                      **({'fixed_room': next(iter(registry),'')} if badgeware.hardware_type(item or {})=='presto' else {}),
                                       'idle_seconds':idle,'keep_awake_charging':(item or {}).get('room_keep_awake_charging',True),
                                       'passive_docks':(item or {}).get('room_passive_docks',False) is True})
         if endpoint=='dock' and method=='POST':

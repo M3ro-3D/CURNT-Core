@@ -145,7 +145,17 @@ html.curnt-flow-ui .curnt-frame-top .frame-tabs a.active{anchor-name:--flow-tab}
 #night-mode-options input[type=time]{max-width:170px;min-width:0;width:100%;padding:8px}
 #night-mode-options .grid{grid-template-columns:repeat(2,minmax(115px,170px));gap:12px}
 #access .system-global-note{font-size:.81rem;color:var(--muted);margin:0 0 16px}
-#prusalink-system .prusalink-printer{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;border-top:1px solid var(--ink);padding:6px 0}
+#prusalink-system .prusalink-printer{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;padding:6px 0}
+#prusalink-system .prusalink-printer~.prusalink-printer{border-top:1px solid var(--line)}
+#general .system-locale-grid,#general .system-runtime-grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));align-items:start;gap:8px 14px}
+#general .system-locale-grid label,#general .system-runtime-grid label{min-width:0}
+#general .system-runtime-grid .module-card{border:0;margin:0;padding:0;align-self:center}
+.compact-form-row{display:flex;align-items:end;gap:10px 14px;flex-wrap:wrap}
+.compact-form-row>label{flex:1 1 240px;min-width:0;max-width:520px;margin:0}
+.compact-form-row>button{flex:0 0 auto;margin:0;width:auto;max-width:100%}
+.compact-form-row input{width:100%;min-width:0;box-sizing:border-box}
+@media(max-width:460px){.compact-form-row>label{flex:1 1 100%}}
+#general .system-locale-grid select{width:100%;min-width:0;max-width:100%}
 #prusalink-system .prusalink-printer details{min-width:0;grid-column:1;grid-row:1;border:0;margin:0}
 #prusalink-system .prusalink-printer details[open]{grid-column:1/-1;grid-row:1/3;padding-top:0}
 #prusalink-system .prusalink-printer details>summary{padding:10px 0;margin-right:95px;list-style-position:inside}

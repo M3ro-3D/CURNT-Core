@@ -36,7 +36,7 @@ def render_module_views(module_id, views, spec, language="de"):
 
 
 def condition_entities(ha_states):
-    entities = {"": "Keine Bedingung", "curnt.meshcoretastic_new_message": "MeshCoreTastic · Neue Nachricht"}
+    entities = {"": "Keine Bedingung"}
     for item in ha_states:
         key = str(item.get("entity_id") or "").strip()
         if key and key not in entities:
@@ -65,7 +65,7 @@ def render_module_conditions(module_id, cfg, entities):
         operator = str(current.get("operator") or "eq")
         value = current.get("value", "")
         value = "" if value is None else str(value)
-        choices = [("", entities[""]), ("curnt.meshcoretastic_new_message", entities["curnt.meshcoretastic_new_message"])]
+        choices = [("", entities[""])]
         if entity and entity not in dict(choices):
             choices.append((entity, entities.get(entity, entity)))
         prefix = f"module_condition_{module_id}_{index}_"

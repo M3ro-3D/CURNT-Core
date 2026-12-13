@@ -16,6 +16,8 @@ from pathlib import Path
 from curnt.models import EntityState
 from curnt.services.tufty_music_bridge import MusicBridge
 from curnt.services.tufty_dock import dock_action, normalize_uid
+from curnt.services import raumfeld_multiroom as multiroom
+from curnt.services import raumfeld_live
 
 from curnt.services.spotify_direct import PRIVATE_DIR, SpotifyDirect
 SETTINGS = PRIVATE_DIR / 'tufty_music.json'
@@ -91,7 +93,7 @@ def authorize(header, config):
     return isinstance(token,str) and len(token)>=32 and hmac.compare_digest(str(header or ''), 'Bearer '+token)
 
 
-def authenticated_config(header, config):
+def authenticated_config(header, config, requested_room=""):
     # Existing single-device configuration remains valid. New devices have
     # independently revocable tokens and share only master-owned settings.
     from curnt.services.badgeware import entries, display_brightness, display_ambient_settings, display_mode, media_categories, media_sort, podcast_mode, nfc_settings
@@ -100,6 +102,11 @@ def authenticated_config(header, config):
             from curnt.services.nfc_tags import music_docks
             # Once the master owns room assignments, no app-level UID map is authoritative.
             docks = music_docks(config) if isinstance(config.get('nfc_room_assignments'),dict) else item.get('docks',{})
+            if requested_room and item.get('hardware')=='presto':
+                from curnt.services.badgeware import presto_room_choices
+                choice=presto_room_choices(config,key).get(requested_room)
+                if choice is None:return None
+                item={**item,'presto_music_target':choice['music_target']}
             return {**(config if key == 'legacy' else {}), **item, **nfc_settings(config,key), 'docks':docks, 'display_brightness':display_brightness(config, key), **display_ambient_settings(config,key), 'display_mode':display_mode(config,key), 'media_categories':media_categories(config,key), 'media_sort':media_sort(config,key), 'podcast_mode':podcast_mode(config,key), 'caselights_enabled':item.get('caselights_enabled',config.get('caselights_enabled',False) if item.get('token')==config.get('token') else False), 'caselights_brightness':item.get('caselights_brightness',config.get('caselights_brightness',12) if item.get('token')==config.get('token') else 12)}
     return None
 
@@ -194,12 +201,17 @@ def native_state(private_dir=None):
 
 def get_state(config,private):
     if config.get('provider') == 'spotify_direct':
-        return native_state()
-    music = bridge(config,private)
-    state = music.state()
-    from curnt.services.tufty_ha_library import observe
-    observe(music,state)
-    return state
+        state=native_state()
+    else:
+        music = bridge(config,private)
+        state = music.state()
+        from curnt.services.tufty_ha_library import observe
+        observe(music,state)
+    target=config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config))
+    grouped=multiroom.enabled()
+    if grouped:
+        state={**state,**raumfeld_live.options(Path(SETTINGS).parent,dock_key(config),state,target)}
+    return multiroom.project(state,target,grouped)
 
 
 def browse_playlists(config, private):
@@ -243,7 +255,15 @@ def dock_command(config, private, payload):
     started = time.monotonic()
     current = music.state()
     DIAG.info('MUSIC_DIAG dock_before source=%r playing=%s state=%r read_ms=%s', current.get('source'), current.get('playing'), current.get('ha_state'), _diag_ms(started))
-    plan = dock_action(payload['uid'], normalized, current['sources'], current['playing'], current['source'])
+    desired=normalized.get(normalize_uid(payload['uid']))
+    projected=multiroom.project(current,desired,multiroom.enabled())
+    # In Spotify Multiroom, an unassigned Raumfeld room is not advertised as a
+    # Connect target. Retain the configured NFC target without a Spotify write;
+    # join capability is separately verified against the actual Raumfeld host.
+    if multiroom.enabled() and payload.get('scoped') is True and desired and desired not in projected['sources']:
+        _remember_nfc(config,desired)
+        return {'action':'remember','target':desired,'selected_target':desired}
+    plan = dock_action(payload['uid'], normalized, projected['sources'], projected['playing'], projected['source'])
     if plan['action'] == 'ignore':
         if config.get('nfc_retention_minutes',0):
             _release_nfc(config)
@@ -279,7 +299,7 @@ def undock_command(config, private, *, scoped=False):
     if mode == 'pause':
         music = bridge(config, private)
         current = music.state()
-        if current['playing'] and (not scoped or current['source'] == _DOCK_TARGETS.get(dock_key(config))):
+        if current['playing'] and (not scoped or multiroom.matches(current['source'],_DOCK_TARGETS.get(dock_key(config)),multiroom.enabled())):
             music.command('pause')
     # Deliberately retain the selected room for subsequent Play.
     return {'action':'undocked', 'target':_DOCK_TARGETS.get(dock_key(config))}
@@ -287,15 +307,18 @@ def undock_command(config, private, *, scoped=False):
 
 def ensure_dock_target(config, music):
     """Verify the selected target before any playback-starting action."""
-    desired = _DOCK_TARGETS.get(dock_key(config))
+    desired = config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config))
+    if config.get('hardware')=='presto' and not desired: raise ValueError('Presto playback target missing')
     if desired is not None:
         current = music.state()
-        if desired not in current['sources']:
+        grouped=multiroom.enabled()
+        if grouped and multiroom.matches(current['source'],desired,True):return
+        if multiroom.resolve(desired,current['sources'],current['source'],grouped) is None:
             raise RuntimeError('Dock playback target unavailable')
         if current['source'] != desired:
             music.command('select_source', desired)
             # HA's service call is only an acknowledgement, not confirmation.
-            if music.state()['source'] != desired:
+            if not multiroom.matches(music.state()['source'],desired,multiroom.enabled()):
                 raise RuntimeError('Dock target change not yet confirmed; playback not started')
 
 
@@ -345,7 +368,7 @@ def resume_episode(config, private, uri):
     if credentials(music.token_path).get('authorization_id') != auth_id:
         raise ValueError('Spotify authorization changed')
     path = '/me/player/play?' + urlencode({'device_id':device_id})
-    if live_uri == uri and live.get('source') == target:
+    if live_uri == uri and multiroom.matches(live.get('source'),target,multiroom.enabled(music.token_path.parent)):
         # Spotify still knows the paused context: resume it without a seek.
         music._api(path, 'PUT')
     else:
@@ -364,22 +387,74 @@ def command(config,private,payload):
     if not isinstance(payload,dict): raise ValueError('Expected JSON object')
     action=payload.get('action')
     scoped = payload.get('scoped') is True
+    grouped=multiroom.enabled()
+    if action in ('join','leave'):
+        if not grouped:raise ValueError('Raumfeld group control disabled')
+        desired=config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config))
+        if not desired or payload.get('expected_source')!=desired:raise ValueError('Raumfeld target changed')
+        source=payload.get('source')
+        if not isinstance(source,str) or not source:raise ValueError('Raumfeld source missing')
+        return raumfeld_live.start(Path(SETTINGS).parent,dock_key(config),bridge(config,private),source,desired,action)
+    if grouped and raumfeld_live.busy() and action not in ('release_dock','undock') and not (action=='dock' and payload.get('observe_only') is True):
+        raise ValueError('Raumfeld group change in progress')
+    if config.get('hardware')=='presto':
+        desired=config.get('presto_music_target','')
+        if not desired: raise ValueError('Presto playback target missing')
+        if action in ('dock','undock','release_dock','select_source'): raise ValueError('Presto has a fixed target')
+        if action=='volume':
+            value=payload.get('value')
+            if type(value) is not int or not 0<=value<=100 or payload.get('source')!=desired or (scoped and payload.get('expected_source')!=desired):
+                raise ValueError('Invalid volume or playback target')
+            music=bridge(config,private)
+            if config.get('provider')=='spotify_direct':
+                current=native_state()
+                if not multiroom.matches(current.get('source'),desired,grouped) or not current.get('can_volume') or not current.get('device_id'):
+                    raise ValueError('Playback control unavailable or room changed')
+                return music.command('volume',value,device_id=current['device_id'])
+            return music.command('volume',value,expected_source=desired)
+
+        if action in ('play','pause','next','previous'):
+            if payload.get('source')!=desired or (scoped and payload.get('expected_source')!=desired):
+                raise ValueError('Playback target changed')
+            music=bridge(config,private)
+            if config.get('provider')=='spotify_direct':
+                current=native_state()
+                if not multiroom.matches(current.get('source'),desired,grouped) or not current.get('device_id'):
+                    raise ValueError('Playback target changed')
+                return music.command(action,device_id=current['device_id'])
+            return music.command(action,expected_source=desired)
+        if action=='takeover':
+            current=bridge(config,private).state()
+            if multiroom.resolve(desired,current['sources'],current['source'],grouped) is None or not current['playing'] or multiroom.matches(current['source'],desired,grouped) or current['source']!=payload.get('source'):
+                raise ValueError('No transferable playback')
+            return bridge(config,private).command('select_source',desired)
+        if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
+            if not multiroom.matches(bridge(config,private).state().get('source'),desired,grouped): raise ValueError('Playback is in another room')
+        if action in ('play_playlist','play_media'):
+            payload=dict(payload,source=desired);payload.pop('dock_uid',None)
     if action == 'release_dock':
         return _release_nfc(config)
     if action == 'takeover':
         desired = _DOCK_TARGETS.get(dock_key(config))
         music = bridge(config, private)
         current = music.state()
-        if (not desired or desired not in current['sources'] or not current['playing']
-                or current['source'] == desired or current['source'] != payload.get('source')):
+        if (not desired or multiroom.resolve(desired,current['sources'],current['source'],grouped) is None or not current['playing']
+                or multiroom.matches(current['source'],desired,grouped) or current['source'] != payload.get('source')):
             raise ValueError('Keine übernehmbare Wiedergabe am gewählten Ziel')
         return music.command('select_source', desired)
     if scoped and action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
-        desired = _DOCK_TARGETS.get(dock_key(config)) or payload.get('expected_source')
+        desired = config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config)) or payload.get('expected_source')
         if desired:
-            current = bridge(config,private).state()
-            if current['source'] != desired:
+            music=bridge(config,private)
+            current = music.state()
+            if not multiroom.matches(current['source'],desired,grouped):
                 raise ValueError('Wiedergabe läuft an einem anderen Ziel')
+            if grouped and action in ('play','pause','toggle','previous','next') and current['source']!=desired:
+                actual_action=('pause' if current['playing'] else 'play') if action=='toggle' else action
+                if config.get('provider')=='spotify_direct':
+                    if not current.get('device_id'):raise ValueError('Playback target changed')
+                    return music.command(actual_action,device_id=current['device_id'])
+                return music.command(actual_action,expected_source=current['source'])
     if action == 'dock':
         if payload.get('retained') is True:
             if not config.get('nfc_retention_minutes',0): return _release_nfc(config)
@@ -439,12 +514,12 @@ def command(config,private,payload):
     if action in ('shuffle','repeat','volume'):
         music = bridge(config,private)
         current = native_state() if config.get('provider') == 'spotify_direct' else music.state()
-        if not current.get('can_'+action) or not current.get('source') or payload.get('source') != current['source']:
+        if not current.get('can_'+action) or not current.get('source') or not multiroom.matches(current['source'],payload.get('source'),grouped):
             raise ValueError('Playback control unavailable or room changed')
         if config.get('provider') == 'spotify_direct':
             if not current.get('device_id'): raise ValueError('Playback device unavailable')
             return music.command(action,payload.get('value'),device_id=current['device_id'])
-        return music.command(action,payload.get('value'))
+        return music.command(action,payload.get('value'),expected_source=current['source']) if grouped else music.command(action,payload.get('value'))
     if action not in ('play','pause','previous','next','select_source'):
         raise ValueError('Unsupported command')
     result = bridge(config,private).command(action,payload.get('value'))
@@ -459,7 +534,7 @@ def handle_get(handler, private):
     from curnt.services.tufty_app_status import check
     if check(Path(SETTINGS),handler.headers.get('Authorization'),'music'):
         return handler.send_json({'error':'app_not_configured'},409)
-    config=authenticated_config(handler.headers.get('Authorization'), settings())
+    config=authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
     if config is None:
         handler.send_json({'error':'unauthorized'},401); return
     trace = _diag_id(handler)
@@ -487,7 +562,7 @@ def handle_get(handler, private):
 
 
 def handle_post(handler, private):
-    config=authenticated_config(handler.headers.get('Authorization'), settings())
+    config=authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
     if config is None:
         handler.send_json({'error':'unauthorized'},401); return
     action = None
@@ -501,7 +576,7 @@ def handle_post(handler, private):
         if len(body)!=length: raise ValueError('Incomplete body')
         payload=json.loads(body)
         candidate = payload.get('action') if isinstance(payload, dict) else None
-        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock'):
+        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock', 'join', 'leave'):
             action = candidate
         DIAG.info('MUSIC_DIAG command_input id=%s action=%s tag_suffix=%r observe_only=%s retained=%s', trace, action, str(payload.get('uid'))[-4:] if action == 'dock' and isinstance(payload.get('uid'), str) else None, isinstance(payload,dict) and payload.get('observe_only') is True, isinstance(payload,dict) and payload.get('retained') is True)
         if action == 'dock':
@@ -546,7 +621,7 @@ def refresh_after_uncertain_command(config, action):
 
 
 def handle_playlists(handler, private):
-    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    config = authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
     if config is None:
         handler.send_json({'error':'unauthorized'}, 401)
         return
@@ -558,7 +633,7 @@ def handle_playlists(handler, private):
 
 
 def handle_sources(handler, private):
-    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    config = authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
     if config is None:
         handler.send_json({'error':'unauthorized'}, 401)
         return
@@ -588,7 +663,7 @@ def library_items(config, music, category, show=None):
 
 
 def handle_media(handler, private, query):
-    config = authenticated_config(handler.headers.get('Authorization'), settings())
+    config = authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
     if config is None:
         handler.send_json({'error':'unauthorized'}, 401)
         return

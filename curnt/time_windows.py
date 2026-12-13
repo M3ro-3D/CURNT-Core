@@ -90,5 +90,21 @@ def night_window_status(config: dict[str, Any] | None, now: datetime) -> NightWi
                              parse_hhmm(std_start,DEFAULT_NIGHT_START),parse_hhmm(std_end,DEFAULT_NIGHT_END))
 
 
+def recent_night_end(config: dict[str, Any], now: datetime, *, minutes: int = 10) -> datetime | None:
+    """Return the end of the actual completed night, not the next night's end."""
+    if night_window_status(config, now).active:
+        return None
+    display = dict(config.get("display", {}))
+    ended = [end for _, end, *_ in _night_slots(display, now)
+             if end <= now < end + timedelta(minutes=minutes)]
+    return max(ended) if ended else None
+
+
+def night_ends_today(config: dict[str, Any], now: datetime) -> bool:
+    """Whether today's schedule contains an actual night end."""
+    display = dict(config.get("display", {}))
+    return any(end.date() == now.date() for _, end, *_ in _night_slots(display, now))
+
+
 def night_mode_active(config: dict[str, Any] | None, now: datetime) -> bool:
     return night_window_status(config, now).active

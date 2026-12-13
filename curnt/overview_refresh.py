@@ -68,7 +68,7 @@ def overview_event_light_time_active(config: dict[str, Any], now: datetime) -> b
 def overview_event_light_active(
     config: dict[str, Any], states: Mapping[str, EntityState], now: datetime, *, night_active: bool = False
 ) -> bool:
-    """Return whether the Overview event entity currently owns white light.
+    """Return whether the shared HA event entity currently owns baseline light.
 
     Lighting follows the selected event entity's active ``on`` level, not the
     event-refresh cooldown. This keeps presence lighting responsive while E-Ink
@@ -76,9 +76,11 @@ def overview_event_light_active(
     an unconditional veto for this owner.
     """
     design = str(dict(config.get("display_design", {})).get("mode", "overview")).strip().lower()
-    if design != "overview":
+    if design not in {"overview", "curnt"}:
         return False
-    if night_active or not overview_event_enabled(config) or not overview_event_light_enabled(config):
+    # CURNT Mode is already change-driven; its light must not depend on
+    # the stored Overview refresh mode. Preserve the existing Overview rule.
+    if night_active or not overview_event_light_enabled(config) or (design == "overview" and not overview_event_enabled(config)):
         return False
     entity_id = overview_event_entity(config)
     entity = states.get(entity_id) if entity_id else None

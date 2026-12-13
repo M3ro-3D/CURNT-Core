@@ -22,6 +22,7 @@ ROOT_FILES = {
     "ha_light_state.json",
     "tufty_music.json",
     "spotify_direct_tokens.json",
+    "hue_ambient.json",
     "tufty_raumfeld_speakers.json",
     "tufty_ha_audio_speakers.json",
     "meshcoretastic_messages.sqlite3",
@@ -31,7 +32,7 @@ ROOT_FILES = {
 DIRECTORIES = {"modules", "displays", "archived_displays", "timer_sounds"}
 # Core never needs display artwork, hardware states, MeshCore or module directories.
 CORE_ROOT_FILES = {"config.toml", "web_auth.toml", "cluster.json", "node.json",
-                   "tufty_music.json", "spotify_direct_tokens.json", "tufty_raumfeld_speakers.json",
+                   "tufty_music.json", "spotify_direct_tokens.json", "hue_ambient.json", "tufty_raumfeld_speakers.json",
                    "tufty_ha_audio_speakers.json"}
 CORE_DIRECTORIES = {"timer_sounds"}
 

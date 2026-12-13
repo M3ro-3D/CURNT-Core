@@ -22,6 +22,8 @@ from curnt.web_setup_assets import EN_REPLACEMENTS
 # and missing UI copy here without permitting substring translation.
 EN_MESSAGES: dict[str, str] = dict(EN_REPLACEMENTS)
 EN_MESSAGES["Entwickler"] = "Developer"
+EN_MESSAGES["Name dieser CURNT-Instanz."] = "Name of this CURNT instance."
+EN_MESSAGES["Timer-Konfiguration gespeichert."] = "Timer configuration saved."
 EN_MESSAGES.update({
     "Wartungsmodus": "Maintenance mode",
     "Wartungsmodus aktivieren": "Enable maintenance mode",
@@ -2314,3 +2316,8 @@ EN_MESSAGES.update({'Aktion fehlgeschlagen: Ungültige oder abgelaufene Formular
 EN_MESSAGES.update({'Prüft den neuesten öffentlichen Core-Stable-Release. Für öffentliche Releases ist kein GitHub-Token erforderlich. Ein Update wird erst nach deiner Bestätigung installiert.': 'Checks the latest public Core stable release. Public releases do not require a GitHub token. Installation requires your confirmation.', 'Kein GitHub-Token (öffentlicher Zugriff)': 'No GitHub token (public access)', 'CURNT Core Edition · zentraler Master für Badgeware.': 'CURNT Core Edition · central master for Badgeware.', 'Sprache des Webinterfaces.': 'Web interface language.', 'Spotify ohne Home Assistant.': 'Spotify without Home Assistant.', 'Spotify ohne Home Assistant': 'Spotify without Home Assistant', 'Fertig': 'Done', 'Ungültige oder abgelaufene Formularsitzung.': 'Invalid or expired form session.', 'Datenquellen': 'Data sources', 'Neue Installation': 'New installation', 'Backup wiederherstellen': 'Restore backup', 'CURNT einrichten': 'Set up CURNT', 'Anmeldung': 'Sign in', 'Weiter': 'Next', 'GitHub-Zugang wurde entfernt.': 'GitHub token removed.', 'GitHub-Zugang wurde gespeichert. Der Token wird nicht wieder angezeigt.': 'GitHub token saved. It will not be displayed again.'})
 
 EN_MESSAGES.update({"Feste offizielle Updatequelle.": "Fixed official update source.", "Für öffentliche Core-Releases ist kein GitHub-Token erforderlich.": "Public Core releases do not require a GitHub token."})
+
+EN_MESSAGES.update({
+    "Home-Assistant-Ereignis": "Home Assistant event",
+    "Overview: Aktualisierung und Beleuchtung wie bisher bei gewähltem Ereignis-Refreshmodus. CURNT Mode: nur Beleuchtung, unabhängig vom Overview-Refreshmodus.": "Overview: refresh and lighting as before when an event refresh mode is selected. CURNT Mode: lighting only, independent of the Overview refresh mode.",
+})

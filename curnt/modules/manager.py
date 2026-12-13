@@ -7,7 +7,7 @@ from typing import Iterable, Mapping
 from curnt.modules.base import ModuleDefinition, ModuleSettings
 from curnt.modules.presentation import PresentationRequest
 
-DEFAULT_MODULE_ORDER = ("printer", "football", "spotify", "meshcoretastic", "public_transport", "weather")
+DEFAULT_MODULE_ORDER = ("printer", "football", "spotify", "public_transport", "weather")
 
 
 

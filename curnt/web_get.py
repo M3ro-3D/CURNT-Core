@@ -61,11 +61,21 @@ class WebGetMixin:
 
     def _do_GET(self) -> None:
         print_path = urllib.parse.urlparse(self.path).path
+        if print_path.startswith("/api/meshcore/"):
+            self.send_error(404); return
         if print_path.startswith('/api/tufty/timer/chime/'):
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_error(403); return
             from curnt.services.tufty_timer_audio import serve_chime
             serve_chime(self, CONFIG_PATH.parent / 'tufty_music.json'); return
+        if print_path in ('/api/tufty/update/check','/api/tufty/update/file'):
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+            from curnt.services.badgeware_update import handle
+            return handle(self, CONFIG_PATH.parent / 'tufty_music.json')
+        if print_path == '/api/tufty/presto/settings':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+            from curnt.services.presto_settings import handle
+            return handle(self,CONFIG_PATH.parent/'tufty_music.json',read_private())
         if print_path == '/api/tufty/power/state':
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_json({'error':'master_only'},403); return
@@ -111,7 +121,7 @@ class WebGetMixin:
         if media_url.path == '/api/tufty/music/cover':
             from curnt.services.tufty_cover import handle_cover
             params = urllib.parse.parse_qs(media_url.query)
-            if set(params) - {'size'} or params.get('size', ['small']) not in (['small'], ['full']):
+            if set(params) - {'size'} or params.get('size', ['small']) not in (['small'], ['full'], ['presto'], ['presto_full'], ['presto_large']):
                 self.send_json({'error':'invalid_cover_size'}, 400)
                 return
             handle_cover(self, read_private(), size=params.get('size', ['small'])[0])

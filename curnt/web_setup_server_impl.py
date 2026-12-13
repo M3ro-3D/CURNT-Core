@@ -84,7 +84,7 @@ class Handler(WebHTTPMixin, WebGetMixin, WebPostMixin, BaseHTTPRequestHandler):
             # Fall through to strict unknown-device handling; never use a Node's configuration.
         if active_page == "design":
             active_page = "display"
-        if active_page not in {"start", "display", "hardware", "buttons", "multi", "system", "device", "apps", "modules", "diagnostics", "developer"}:
+        if active_page not in {"start", "display", "hardware", "buttons", "multi", "system", "device", "apps", "modules", "diagnostics", "developer", "music"}:
             active_page = "start"
         try:
             selected, data = device_context(CONFIG_PATH, base_data, current_device_id)
@@ -102,7 +102,7 @@ class Handler(WebHTTPMixin, WebGetMixin, WebPostMixin, BaseHTTPRequestHandler):
             if not selected.local:
                 raise KeyError('Core unterstützt in diesem Teststand keine Display-Nodes.')
             active_page = {'device':'multi','diagnostics':'system','developer':'system'}.get(active_page,active_page)
-            if active_page not in {'start','multi','system'}:
+            if active_page not in {'start','multi','system','music'}:
                 active_page = 'start'
             if active_page in {'start','multi'}:
                 return render_page(message=message, data=data, username=session.username,
@@ -126,6 +126,22 @@ class Handler(WebHTTPMixin, WebGetMixin, WebPostMixin, BaseHTTPRequestHandler):
             message=message, data=data, csrf_token=session.csrf_token, username=session.username,
             active_page=active_page, current_device_id=current_device_id,
         )
+        if active_page == "music" and not is_core():
+            # Old bookmarks enter this device’s Spotify module, not a second output owner.
+            active_page = "modules"
+            common["active_page"] = active_page
+            legacy_music = True
+        else:
+            legacy_music = False
+        if active_page == "music":
+            if not selected.local or store.local_role() not in {"active", "standalone"}:
+                raise KeyError('Music configuration is master-only')
+            from curnt.web_hue import room_section,HUE_ROOM_CSS,HUE_ROOM_JS
+            from curnt.web_setup_view_impl import render_page as render_music_page
+            from curnt.web_loading import render_flash_message
+            states,_ = load_ha_entity_cache() if home_assistant_enabled(base_data) else ([],None)
+            language=str(base_data.get('local',{}).get('language','de'))
+            return render_music_page(**{**common,'message':''}, auxiliary_body=render_flash_message(message)+room_section(CONFIG_PATH.parent,session.csrf_token,language,ha_states=states),auxiliary_css=HUE_ROOM_CSS,auxiliary_script='<script>'+HUE_ROOM_JS+'</script>')
         if active_page == "system":
             return render_master_system_page(
                 data, session.username, session.csrf_token, message, current_device_id=current_device_id, session_id=self.session_id()
@@ -133,7 +149,7 @@ class Handler(WebHTTPMixin, WebGetMixin, WebPostMixin, BaseHTTPRequestHandler):
         initial_module = ""
         if active_page == "modules":
             query = urllib.parse.parse_qs(urllib.parse.urlparse(getattr(self, "path", "")).query)
-            initial_module = (query.get("edit_module") or [""])[0]
+            initial_module = "spotify" if legacy_music else (query.get("edit_module") or [""])[0]
         if active_page in {"hardware", "buttons", "multi", "system", "device", "start", "apps"}:
             page_ha_connected = None
             if active_page == "start" and store_for(CONFIG_PATH).local_role() not in {"satellite", "standby"}:

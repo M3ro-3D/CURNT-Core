@@ -8,6 +8,11 @@ from pathlib import Path
 from curnt.atomic_io import atomic_write_json
 from curnt.services.spotify_direct import authorized_client_id
 
+HARDWARE_TYPES = ("tufty", "presto")
+
+def hardware_type(item):
+    value = item.get("hardware", "tufty") if isinstance(item, dict) else "tufty"
+    return value if value in HARDWARE_TYPES else "tufty"
 
 def load(path):
     try:
@@ -30,17 +35,20 @@ def locked(path):
 def entries(doc):
     result = {}
     if isinstance(doc.get('token'), str) and len(doc['token']) >= 32:
-        result['legacy'] = {'name': 'Tufty (bestehend)', 'token': doc['token'], 'provider': doc.get('provider', 'home_assistant'), 'application': 'curnt_music'}
+        result['legacy'] = {'name': 'Tufty (bestehend)', 'token': doc['token'], 'provider': doc.get('provider', 'home_assistant'), 'application': 'curnt_music', 'hardware': 'tufty'}
     devices = doc.get('badgeware', {})
     if not isinstance(devices, dict):
         return result
     for key, item in devices.items():
         if key != 'legacy' and isinstance(item, dict) and isinstance(item.get('name'), str) and isinstance(item.get('token'), str) and len(item['token']) >= 32:
-            result[key] = item
+            entry = dict(item)
+            entry['hardware'] = hardware_type(item)
+            result[key] = entry
     return result
 
 
-def add(path, name, *, application=None):
+def add(path, name, *, application=None, hardware="tufty"):
+    hardware = hardware_type({"hardware": hardware})
     path = Path(path)
     name = name.strip()
     if not 1 <= len(name) <= 64 or any(ord(c) < 32 for c in name):
@@ -53,7 +61,7 @@ def add(path, name, *, application=None):
         if any(entry['name'].casefold() == name.casefold() for entry in entries(doc).values()):
             raise ValueError('Gerätename bereits vorhanden.')
         key = uuid.uuid4().hex
-        doc.setdefault('badgeware', {})[key] = {'name': name, 'application': application or '', 'provider': 'spotify_direct', 'token': secrets.token_urlsafe(32)}
+        doc.setdefault('badgeware', {})[key] = {'name': name, 'application': application or '', 'provider': 'spotify_direct', 'token': secrets.token_urlsafe(32), 'hardware': hardware}
         atomic_write_json(path, doc, mode=0o600)
     return key
 
@@ -173,14 +181,19 @@ def display_ambient_settings(doc, key):
             'display_brightness_min': minimum, 'display_brightness_max': maximum}
 
 DISPLAY_MODES = ("cover", "text", "full_cover")
+PRESTO_DISPLAY_MODES = DISPLAY_MODES + ("contour_large",)
+
+def supported_display_modes(item):
+    return PRESTO_DISPLAY_MODES if hardware_type(item)=="presto" else DISPLAY_MODES
 
 def display_mode(doc, key):
     target = doc if key == "legacy" else doc.get("badgeware", {}).get(key, {})
-    value = target.get("display_mode", "cover")
-    return value if value in DISPLAY_MODES else "cover"
+    default = "full_cover" if key != "legacy" and hardware_type(target) == "presto" else "cover"
+    value = target.get("display_mode", default)
+    return value if value in supported_display_modes(target) else default
 
 def configure_display(path, key, brightness, mode=None):
-    if mode is not None and mode not in DISPLAY_MODES:
+    if mode is not None and mode not in PRESTO_DISPLAY_MODES:
         raise ValueError("Ungültiger Displaymodus.")
     if type(brightness) is not int or not 5 <= brightness <= 100:
         raise ValueError('Ungültige Displayhelligkeit.')
@@ -189,6 +202,7 @@ def configure_display(path, key, brightness, mode=None):
         if item is None:
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
+        if mode is not None and mode not in supported_display_modes(item):raise ValueError('Ungültiger Displaymodus.')
         if mode is not None and item.get('application') != 'curnt_music':
             raise ValueError('Badgeware-Anwendung nicht eingerichtet.')
         target['display_brightness'] = brightness
@@ -198,12 +212,13 @@ def configure_display(path, key, brightness, mode=None):
 
 
 def configure_display_mode(path, key, mode):
-    if mode not in DISPLAY_MODES:
+    if mode not in PRESTO_DISPLAY_MODES:
         raise ValueError('Ungültiger Displaymodus.')
     with locked(path) as doc:
         item = entries(doc).get(key)
         if item is None or item.get('application') != 'curnt_music':
             raise ValueError('Badgeware-Anwendung nicht eingerichtet.')
+        if mode not in supported_display_modes(item):raise ValueError('Ungültiger Displaymodus.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
         target['display_mode'] = mode
         atomic_write_json(path, doc, mode=0o600)
@@ -257,6 +272,75 @@ def configure_media(path, key, categories, *, sorting=None, podcast=None):
         atomic_write_json(path, doc, mode=0o600)
 
 
+
+
+def fixed_room(doc, key):
+    target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
+    value = target.get('fixed_room', '')
+    return value.strip() if isinstance(value, str) else ''
+
+
+def resolved_fixed_room(doc, key):
+    registry = doc.get('room_control_rooms', {})
+    value = fixed_room(doc, key)
+    if value in registry: return value
+    matches = [rid for rid, room in registry.items() if value and room.get('name','').casefold() == value.casefold()]
+    if len(matches)==1: return matches[0]
+    if not value:
+        allowed=[rid for rid in entries(doc).get(key,{}).get('room_access',[]) if rid in registry]
+        if len(allowed)==1: return allowed[0]
+    return ''
+
+
+def presto_room_choices(doc,key):
+    item=entries(doc).get(key,{})
+    default=resolved_fixed_room(doc,key)
+    mapping=item.get('presto_room_targets',{})
+    if not isinstance(mapping,dict):mapping={}
+    registry=doc.get('room_control_rooms',{})
+    return {rid:{'id':rid,'name':room.get('name',''),'music_target':item.get('presto_music_target','') if rid==default else mapping[rid]}
+            for rid,room in registry.items() if rid==default or (rid in mapping and isinstance(mapping[rid],str))}
+
+
+def presto_idle_seconds(doc,key):
+    value=entries(doc).get(key,{}).get('presto_idle_seconds',180)
+    return value if type(value) is int and value in (0,60,120,180,300,600,900,1800) else 180
+
+
+def configure_presto_standby(path,key,seconds):
+    if type(seconds) is not int or seconds not in (0,60,120,180,300,600,900,1800): raise ValueError('Ungültiger Displaytimer')
+    with locked(path) as doc:
+        if hardware_type(entries(doc).get(key))!='presto': raise ValueError('Presto required')
+        doc['badgeware'][key]['presto_idle_seconds']=seconds
+        atomic_write_json(path,doc,mode=0o600)
+
+
+def configure_presto_room(path, key, room_id, music_target, room_targets=None):
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if not item or hardware_type(item) != 'presto': raise ValueError('Presto required')
+        if room_id and room_id not in doc.get('room_control_rooms', {}): raise ValueError('Unbekannter Raum')
+        if len(music_target)>256 or any(ord(c)<32 for c in music_target): raise ValueError('Ungültiges Musikziel')
+        target=doc['badgeware'][key]
+        if room_targets is not None:
+            if not isinstance(room_targets,dict) or any(r not in doc.get('room_control_rooms',{}) or not isinstance(t,str) or len(t)>256 or any(ord(c)<32 for c in t) for r,t in room_targets.items()):raise ValueError('Ungültige Raumfreigabe')
+            target['presto_room_targets']={r:t.strip() for r,t in room_targets.items()}
+        target.update(fixed_room=room_id, presto_music_target=music_target.strip())
+        atomic_write_json(path,doc,mode=0o600)
+
+
+def configure_fixed_room(path, key, room_name):
+    room_name = room_name.strip()
+    if len(room_name) > 64 or any(ord(c) < 32 for c in room_name):
+        raise ValueError('Ungültiger Raumname.')
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if item is None:
+            raise ValueError('Badgeware-Gerät nicht gefunden.')
+        target = doc if key == 'legacy' else doc['badgeware'][key]
+        target['fixed_room'] = room_name
+        atomic_write_json(path, doc, mode=0o600)
+
 def configure_provider(path, key, provider, entity_id, private):
     """Select a source per badge; no cross-device or module mutation."""
     import re
@@ -306,7 +390,7 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
         raise ValueError('Spotify zuerst unter System autorisieren.')
 
     if mode is not None:
-        if mode not in DISPLAY_MODES:
+        if mode not in PRESTO_DISPLAY_MODES:
             raise ValueError('Ungültiger Displaymodus.')
         if not isinstance(categories, list) or any(x not in CATEGORIES for x in categories):
             raise ValueError('Ungültige Medienkategorie.')
@@ -335,6 +419,7 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
         if item is None:
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
+        if mode is not None and mode not in supported_display_modes(item):raise ValueError('Ungültiger Displaymodus.')
         previous_sorts = media_sort(doc,key) if mode is not None else None
         target.update(provider=provider, application='curnt_music')
         if provider == 'home_assistant':

@@ -137,17 +137,43 @@ def _balanced_album_lines(canvas: Canvas, album: str, font, usable: int) -> list
     second=_ellipsize_to_width(canvas, " ".join(words[1:]), font, second_limit)
     return [first, second]
 
+def _title_lines(canvas: Canvas, text: str, font, usable: int) -> list[str]:
+    """Wrap at words first, splitting only tokens wider than the panel."""
+    lines = []
+    current = ""
+    for word in text.split():
+        candidate = (current + " " + word).strip()
+        if _text_width(canvas, candidate, font) <= usable:
+            current = candidate
+            continue
+        if current:
+            lines.append(current)
+            current = ""
+        for char in word:
+            if current and _text_width(canvas, current + char, font) > usable:
+                lines.append(current)
+                current = ""
+            current += char
+    if current:
+        lines.append(current)
+    return lines
+
+
 def _fit_title(canvas: Canvas, title: str) -> tuple[list[str], object, int]:
-    title=title.rstrip(".") + "."
-    usable=WIDTH-44
-    # CURNT-Fokus: zuerst umbrechen, erst danach die Sora-Schrift verkleinern.
-    for size in range(68, 39, -2):
-        font=canvas.fonts.semibold(size)
-        lines=_wrap_words(canvas,title,font,usable,3)
-        if lines:
-            return lines,font,size
-    font=canvas.fonts.semibold(38)
-    return (_wrap_words(canvas,title,font,usable,3) or [title[:22]+"…"]),font,38
+    title = title.rstrip(".") + "."
+    usable = WIDTH - 44
+    # Prefer full words at the existing font sizes; split long tokens only
+    # when necessary at the minimum size, before considering truncation.
+    for size in range(68, 37, -2):
+        font = canvas.fonts.semibold(size)
+        lines = _wrap_words(canvas, title, font, usable, 3)
+        if lines and all(_text_width(canvas, line, font) <= usable for line in lines):
+            if " ".join(lines) == " ".join(title.split()):
+                return lines, font, size
+    lines = _title_lines(canvas, title, font, usable)
+    if len(lines) > 3:
+        lines = lines[:2] + [_ellipsize_to_width(canvas, lines[2], font, usable)]
+    return lines, font, 38
 
 def render_curnt(canvas:Canvas,entity:EntityState,now:datetime,cover:Image.Image|None=None,release_year:str='na',service_label:str='Spotify')->None:
     """CURNT Spotify: final typographic reference, deliberately without cover/progress."""

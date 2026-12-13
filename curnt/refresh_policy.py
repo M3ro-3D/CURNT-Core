@@ -79,6 +79,11 @@ def configured_trigger_fingerprint(kind: str, triggers: Iterable[str], states: d
             out.append((key, semantic_fingerprint(kind, states, entities, display_design=display_design)))
     return tuple(out)
 
+def night_presentation_transition(previous: str | None, current: str) -> bool:
+    """Night entry/exit is a presentation event, not a module cadence."""
+    return previous is not None and (previous == "night") != (current == "night")
+
+
 @dataclass
 class RefreshGate:
     minimum_minutes: int = 5
@@ -90,7 +95,7 @@ class RefreshGate:
     def _next_boundary(self, now: datetime) -> datetime:
         return next_wall_slot_boundary(now, max(1, int(self.minimum_minutes)) * 60)
 
-    def decide(self, now: datetime, fingerprint: tuple) -> bool:
+    def decide(self, now: datetime, fingerprint: tuple, *, night_transition: bool = False) -> bool:
         """Return whether a new software frame should be rendered.
 
         Fingerprints remain a cheap timing hint, but are deliberately not the final
@@ -98,6 +103,13 @@ class RefreshGate:
         rendered so time-derived or previously untracked visible changes cannot be
         missed. EPaperDisplay performs the final pixel-for-pixel equality check.
         """
+        if night_transition:
+            # This is a new presentation, not a periodic content update.
+            self.last_render = now
+            self.last_fingerprint = fingerprint
+            self.pending = False
+            self.pending_until = None
+            return True
         changed = fingerprint != self.last_fingerprint
         if self.last_render is None:
             if not self.pending:
@@ -110,6 +122,12 @@ class RefreshGate:
             # Safety against incomplete semantic fingerprints: calculate one frame
             # on every regular boundary. Pixel-identical frames never touch hardware.
             self.pending_until = self._next_boundary(self.last_render)
+            if self.pending_until <= self.last_render:
+                # A frame at an exact slot boundary has already consumed it.
+                self.pending_until = datetime.fromtimestamp(
+                    self.last_render.timestamp() + max(1, int(self.minimum_minutes)) * 60,
+                    tz=self.last_render.tzinfo,
+                )
             self.pending = True
 
         if self.pending_until is not None and now < self.pending_until:

@@ -76,6 +76,8 @@ def _run_local_hardware_test(action: str, *, timeout: float = 25.0) -> dict:
 
 
 def handle_system_post(self, form, session) -> None:
+    if self.path.startswith("/meshcore/"):
+        self.send_error(404); return
     if self.path in {"/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/meshcore/options", "/meshcore/send-options", "/meshcore/channel/add", "/meshcore/channel/remove", "/meshcore/chat/delete", "/meshcore/contacts/refresh", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove"}:
         store = store_for(CONFIG_PATH)
         if store.local_role() not in {"active", "standalone"}:

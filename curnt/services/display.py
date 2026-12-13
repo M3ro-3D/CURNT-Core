@@ -4,7 +4,7 @@ import importlib
 import logging
 import time
 from typing import Literal
-from PIL import Image
+from PIL import Image, ImageChops
 
 LOG = logging.getLogger(__name__)
 RefreshMode = Literal["full", "fast", "partial", "auto"]
@@ -143,6 +143,14 @@ class EPaperDisplay:
         if signature == self._last_frame_signature:
             LOG.info("Display unverändert; Hardware-Refresh übersprungen")
             return False
+        previous = self._last_frame_signature
+        if previous is not None and previous[0] == image.size:
+            old = Image.frombytes("1", previous[0], previous[1])
+            delta = ImageChops.logical_xor(old, image)
+            pixels = sum(byte.bit_count() for byte in delta.tobytes())
+            LOG.info("E-Paper-Bildänderung: pixel=%d bbox=%s", pixels, delta.getbbox())
+        else:
+            LOG.info("E-Paper-Bildänderung: keine bestätigte Vergleichsfläche (Start/Reset)")
         self._create()
         started = time.monotonic()
         LOG.info(

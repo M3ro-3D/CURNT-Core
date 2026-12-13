@@ -121,7 +121,7 @@ class WebHTTPMixin:
         elif return_page == "module_builder":
             path = "/modules"
         else:
-            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer"}
+            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music"}
             if return_page not in allowed:
                 return_page = "start"
             path = "/?" + urllib.parse.urlencode({"page": return_page})

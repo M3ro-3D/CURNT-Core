@@ -92,7 +92,11 @@ class MusicBridge:
         return str((self._entity().attributes or {}).get('entity_picture') or '')
 
     def confirm_source(self, source):
+        from curnt.services import raumfeld_multiroom as multiroom
         current = self.state()
+        if multiroom.enabled():
+            if multiroom.matches(current['source'],source,True):return
+            source=multiroom.resolve(source,current['sources'],current['source'],True)
         if source not in current['sources']:
             raise ValueError('Playback target unavailable')
         if current['source'] == source:
@@ -113,15 +117,21 @@ class MusicBridge:
             return self.play_media(media_id,media_type)
 
     @serialized
-    def command(self, action: str, value: str | None = None) -> dict:
+    def command(self, action: str, value: str | None = None, *, expected_source=None) -> dict:
         if action not in SERVICES:
             raise ValueError("Unsupported music command")
         entity = self._entity()
         attrs = entity.attributes or {}
+        from curnt.services import raumfeld_multiroom as multiroom
+        if expected_source is not None and not multiroom.matches(attrs.get("source"),expected_source,multiroom.enabled()):
+            raise ValueError("Playback target changed")
+        if action == "volume" and expected_source is not None and not (type(attrs.get("volume_level")) in (int,float) and 0 <= attrs["volume_level"] <= 1):
+            raise ValueError("Volume unavailable")
         if not int(attrs.get("supported_features") or 0) & FEATURES[action]:
             raise ValueError("Action not advertised by Home Assistant")
         data = {"entity_id": self.entity_id}
         if action == "select_source":
+            if multiroom.enabled():value=multiroom.resolve(value,attrs.get("source_list") or [],attrs.get("source"),True)
             if not isinstance(value, str) or value not in (attrs.get("source_list") or []):
                 raise ValueError("Source not advertised by Home Assistant")
             data["source"] = value

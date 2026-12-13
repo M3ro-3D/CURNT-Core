@@ -27,7 +27,7 @@ from curnt.screens import day, evening, morning, night, notification, spotify, w
 from curnt.screens.overview_notification import draw_overview_notification, draw_curnt_notification_overlay
 
 
-from curnt.time_windows import DEFAULT_NIGHT_END
+from curnt.time_windows import night_window_status
 @dataclass(frozen=True)
 class RenderServices:
     spotify_cover: Callable[[EntityState], Image.Image | None] | None = None
@@ -128,7 +128,7 @@ def _render_context_for_display(
     if design not in {"overview", "curnt"}:
         design = "overview"
 
-    content_ids = ("weather", "public_transport", "football", "printer", "spotify", "meshcoretastic")
+    content_ids = ("weather", "public_transport", "football", "printer", "spotify")
     eligibility: dict[str, bool] = {}
     for module_id in content_ids:
         output_channel = "curnt" if design == "curnt" else "overview"
@@ -180,14 +180,8 @@ def _render_context_for_display(
         weather_hourly_forecast=tuple(services.weather_hourly_forecast or ()),
         active_override=str(services.active_override or ""),
         runtime_data=data,
-        meshcore_overview_lines=tuple(
-            getattr(module_definition("meshcoretastic"), "overview_lines")(data, now)
-            if callable(getattr(module_definition("meshcoretastic"), "overview_lines", None)) else ()
-        ),
-        meshcore_overview_entries=tuple(
-            getattr(module_definition("meshcoretastic"), "overview_entries")(data, now)
-            if callable(getattr(module_definition("meshcoretastic"), "overview_entries", None)) else ()
-        ),
+        meshcore_overview_lines=(),
+        meshcore_overview_entries=(),
         touch_sides=touch_sides,
         payloads=(evaluation.payloads if evaluation is not None else FramePayloadCache()),
     )
@@ -556,30 +550,8 @@ def render_content(
             raise ValueError("notification renderer requires current_notification")
         if design == "curnt" and current_notification.key.startswith("printer-"):
             curnt_mode.render_printer_finished(canvas)
-        elif design == "curnt" and current_notification.module_id == "meshcoretastic" and current_notification.key.startswith("meshcore-curnt:"):
-            mesh_cfg = dict(dict(data.get("modules", {})).get("meshcoretastic", {}))
-            screen = str(mesh_cfg.get("curnt_default_screen", "art")).strip().lower()
-            if screen in {"channel", "mixed"} and str(current_notification.title).startswith("#"):
-                from pathlib import Path as _Path
-                from curnt.modules.meshcoretastic.store import MeshMessageStore as _MeshMessageStore
-                private=data.get("_private_dir"); all_messages=[]
-                if private:
-                    definition=module_definition("meshcoretastic")
-                    all_messages=[m for m in _MeshMessageStore(_Path(str(private))).load() if definition._matching(m,mesh_cfg) and m.type=="channel"]
-                event_id=str(current_notification.key).split(":",1)[1] if ":" in str(current_notification.key) else ""
-                event=next((m for m in all_messages if str(m.message_id)==event_id),None)
-                if screen=="channel" and event is not None:
-                    pool=[m for m in all_messages if str(m.channel_id)==str(event.channel_id)]
-                    heading="#"+str(event.channel_name or event.channel_id).lstrip("#")
-                else:
-                    pool=all_messages; heading="Channels"
-                curnt_mode.render_meshcore_channel_history(canvas,pool,heading=heading,max_messages=6)
-            else:
-                curnt_mode.render_meshcore_message(
-                    canvas, current_notification.title, current_notification.body, current_notification.created,
-                    touch_sides=context.touch_sides,
-                    acknowledge=(bool(mesh_cfg.get("message_ack_enabled", False))),
-                )
+        elif current_notification.module_id == "meshcoretastic":
+            canvas.centered_text("MeshCore unavailable", size=32, bold=True, spacing=10, max_lines=2)
         else:
             notification.render(canvas, current_notification, now)
         return
@@ -615,7 +587,11 @@ def render_content(
     if kind == "spotify":
         entity = states.get(str(entities.get("spotify_entity", "")))
         if entity is not None:
-            cover, year = _spotify_assets(entity, services)
+            if design == "curnt":
+                cover = None
+                year = services.spotify_release_year(entity) if services.spotify_release_year else "na"
+            else:
+                cover, year = _spotify_assets(entity, services)
             renderer = spotify.render_curnt if design == "curnt" else spotify.render
             renderer(canvas, entity, now, cover, year, _spotify_service_label(data))
             if design == "curnt":
@@ -701,45 +677,14 @@ def render_content(
         night.render(
             canvas,
             now,
-            next_update=str(display.get("night_end", DEFAULT_NIGHT_END)),
+            next_update=night_window_status(data, now).end_text,
             text=str(display.get("night_text", "Ich schlafe.")),
             design=design,
         )
         return
 
-    if design == "curnt" and kind == "meshcoretastic":
-        from pathlib import Path as _Path
-        from curnt.modules.meshcoretastic.store import MeshMessageStore as _MeshMessageStore
-        mesh_cfg = dict(dict(data.get("modules", {})).get("meshcoretastic", {}))
-        private = data.get("_private_dir")
-        messages = []
-        if private:
-            definition = module_definition("meshcoretastic")
-            messages = [m for m in _MeshMessageStore(_Path(str(private))).load() if definition._matching(m, mesh_cfg)]
-        default_screen = str(mesh_cfg.get("curnt_default_screen", "art" if str(mesh_cfg.get("curnt_display_style", "art")).lower() == "art" else "latest")).strip().lower()
-        if default_screen in {"channel", "mixed"}:
-            channel_messages=[m for m in messages if m.type=="channel"]
-            if channel_messages:
-                if default_screen=="channel":
-                    newest=channel_messages[-1]
-                    pool=[m for m in channel_messages if str(m.channel_id)==str(newest.channel_id)]
-                    heading="#"+str(newest.channel_name or newest.channel_id).lstrip("#")
-                else:
-                    pool=channel_messages; heading="Channels"
-                curnt_mode.render_meshcore_channel_history(canvas,pool,heading=heading,max_messages=6)
-            else:
-                canvas.centered_text("Keine Channel-Nachrichten", size=32, bold=True, spacing=10, max_lines=2)
-        elif default_screen == "latest" and messages:
-            msg = messages[-1]
-            source = ("#" + str(msg.channel_name or msg.channel_id).lstrip("#")) if msg.type == "channel" else (msg.sender or "Direkt")
-            curnt_mode.render_meshcore_message(canvas, source, str(msg.text or ""), msg.received_at or msg.timestamp, touch_sides=context.touch_sides, acknowledge=False)
-        elif default_screen == "latest":
-            canvas.centered_text("Keine Nachrichten", size=34, bold=True, spacing=10, max_lines=2)
-        else:
-            count=max(5, min(100, int(mesh_cfg.get("art_message_count", 25) or 25)))
-            pool=messages[-count:]
-            curnt_mode.render_meshcore_art(canvas, pool, seed_text="|".join(str(m.message_id) for m in pool))
-        _draw_curnt_overlay_if_present(canvas, curnt_overlay_notification)
+    if kind == "meshcoretastic":
+        canvas.centered_text("MeshCore unavailable", size=32, bold=True, spacing=10, max_lines=2)
         return
 
     if design == "curnt":

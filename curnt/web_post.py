@@ -17,6 +17,8 @@ read_private = _ws.read_private
 setup_complete = _ws.setup_complete
 urllib = _ws.urllib
 
+HUE_PATHS = {'/system/hue/pair','/system/hue/refresh','/system/hue/disconnect','/system/hue/room','/music/hue/room','/modules/hue'}
+
 PUBLIC_PATHS = {"/setup-restore", "/setup", "/setup-account", "/login"}
 CLUSTER_PATHS = {
     "/satellite/system-save", "/multi/pairing-window", "/multi/configure-standby",
@@ -34,6 +36,7 @@ SYSTEM_PATHS = {
     "/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/meshcore/options", "/meshcore/send-options", "/meshcore/channel/add", "/meshcore/channel/remove", "/meshcore/chat/delete", "/meshcore/contacts/refresh", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove",
 }
 JSON_POST_PATHS = {
+    "/modules/hue",
     "/multi/badgeware/token", "/multi/badgeware/ha-areas",
     "/preview/render", "/quick-language", "/modules/toggle", "/multi/pair", "/multi/retry", "/lighting/control",
     "/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove",
@@ -99,7 +102,7 @@ class WebPostMixin:
             request_url = urllib.parse.urlparse(self.path)
             self._curnt_request_query = urllib.parse.parse_qs(request_url.query)
             self.path = request_url.path
-            if self.path in ("/multi/esp-firmware-upload", "/multi/badgeware/timer-audio-upload"):
+            if self.path in ("/multi/esp-firmware-upload", "/multi/badgeware/timer-audio-upload", "/multi/badgeware/update-upload"):
                 form, self._curnt_upload_files = self.multipart_form()
             else:
                 form = self.form()
@@ -122,8 +125,8 @@ class WebPostMixin:
             self.require_csrf(form, session)
             from curnt.edition import is_core
             if is_core():
-                allowed = {'/system/prusalink','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
-                if self.path not in allowed:
+                allowed = {'/system/raumfeld-multiroom','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                if self.path not in allowed | HUE_PATHS:
                     self.send_error(404)
                     return
                 if self.path == '/save':
@@ -131,6 +134,21 @@ class WebPostMixin:
                     if not set(parse_scopes(_first(form, 'save_scope', ''))).issubset({'system','device'}):
                         self.send_error(403)
                         return
+
+            if self.path == '/system/raumfeld-multiroom':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services import raumfeld_multiroom as multiroom
+                multiroom.save(CONFIG_PATH.parent,_first(form,'enabled','')=='1')
+                self.send_html(self.current_page('Raumfeld Multiroom gespeichert.',active_page='system'));return
+
+            if self.path in HUE_PATHS:
+                if self.path=='/modules/hue' and is_core():
+                    self.send_error(404); return
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403); return
+                from curnt.web_hue import handle
+                handle(self,CONFIG_PATH.parent,form); return
 
             if self.path == '/multi/badgeware/timer-audio-upload':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
@@ -168,6 +186,23 @@ class WebPostMixin:
                 from curnt.services.tufty_print_api import configure
                 configure(CONFIG_PATH.parent / "tufty_music.json", None, form)
                 self.action_redirect("PrusaLink gespeichert.", page="system"); return
+            if self.path == '/multi/badgeware/update-upload':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+                from curnt.services import badgeware_update
+                key=_first(form,'badgeware_id','')
+                self._curnt_return_device='badgeware-'+key
+                self._curnt_return_page='device'
+                _,contents=(getattr(self,'_curnt_upload_files',{}).get('presto_package') or ('',b''))
+                version=badgeware_update.upload(CONFIG_PATH.parent/'tufty_music.json',key,contents)
+                self.action_redirect('Presto-Paket bereit: '+version,page='device',device='badgeware-'+key); return
+            if self.path == '/multi/badgeware/update':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+                from curnt.services import badgeware_update
+                key=_first(form,'badgeware_id','')
+                action={'cancel':badgeware_update.cancel,'bundled':badgeware_update.use_bundled,'queue':badgeware_update.queue}.get(_first(form,'update_action',''))
+                if action is None: raise ValueError('Ungültiger Update-Auftrag')
+                action(CONFIG_PATH.parent/'tufty_music.json',key)
+                self.action_redirect('Update-Auftrag gespeichert.',page='device',device='badgeware-'+key); return
             if self.path in {"/multi/badgeware/add", "/multi/badgeware/remove", "/multi/badgeware/token", "/multi/badgeware/app-package", "/multi/badgeware/application", "/multi/badgeware/device"}:
                 from curnt.services import badgeware
                 store = store_for(CONFIG_PATH)
@@ -188,16 +223,26 @@ class WebPostMixin:
                     from curnt.services.tufty_download import archive_for_device
                     self._curnt_return_page = "device"
                     self._curnt_return_device = "badgeware-" + key
+                    item = badgeware.entries(badgeware.load(path)).get(key,{})
+                    if badgeware.hardware_type(item)=="presto":
+                        from curnt.services.presto_download import archive_for_device as presto_archive
+                        self.send_zip(presto_archive(path,key), "CURNT-Presto-0.7.7rc22-Test.zip")
+                        return
                     archive = archive_for_device(path, key)
                     self.send_zip(archive, "CURNT-Tufty-Apps.zip")
                     return
                 elif self.path.endswith("/add"):
-                    key = badgeware.add(path, _first(form, "badgeware_name", ""))
-                    self.action_redirect("Badgeware-Gerät hinzugefügt.", page="device", device="badgeware-" + key)
+                    hardware = _first(form, "badgeware_hardware", "tufty")
+                    key = badgeware.add(path, _first(form, "badgeware_name", ""), hardware=hardware)
+                    self.action_redirect(("Presto hinzugefügt." if hardware == "presto" else "Tufty hinzugefügt."), page="device", device="badgeware-" + key)
                 elif self.path.endswith("/device"):
                     self._curnt_return_page = "device"
                     self._curnt_return_device = "badgeware-" + key
-                    if "device_visual_settings" in form:
+                    if "presto_standby_settings" in form:
+                        badgeware.configure_presto_standby(path,key,int(_first(form,'presto_idle_seconds','')))
+                    elif "presto_room_settings" in form:
+                        badgeware.configure_presto_room(path,key,_first(form,'fixed_room',''),_first(form,'presto_music_target',''), {rid:_first(form,'presto_target_'+rid,'') for rid in form.get('presto_room_access',[])} if 'presto_room_choices_present' in form else None)
+                    elif "device_visual_settings" in form:
                         sleep_minutes = None
                         if "deep_sleep_settings" in form:
                             sleep_minutes = 0
@@ -265,6 +310,8 @@ class WebPostMixin:
                             remove=_first(form,'dock_remove_action',cfg.get('dock_remove_action','continue')) if 'dock_mappings' in form else None,
                             docks=docks if 'dock_mappings' in form else None,
                         )
+                        if 'fixed_room' in form:
+                            badgeware.configure_fixed_room(path, key, _first(form, 'fixed_room', ''))
                     elif "music_provider_settings" in form:
                         badgeware.configure_provider(path,key,_first(form,"music_provider",""),_first(form,"music_entity",""),read_private())
                     elif "media_settings" in form:

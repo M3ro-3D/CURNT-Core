@@ -32,6 +32,10 @@ def apply_lighting_command(lighting: object, data: Mapping[str, Any]) -> object:
         raise ValueError(f"Unbekanntes Lichtkommando: {command}")
 
     if command == "off":
+        fade = max(0.0, min(5.0, float(data.get("fade_seconds", 0) or 0)))
+        transition = getattr(lighting, "begin_presentation_transition", None)
+        if fade and callable(transition):
+            transition(fade)
         lighting.off()
         return None
 
@@ -124,6 +128,8 @@ def apply_lighting_command(lighting: object, data: Mapping[str, Any]) -> object:
             brightness_steps=tuple(data.get("brightness_steps", [25, 50, 75, 100])),
             fade_in_seconds=float(data.get("fade_in_seconds", 0) or 0),
             fade_out_seconds=float(data.get("fade_out_seconds", 0) or 0),
+            crossfade_seconds=float(data.get("crossfade_seconds", 0) or 0),
+            ambient_drift=data.get("ambient_drift") is True,
             key=str(data.get("timeline_key", "")),
         )
         return None

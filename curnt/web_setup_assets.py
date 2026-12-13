@@ -128,6 +128,10 @@ EN_REPLACEMENTS.update({
     "Wähle den passenden erkannten Drucker; die zugehörigen Entitäten werden automatisch zugeordnet.":"Select the matching detected printer; its entities are mapped automatically.",
     "Passende media_player-Entitäten werden automatisch erkannt. Bei mehreren Treffern wählst du den gewünschten Player.":"Matching media_player entities are detected automatically. If there are multiple matches, select the player you want.",
     "Wiedergabequelle für diesen CURNT":"Playback source for this CURNT",
+    "Ein":"On",
+    "Aus":"Off",
+    "Sanfte Cover-Farbbewegung":"Gentle cover colour motion",
+    "Langsame, dezente Bewegung der Coverfarben im CURNT-Modus. Der weiße Fortschritt bleibt unverändert.":"Slow, subtle cover colour motion in CURNT mode. The white progress indicator stays unchanged.",
     "Bei direktem Spotify wird die Zielquelle dynamisch aus source_list geladen. Music Assistant verwendet den gewählten Player selbst als Ziel.":"With direct Spotify, the target source is loaded dynamically from source_list. Music Assistant uses the selected player itself as the target.",
     "Aktualisierungsintervall in Sekunden":"Refresh interval in seconds",
     "Unterstützte Stadt":"Supported city",
@@ -217,7 +221,6 @@ MODULES = [
     ("warnings", "Warnungen", "Zeigt amtliche Warnungen aus der NINA-Integration."),
     ("printer", "3D-Drucker", "Zeigt Druckstatus und Fertigmeldungen einer Prusa-Integration."),
     ("spotify", "Musik", "Zeigt Now-Playing-Daten aus Spotify oder Music Assistant."),
-    ("meshcoretastic", "MeshCoreTastic", "Ruft MeshCore-Nachrichten kurzzeitig per Bluetooth ab und zeigt sie auf CURNT."),
 ]
 
 REFRESH_TRIGGER_LABELS = {

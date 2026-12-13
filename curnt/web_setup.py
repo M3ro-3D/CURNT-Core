@@ -720,6 +720,20 @@ def create_configuration(
                 lines.append(f"refresh_minutes = {refresh_minutes}")
             lines.append(f"refresh_triggers = {trigger_toml}")
 
+    # Suspended modules must survive unrelated full-form saves unchanged.
+    dormant_mesh = old_modules.get("meshcoretastic")
+    if isinstance(dormant_mesh, dict):
+        def dormant_value(value):
+            if isinstance(value, bool): return str(value).lower()
+            if isinstance(value, str): return json.dumps(value, ensure_ascii=False)
+            if isinstance(value, (int, float)): return str(value)
+            if isinstance(value, (list, tuple)): return "[" + ", ".join(dormant_value(v) for v in value) + "]"
+            if isinstance(value, dict): return "{ " + ", ".join(quote(str(k)) + " = " + dormant_value(v) for k, v in value.items()) + " }"
+            if hasattr(value, "isoformat"): return value.isoformat()
+            raise ValueError("Unsupported dormant MeshCore setting")
+        lines += ["", "[modules.meshcoretastic]"]
+        lines.extend(quote(str(k)) + " = " + dormant_value(v) for k, v in dormant_mesh.items())
+
     schedule_old = view_schedule_from_config(old)
     weekday_morning_start = _first(form, "weekday_morning_start", schedule_old["weekday_morning_start"])
     weekday_morning_end = _first(form, "weekday_morning_end", schedule_old["weekday_morning_end"])
@@ -796,6 +810,8 @@ def create_configuration(
             ha_music_entity = str(dict(old.get("spotify", {})).get("ha_entity", ""))
         music_entity = DIRECT_ENTITY_ID if music_provider == "spotify_direct" else ha_music_entity
         lines += ["", "[spotify]", f"provider = {quote(music_provider)}", f"entity = {quote(music_entity)}", f"source = {quote(music_source)}"]
+        drift = checked(_first(form, "spotify_ambient_drift", "on" if dict(old.get("spotify", {})).get("ambient_drift") is True else ""))
+        lines.append(f"ambient_drift = {str(drift).lower()}")
         if ha_music_entity:
             lines.append(f"ha_entity = {quote(ha_music_entity)}")
 

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="480" height="480">
+<title>CURNT — Sora Medium C, diagonal corner frame</title>
+<desc>Smoothed glyph outline extracted from the CURNT Tufty 0.7.7rc6 Sora Medium AF asset. Frame corners: TL and BR round; TR and BL square.</desc>
+<g fill="none" stroke-width="3.8" stroke-linecap="butt" stroke-linejoin="miter">
+<path stroke="#1ED760" d="M13.565 13.565 A19 19 0 0 1 27 8 H92"/>
+<path stroke="#3498DB" d="M92 8 V73 A19 19 0 0 1 86.435 86.435"/>
+<path stroke="#F77721" d="M86.435 86.435 A19 19 0 0 1 73 92 H8"/>
+<path stroke="#D13F4F" d="M8 92 V27 A19 19 0 0 1 13.565 13.565"/>
+</g>
+<path fill="#F5F5F5" d="M 74.8961,57.3636 C 74.5062,71.1376 58.6464,79.5270 45.9918,76.9112 C 33.2351,74.2743 23.7353,60.4540 24.7368,47.5520 C 25.7148,34.9539 36.7052,23.2315 49.4751,22.4862 C 60.8983,21.8195 73.7454,29.9369 74.1948,41.9351 L 65.7792,42.6364 C 65.0965,33.6865 55.9586,29.2824 48.2956,30.7703 C 40.1502,32.3518 33.6710,40.5902 33.3391,49.0282 C 32.9967,57.7333 39.1968,66.6506 47.5011,68.7808 C 55.4034,70.8078 65.2112,66.6888 66.4807,57.3635 Z"/>
+</svg>

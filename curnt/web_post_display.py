@@ -130,6 +130,8 @@ def handle_display_post(self, form, session) -> None:
             raise ValueError("Das Zusatzmodul ist nicht installiert.")
         if not registry.uninstall(module_id):
             raise ValueError("Das Zusatzmodul konnte nicht gelöscht werden.")
+        from curnt.services.hue_modules import remove_output
+        remove_output(CONFIG_PATH.parent,module=module_id)
         base_data = read_private()
         selected, display_data = device_context(CONFIG_PATH, base_data, current_device_id)
         replace_module_config(display_data, module_id, None)

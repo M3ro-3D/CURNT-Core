@@ -1,4 +1,4 @@
-# CURNT Tufty HUB — 0.7.6
+# CURNT Tufty HUB — 0.7.7
 
 Requires Pimoroni Badgeware 3.1.1. On the master, add a separate device for each Tufty, enable/configure apps and download `curnt_shared_config.py` from its Device page. Double-press RESET while connected via USB, extract this ZIP to the drive root and copy the device-specific config. Preserve existing `secrets.py`. When updating from 0.7.2 or earlier, download a new `curnt_shared_config.py` containing SERVER_URL (https://MASTER:8443), TLS_CA_DER_B64 and API_TOKEN from the trusted master. Set the device RTC correctly if needed. No HTTP fallback. Certificate validation was confirmed on Badgeware 3.1.1 in the rc3 hardware test. The ZIP's blank template is not your device configuration. Eject safely and launch CURNT HUB for the complete four-app cycle, or launch individual apps. HOME or A+C held together for 1.5 seconds switches apps in the Hub. Normal long presses take 2 seconds. A new Tufty starts in English until it receives the master web interface language (English/German) with an existing state response. The last valid setting is saved in `/curnt_language.dat` (and a recoverable `.tmp` during writes) and survives loss of Wi-Fi, app switches, reboots and normal app updates. Preserve these files if present. Old LANGUAGE entries are ignored; no configuration download is needed for this change.
 
@@ -26,3 +26,16 @@ curnt_power_boot.resume()
 The package does not overwrite your launcher. Without this optional hook, normal Badgeware boot behavior applies. A Hub launched after a button wake can also restore its previous view. Preserve `curnt_language.dat`, your device configuration, and `secrets.py`.
 
 Developer-only music tracing is off in stable builds. For targeted diagnosis, use the existing diagnostic candidate or explicitly enable `_MUSIC_DIAG` in Music Remote and `CURNT_MUSIC_DIAG=1` in the master web service environment. The intermittent delayed acknowledgement/status issue has not been conclusively isolated.
+
+## Tufty application OTA (experimental)
+
+Install the generated ZIP by USB once. Back up your existing `main.py` first. In the actual Badgeware startup script, before any CURNT launcher or deep-sleep resume hook, add:
+
+```python
+import sys
+if '/system' not in sys.path: sys.path.append('/system')
+import curnt_tufty_ota
+curnt_tufty_ota.boot()
+```
+
+Keep all your existing launcher code. This hook is required for recovery after a reset during installation. Do not copy a replacement `main.py`. The updater is a separate launcher app, not an additional Hub view. If the hook did not run, OTA is refused. Plug Tufty into USB power (normal boot, not mass storage), queue the bundled update under the Tufty Device page, open CURNT UPDATE in the firmware launcher and press B. The active timer must be idle. After installation, the Tufty reboots. Reopen the updater to report the result if Wi-Fi was lost at the end. Application files are downloaded in 16 KiB blocks, verified against SHA-256, staged and committed with backups. No firmware, launcher, TLS bootstrap, Wi-Fi secrets, pairing config or local state is changed. Disabled app folders are not removed. Only the enabled applications and shared CURNT files are offered. The early boot hook rolls back interrupted commits; it does not yet test application runtime health. Bootstrap 2 must be copied once by USB if not already installed (including upgrades from rc32 or rc33). Only the tested bw-1.29.0-gc build of 2026-09-23 is accepted. Temporary write access, restoration of read-only mode and the first complete OTA update were verified on hardware in rc34. Power-loss recovery remains unverified on hardware.

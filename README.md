@@ -1,6 +1,6 @@
 # CURNT. — Core Edition
 
-A self-hosted control center for the Pimoroni Tufty 2350. Control music, your smart home, 3D printers and timers from a small physical remote with five front buttons. Use one Tufty or several, portable or permanently mounted.
+A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Control music, your smart home, 3D printers and timers from a five-button Tufty remote or a stationary Presto touchscreen. Use one remote or several.
 
 > **Trusted local network only.** CURNT uses a local HTTP web interface and a separate verified HTTPS device API. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
 
@@ -8,6 +8,16 @@ A self-hosted control center for the Pimoroni Tufty 2350. Control music, your sm
 
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
+
+## What's new in 0.7.7
+
+- **Presto support:** touchscreen control of all four apps, orbital home menu and Full-Cover music layout by default.
+- **Wireless Tufty app updates (experimental):** update over Wi-Fi after a one-time USB bootstrap.
+- **Raumfeld Multiroom (experimental):** join or leave active playback groups from Music Remote.
+- **Hue Room Ambient:** optional album-cover colours on compatible Hue lights.
+- **Refined interfaces:** improved layouts, icons, typography and feedback.
+
+See the [release notes](PATCHNOTES_0.7.7.md) for compatibility and current limitations, [Installation](INSTALLATION.md) for upgrade instructions, or [GitHub Releases](https://github.com/M3ro-3D/CURNT-Core/releases) for earlier versions. Existing device-specific HTTPS configurations and saved player layouts are retained.
 
 ## The Story Behind CURNT.
 
@@ -21,7 +31,7 @@ If you're interested in the ideas, design decisions and personal motivations beh
 
 | Application | Features |
 | --- | --- |
-| **Music Remote** | Browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; three cover layouts; select playback rooms and optionally take over active playback from another room. |
+| **Music Remote** | Browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; multiple music layouts; select playback rooms and optionally take over active playback from another room. |
 | **Room Control** | Control Home Assistant devices and scenes, including lights, dimmers, thermostats, blinds and fans. Arrange rooms, categories or individual device tiles. Display temperature and humidity where configured. |
 | **Print Monitor** | Monitor configured PrusaLink printers or supported Home Assistant printer entities. Model preview and optional camera snapshots. Explicitly confirmed printer actions when direct control is enabled. |
 | **Timer** | Manual countdowns and named presets. Trigger Home Assistant actions, light sequences and optional audio alerts. Choose one-shot or acknowledgement mode. Timers run on the master, independently of the remote. |
@@ -45,20 +55,16 @@ The Tufty apps follow the master web interface language automatically, using Eng
 ## Architecture and requirements
 
 - **Master:** Debian or Raspberry Pi OS with Python 3, systemd, apt, and LAN connectivity. A Raspberry Pi is not required for the master. Raspberry Pi 3B and Debian x86-64 are supported development platforms; not all hardware/OS combinations have been physically validated. A headless machine is sufficient.
-- **Remote:** Pimoroni Tufty 2350, Badgeware 3.1.1, Wi-Fi. Optional PN532 I²C reader and compatible NFC tags for docks.
+- **Remotes:** Pimoroni Tufty 2350 with Badgeware 3.1.1, or Pimoroni Presto with compatible Pimoroni MicroPython firmware; Wi-Fi. Optional PN532 I²C reader and compatible NFC tags for Tufty docks. Presto uses a fixed room.
 - **Optional integrations:** Home Assistant (local URL and long-lived access token); Spotify via Home Assistant or the native Spotify Web API; PrusaLink or Home Assistant printer data; native Raumfeld UPnP or supported Home Assistant media players for timer audio. Availability and controls depend on provider capabilities. Spotify playback and native API access are subject to Spotify account, app and service restrictions.
 - **Network:** master and Tuftys on a trusted LAN; web interface uses HTTP TCP 8080; Tufty API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
-
-## Updating to 0.7.6
-
-0.7.6 improves timer NFC chime routing, deep sleep inactivity handling and localization of the Tufty apps and Room Control web preview. See [release notes](PATCHNOTES_0.7.6.md) and [Installation](INSTALLATION.md). Existing device-specific HTTPS configurations remain valid. Preserve the local language file and existing launcher when updating.
 
 ## Getting started
 
 1. Download the Core release archive, transfer it to your Linux master and install it. See [Installation](INSTALLATION.md).
 2. Open `http://<master-ip>:8080` and complete the setup wizard.
 3. Configure the integrations you need under **System**. Add your Tufty under **Devices**, enable the required apps in its Content pages, and download the app package and separate device configuration.
-4. Copy the files to the Tufty USB drive, configure Wi-Fi in Badgeware, and start an app or CURNT Hub.
+4. Copy the files to the Tufty USB drive, configure Wi-Fi in Badgeware, and start an app or CURNT Hub. For Presto, register a Presto device and follow the installation guide in the Presto ZIP.
 
 See the [illustrated Tufty user guide](USER_GUIDE.md) for all buttons, NFC docks and the four applications. For upgrades and backups, see [Installation](INSTALLATION.md).
 

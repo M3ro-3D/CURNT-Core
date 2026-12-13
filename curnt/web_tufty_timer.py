@@ -106,11 +106,9 @@ CSS = '''<style>
 .timer-configuration .timer-end-options{display:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;margin:0 0 6px 24px}
 .timer-configuration .timer-end-options label{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--muted,#666);min-width:0;margin:0!important}
 .timer-configuration .timer-end-options label[hidden]{display:none!important}
-.timer-configuration .timer-end-actions.has-gong .gong-fields,.timer-configuration .timer-end-actions.has-light .light-fields,.timer-configuration .timer-end-actions.has-ha .ha-fields,.timer-configuration .mode-fields{display:grid}
+.timer-configuration .timer-end-actions.has-gong .gong-fields,.timer-configuration .timer-end-actions.has-light .light-fields,.timer-configuration .timer-end-actions.has-ha .ha-fields{display:grid}
 .timer-configuration .timer-end-options.gong-fields label:nth-of-type(2),.timer-configuration .timer-end-options.light-fields label:first-of-type{grid-column:span 2}
 .timer-configuration .timer-end-actions:not(.is-ack) .timer-gong-repeat{display:none}
-.timer-configuration .mode-fields{margin-top:4px;border-top:1px solid var(--timer-line);padding-top:12px}
-.timer-configuration .mode-fields label{max-width:280px}
 @media(max-width:760px){.timer-configuration .timer-end-options{grid-template-columns:repeat(2,minmax(0,1fr))}.timer-configuration .timer-end-options.gong-fields label:nth-of-type(2){grid-column:span 2}}
 @media(max-width:460px){.timer-configuration .timer-end-options{grid-template-columns:1fr;margin-left:8px}.timer-configuration .timer-end-options.gong-fields label:nth-of-type(2),.timer-configuration .timer-end-options.light-fields label:first-of-type{grid-column:auto}.timer-configuration .timer-preset-main>.timer-time-field{width:75px}.timer-configuration .timer-end-actions{padding-left:8px}}
 /* rc127: the timer's top level is a concise list of equal-weight editors. */
@@ -149,7 +147,6 @@ CSS = '''<style>
 .timer-configuration .timer-end-options label{min-width:0}
 .timer-configuration .timer-end-options.ha-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 .timer-configuration .timer-end-options.gong-fields label:nth-of-type(2){grid-column:span 2}
-.timer-configuration .mode-fields{border-top:1px solid var(--timer-line);padding:9px 0 0;margin-top:3px}
 .timer-configuration .timer-row{padding:0 0 6px!important}
 .timer-configuration .timer-preset-card>summary{min-height:42px;padding:7px 10px}
 .timer-configuration .timer-preset-content{padding:8px 10px 10px}
@@ -160,6 +157,19 @@ CSS = '''<style>
 .timer-configuration .timer-card-content{padding:0;border:0}
 @media(max-width:760px){.timer-configuration .timer-end-options{grid-template-columns:repeat(2,minmax(0,1fr))}.timer-configuration .timer-end-options.ha-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.timer-configuration .timer-end-options.gong-fields label:nth-of-type(2){grid-column:span 1}}
 @media(max-width:460px){.timer-configuration .timer-end-options{grid-template-columns:repeat(2,minmax(0,1fr))}.timer-configuration .timer-end-options.ha-fields{grid-template-columns:1fr}.timer-configuration .timer-end-options.gong-fields label:nth-of-type(2){grid-column:span 2}.timer-configuration .timer-default-duration>.timer-time-field{width:74px}.timer-configuration .timer-preset-main>.timer-time-field{width:68px}}
+
+/* rc11: duration and alarm mode share one row; no leftover mode separator. */
+.timer-configuration .timer-default-duration,.timer-configuration .timer-preset-main{flex-wrap:wrap;align-items:end;gap:8px 12px}
+.timer-configuration .timer-mode-field{flex:0 1 235px;min-width:0;display:flex;flex-direction:column;gap:4px;margin:0!important;font-size:12px;color:var(--muted,#666)}
+.timer-configuration .timer-preset-main>label:first-child{flex:1 1 150px;min-width:100px}
+.timer-configuration .timer-preset-main>.timer-time-field{flex:0 0 74px}
+.timer-configuration .timer-end-actions.has-gong .gong-fields{display:flex;flex-wrap:wrap;align-items:end;gap:7px 10px}
+.timer-configuration .gong-fields>label{flex:1 1 155px}
+.timer-configuration .gong-fields>p{flex:1 0 100%}
+.timer-configuration .timer-end-options.gong-fields label:nth-of-type(2){grid-column:auto}
+.timer-configuration .timer-end-options.gong-fields .timer-hint{margin:0}
+.timer-configuration .timer-end-options [hidden]{display:none!important}
+@media(max-width:600px){.timer-configuration .timer-default-duration>span{flex:1 0 100%;padding-bottom:0}.timer-configuration .timer-preset-main>label:first-child{flex:1 0 100%}.timer-configuration .timer-mode-field{flex:1 1 150px}.timer-configuration .timer-preset-main>.timer-remove{flex:0 0 32px}}
 </style>'''
 
 
@@ -168,10 +178,12 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     def t(de, eng): return esc(eng if en else de)
     doc = badgeware.load(path)
     cfg = tufty_timer.config(doc, key)
+    is_presto = badgeware.hardware_type(badgeware.entries(doc)[key])=='presto'
     tones = available(Path(path).parent)
     speakers_json = json.dumps(cached_outputs(Path(path).parent), ensure_ascii=False).replace('<', r'\u003c')
     out = compact_head('CURNT TIMER', 'tufty-timer', language) + CSS
     out += '<div class="timer-configuration">'
+    if is_presto: out += '<style>.timer-configuration label:has([data-gong-output]),.timer-configuration [data-nfc-gong-hint]{display:none!important}</style>'
     if message:
         # Redirect feedback may include a severity tuple; display its message only.
         out += '<p role="status">'+esc(message[0] if isinstance(message, tuple) else message)+'</p>' 
@@ -183,12 +195,13 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     manual_h, manual_m = duration_parts(cfg['manual_seconds'])
     out += '<div class="timer-default-duration"><span>'+t('Startwert','Default duration')+'</span>'
     out += _time_field('timer_manual_hours', manual_h, 'Stunden', 'Hours', '12', '1', en)
-    out += _time_field('timer_manual_minutes', manual_m, 'Minuten', 'Minutes', '59.5', '0.5', en) + '</div>'
-    out += _end_actions('timer_manual_', cfg['manual_action'], cfg['manual_alarm'], en, tones)
+    out += _time_field('timer_manual_minutes', manual_m, 'Minuten', 'Minutes', '59.5', '0.5', en)
+    out += _alarm_mode_field('timer_manual_', cfg['manual_alarm'], en) + '</div>'
+    out += _end_actions('timer_manual_', cfg['manual_action'], cfg['manual_alarm'], en, tones, is_presto)
     out += '</div></section><section class="timer-section"><div class="timer-section-head"><h4>'+t('Timer-Vorlagen','Timer presets')+' (<span id="timer-row-count">'+str(len(cfg['presets']))+'</span>/8)</h4></div>'
     out += '<div id="timer-rows">'
     for preset in cfg['presets']:
-        out += _preset_row(preset, en, tones)
+        out += _preset_row(preset, en, tones, is_presto)
     out += '</div><div class="timer-actions"><button class="secondary" type="button" id="timer-add">+ '+t('Vorlage hinzufügen','Add preset')+'</button></div></section>'
     out += '<datalist id="timer-ha-entities">'
     for record in ha_states or ():
@@ -205,7 +218,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     out += '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="badgeware_id" value="'+esc(key)+'">'
     out += '<label>'+t('MP3 auswählen (max. 128 KiB)','Choose MP3 (max. 128 KiB)')+'<input type="file" name="timer_audio_upload" accept="audio/mpeg,.mp3" required></label>'
     out += '<button class="secondary" type="submit">'+t('Hochladen','Upload')+'</button></form></div></details></section></div>'
-    out += '<template id="timer-row-template">'+_preset_row({'name':'','seconds':300,'action':{'type':'none','entity':''},'alarm':{'mode':'once','repeat':10,'speaker':'','restore':True,'tone':'none'}}, en, tones)+'</template>'
+    out += '<template id="timer-row-template">'+_preset_row({'name':'','seconds':300,'action':{'type':'none','entity':''},'alarm':{'mode':'once','repeat':10,'speaker':'','restore':True,'tone':'none'}}, en, tones, is_presto)+'</template>'
     out += '''<script>(()=>{
 const form=document.querySelector('#timer-settings-form');if(!form)return;
 const rows=form.querySelector('#timer-rows'),count=form.querySelector('#timer-row-count');
@@ -220,7 +233,7 @@ function sync(panel){
  const restoreSetting=panel.querySelector('[data-restore-setting]');if(restoreSetting&&useNfc)restoreSetting.closest('label').hidden=false;
  panel.classList.toggle('has-light',!!enabled('light'));
  panel.classList.toggle('has-ha',!!enabled('ha'));
- panel.classList.toggle('is-ack',panel.querySelector('select[name$="mode"]')?.value==='ack');
+ panel.classList.toggle('is-ack',panel.parentElement.querySelector('[data-timer-mode]')?.value==='ack');
  // Keep all row-aligned fields in the POST. Inactive extras are represented
  // as the canonical no-op values, preserving the server's existing schema.
  panel.querySelector('[data-field="tone"]')?.setAttribute('name',panel.dataset.prefix+'tone');
@@ -247,7 +260,7 @@ form.querySelector('#timer-add').addEventListener('click',()=>{
 rows.addEventListener('click',e=>{const b=e.target.closest('.timer-remove');if(b){b.closest('.timer-row').remove();refresh();}});
 form.querySelectorAll('.timer-end-actions').forEach(sync);
 form.addEventListener('change',e=>{
- const panel=e.target.closest('.timer-end-actions');if(!panel)return;
+ const panel=e.target.closest('.timer-end-actions')||(e.target.matches('[data-timer-mode]')?e.target.closest('.timer-manual-editor,.timer-preset-content')?.querySelector('.timer-end-actions'):null);if(!panel)return;
  if(e.target.matches('[data-field="tone"]'))panel.querySelector('[data-field="tone_saved"]').value=e.target.value;
  if(e.target.matches('[data-field="light_entity"]'))panel.querySelector('[data-field="light_saved"]').value=e.target.value;
  if(e.target.matches('[data-field="action"]'))panel.querySelector('[data-field="action_saved"]').value=e.target.value;
@@ -295,7 +308,7 @@ def _time_field(name, value, german, english, maximum, step, en):
 def _action_summary(action, alarm, en):
     alarm = tufty_timer._alarm(alarm)
     parts = []
-    if alarm['tone'] != 'none' and alarm['speaker']:
+    if alarm['tone'] != 'none' and (alarm['speaker'] or alarm['output']=='nfc'):
         parts.append('Chime' if en else 'Gong')
     if alarm['light']['entity']:
         parts.append('Light' if en else 'Licht')
@@ -304,32 +317,40 @@ def _action_summary(action, alarm, en):
     return ' + '.join(parts) if parts else ('No end action' if en else 'Keine Ablaufaktion')
 
 
-def _preset_row(p, en, tones=None):
+def _preset_row(p, en, tones=None, is_presto=False):
     action = p.get('action') or {'type':'none', 'entity':''}
     h, m = duration_parts(p.get('seconds',300))
     return ('<div class="timer-row"><details class="timer-preset-card"><summary><strong>'+esc(p.get('name','') or ('New timer' if en else 'Neue Vorlage'))+'</strong><span>'+str(int(p.get('seconds',300))//3600)+' h '+str((int(p.get('seconds',300))%3600)//60)+' min · '+esc(_action_summary(action,p.get('alarm') or {},en))+'</span><span class="timer-edit-cue"><span class="timer-edit-closed">▸ '+('Edit' if en else 'Bearbeiten')+'</span><span class="timer-edit-open">▾ '+('Close' if en else 'Schließen')+'</span></span></summary><div class="timer-preset-content">'
             '<div class="timer-preset-main"><label>'+('Name' if en else 'Name')+'<input name="timer_name" maxlength="30" required value="'+esc(p.get('name',''))+'"></label>'
             + _time_field('timer_hours', h, 'Stunden', 'Hours', '12', '1', en)
             + _time_field('timer_minutes', m, 'Minuten', 'Minutes', '59.5', '0.5', en)
+            + _alarm_mode_field('timer_', p.get('alarm') or {}, en)
             + '<button type="button" class="timer-remove secondary" aria-label="'+('Remove timer' if en else 'Timer entfernen')+'">×</button></div>'
-            + _end_actions('timer_', action, p.get('alarm') or {}, en, tones)
+            + _end_actions('timer_', action, p.get('alarm') or {}, en, tones, is_presto)
             + '</div></details></div>')
 
 
-def _end_actions(prefix, action, alarm, en, tones=None):
+def _alarm_mode_field(prefix, alarm, en):
+    alarm = tufty_timer._alarm(alarm)
+    t = lambda de, eng: esc(eng if en else de)
+    modes = (('once', t('Einmalig','Once')), ('ack', t('Bis zur Quittierung','Until acknowledged')))
+    options = ''.join('<option value="'+code+'"'+(' selected' if alarm['mode']==code else '')+'>'+label+'</option>' for code,label in modes)
+    return '<label class="timer-mode-field">'+t('Alarmverhalten','Alarm behavior')+'<select name="'+prefix+'mode" data-timer-mode>'+options+'</select></label>'
+
+
+def _end_actions(prefix, action, alarm, en, tones=None, is_presto=False):
     alarm = tufty_timer._alarm(alarm)
     def t(de, english): return esc(english if en else de)
     light = alarm['light']
     output = alarm['output']
     if output == 'legacy': output = 'nfc' if alarm['speaker'] else 'fixed'
+    if is_presto: output='fixed'
     gong_on = alarm['tone'] != 'none' and (output=='nfc' or bool(alarm['speaker']))
     ha_on = action.get('type','none') != 'none'
     light_on = bool(light['entity'])
     def checkbox(kind, checked, label):
         return ('<label class="timer-end-toggle"><input type="checkbox" data-toggle="'+kind+'"'
                 + (' checked' if checked else '') + '> '+label+'</label>')
-    modes = (('once',t('Einmalig','Once')),('ack',t('Bis zur Quittierung','Until acknowledged')))
-    mode_opts = ''.join('<option value="'+code+'"'+(' selected' if alarm['mode']==code else '')+'>'+name+'</option>' for code,name in modes)
     reps = ''.join('<option value="'+str(v)+'"'+(' selected' if alarm['repeat']==v else '')+'>'+str(v)+' s</option>' for v in tufty_timer.REPEAT_OPTIONS)
     files = ''.join('<option value="'+esc(r['id'])+'"'+(' selected' if alarm['tone']==r['id'] else '')+'>'+esc(t('Kein Gong','No chime') if r['id']=='none' else r['name'])+'</option>' for r in (tones or [{'id':'none','name':'Kein Gong'}, {'id':'gong','name':'CURNT Gong'}]))
     def select(name, options, label, data=''):
@@ -348,12 +369,12 @@ def _end_actions(prefix, action, alarm, en, tones=None):
     speaker_options = '<option value="">'+t('Kein Lautsprecher','No speaker')+'</option>'
     if speaker_value:
         speaker_options += '<option selected value="'+speaker_value+'">'+t('Zuletzt gewähltes Gerät','Previously selected speaker')+'</option>'
-    output_opts = ''.join('<option value="'+v+'"'+(' selected' if output==v else '')+'>'+label+'</option>' for v,label in (('fixed',t('Fester Lautsprecher','Fixed speaker')),('nfc',t('NFC-Lautsprecher bevorzugen','Prefer NFC speaker'))))
+    output_opts = ''.join('<option value="'+v+'"'+(' selected' if output==v else '')+'>'+label+'</option>' for v,label in ((('fixed',t('Fester Lautsprecher','Fixed speaker')),) if is_presto else (('fixed',t('Fester Lautsprecher','Fixed speaker')),('nfc',t('NFC-Lautsprecher bevorzugen','Prefer NFC speaker')))))
     result += select('output',output_opts,t('Ausgabemodus','Output mode'),' data-gong-output')
     result += '<label><span data-speaker-label data-fixed="'+t('Lautsprecher','Speaker')+'" data-nfc="'+t('Fallback-Lautsprecher','Fallback speaker')+'">'+(t('Fallback-Lautsprecher','Fallback speaker') if output=='nfc' else t('Lautsprecher','Speaker'))+'</span><select data-speaker-choice name="'+prefix+'speaker">'+speaker_options+'</select></label>'
-    result += '<p data-nfc-gong-hint class="timer-hint" style="grid-column:1/-1"'+(' hidden' if output!='nfc' else '')+'>'+t('Beim Start wird der Lautsprecher des NFC-Tags gewählt. Ohne Zuordnung gilt der Fallback; ohne Fallback bleibt der Gong stumm.','At start, the NFC tag speaker takes priority. Without an assignment, the fallback is used; without a fallback, no chime plays.')+'</p>'
     result += '<label class="timer-gong-repeat">'+t('Gong alle','Repeat chime')+'<select name="'+prefix+'repeat">'+reps+'</select></label>'
     result += select('restore',restore,t('Musik danach fortsetzen (wenn unterstützt)','Resume music where supported'),' data-restore-setting')
+    result += '<p data-nfc-gong-hint class="timer-hint" style="grid-column:1/-1"'+(' hidden' if output!='nfc' else '')+'>'+t('Beim Start wird der Lautsprecher des NFC-Tags gewählt. Ohne Zuordnung gilt der Fallback; ohne Fallback bleibt der Gong stumm.','At start, the NFC tag speaker takes priority. Without an assignment, the fallback is used; without a fallback, no chime plays.')+'</p>'
     result += '</div>'
     result += '<div class="timer-end-options light-fields"><input type="hidden" data-field="light_saved" value="'+esc(light['entity'])+'">'
     result += '<label>'+t('Licht','Light')+'<input data-field="light_entity" name="'+prefix+'light_entity" list="timer-light-entities" value="'+esc(light['entity'])+'" placeholder="light.wohnzimmer"></label>'
@@ -364,5 +385,5 @@ def _end_actions(prefix, action, alarm, en, tones=None):
     result += '<div class="timer-end-options ha-fields"><input type="hidden" data-field="action_saved" value="'+esc(action.get('type','none'))+'">'
     result += _action_select(prefix+'action',action.get('type','none'),en).replace('<select ', '<select data-field="action" ',1)
     result += '<label>'+t('HA-Entität','HA entity')+'<input name="'+prefix+'entity" list="timer-ha-entities" value="'+esc(action.get('entity',''))+'" placeholder="scene. / script."></label></div>'
-    result += '<div class="timer-end-options mode-fields">'+select('mode',mode_opts,t('Alarmverhalten','Alarm behavior'))+'</div></div>'
+    result += '</div>'
     return result

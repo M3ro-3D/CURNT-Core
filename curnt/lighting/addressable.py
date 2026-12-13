@@ -1,5 +1,5 @@
 from __future__ import annotations
-import threading, time, logging
+import threading, time, logging, math
 from pathlib import Path
 from curnt.lighting.base import LightingController
 LOG=logging.getLogger(__name__)
@@ -223,7 +223,7 @@ class AddressableLighting(LightingController):
             return indices
         return set(range(self.led_count))
 
-    def solid(self, logical, color=None, *, baseline_led_pattern="all"):
+    def solid(self, logical, color=None, *, baseline_led_pattern="all", strict=False):
         """Own the strip with one persistent local solid frame.
 
         """
@@ -236,11 +236,17 @@ class AddressableLighting(LightingController):
         pattern=str(baseline_led_pattern or "all").strip().lower()
         enabled=self._baseline_led_indices(pattern)
         self._current_pixels=[pixel if index in enabled else (0,0,0,0) for index in range(self.led_count)]
-        self._show(self._current_pixels)
-    def off(self):
+        return self._show(self._current_pixels, strict=strict)
+    def off(self, *, strict=False):
         self.stop_effect()
         self._current_pixels=[(0,0,0,0)]*self.led_count
-        self._show(self._current_pixels)
+        return self._show(self._current_pixels, strict=strict)
+
+    def apply_baseline(self, brightness, *, baseline_led_pattern="all"):
+        """Local baseline writes must report failure so the arbiter can retry."""
+        if brightness <= 0:
+            return self.off(strict=True)
+        return self.solid(brightness, baseline_led_pattern=baseline_led_pattern, strict=True)
     def fade_to(self,logical,seconds=.8,start=25): self.set(logical)
     def temporary_pulse(self, duration_seconds=60, min_brightness=10, max_brightness=80, color=None, key=""):
         """Bounded full-frame colour pulse; effect owns all LEDs, never baseline patterns."""
@@ -407,14 +413,7 @@ class AddressableLighting(LightingController):
         if len(colours)==1:
             return {idx: colours[0] for idx in ordered}
 
-        def near_white(colour):
-            rgb=colour[:3]
-            mx,mn=max(rgb),min(rgb)
-            saturation=(mx-mn)/max(1,mx)
-            # Same product meaning as palette extraction: bright + weakly
-            # saturated, without penalising bright chromatic yellow/cyan/etc.
-            from curnt.lighting.color_utils import _luminance
-            return _luminance(rgb) >= 0.72 and saturation <= 0.18
+        from curnt.lighting.color_utils import near_white
 
         # Spread palette positions instead of sorting them spatially by
         # luminance. The permutation deliberately alternates distant palette
@@ -459,7 +458,7 @@ class AddressableLighting(LightingController):
         # Enforce the cap on *output LEDs*, while preserving mirror symmetry by
         # replacing white-family LEDs in symmetric groups together.
         cap=int(len(ordered)*0.25)
-        nonwhite=[c for c in sequence if not near_white(c)]
+        nonwhite=[c for c in sequence if not near_white(c) and max(c[:3])-min(c[:3]) >= 24]
         if nonwhite and sum(1 for idx in ordered if near_white(result.get(idx,(0,0,0,0)))) > cap:
             replacement=max(nonwhite,key=lambda c:max(c[:3])-min(c[:3]))
             symmetric=[]
@@ -486,9 +485,60 @@ class AddressableLighting(LightingController):
         return result
 
     @staticmethod
-    def _timed_progress_pixels(*, led_count, elapsed, duration, ambient_indices, groups, ambient, progress, steps, ambient_palette=(), ambient_segment_groups=()):
+    def _drift_ambient(gradient, elapsed):
+        """Move broad cover-colour fields along the physical ambient path.
+
+        The ordered mapping follows right, top, left; bottom is never part
+        of this effect. A complete circuit takes 24 seconds. Adjacent LEDs
+        sample the same continuous field at different spatial positions.
+        """
+        from curnt.lighting.color_utils import near_white, hue_distance
+        indices=list(gradient)
+        colours=list(dict.fromkeys(gradient.values()))
+        if not colours:
+            return {}
+        phase=(max(0.0,elapsed)%24.0)/24.0
+        if len(colours)==1:
+            colour=colours[0]
+            return {idx:tuple(round(v*(1.0-0.08*(1-math.cos(2*math.pi*(phase-pos/len(indices))))/2)) for v in colour)
+                    for pos,idx in enumerate(indices)}
+        # Preserve the static mapping's white budget for chromatic covers.
+        # A smooth chroma-preserving brightness ceiling avoids accidental
+        # bright whites when complementary hues are interpolated.
+        chromatic=any(max(c[:3])-min(c[:3])>=24 and not near_white(c) for c in colours)
+        white_budget=sum(near_white(c) for c in gradient.values())
+        contrasting = [not near_white(a) and not near_white(b)
+                       and min(max(a[:3])-min(a[:3]), max(b[:3])-min(b[:3])) >= 24
+                       and hue_distance(a,b) >= 1/6
+                       for a,b in zip(colours, colours[1:]+colours[:1])]
+        result={}
+        for pos,idx in enumerate(indices):
+            x=((pos/len(indices)-phase)%1.0)*len(colours)
+            k=int(x)%len(colours)
+            t=x-int(x)
+            a,b=colours[k],colours[(k+1)%len(colours)]
+            # Keep broad fields of contrasting artwork hues visible instead of
+            # spending almost the whole cycle mixing complementary colours.
+            # No extra brightness or new palette anchors; continuous endpoints.
+            if contrasting[k]:
+                t=max(0.0,min(1.0,(t-.15)/.70))
+            t=t*t*(3-2*t)
+            mixed=tuple(round(u+(v-u)*t) for u,v in zip(a,b))
+            result[idx]=mixed
+        if chromatic:
+            whites=[idx for idx in indices if near_white(result[idx])]
+            # Keep the brightest white-family samples; suppress excess only.
+            whites.sort(key=lambda idx:max(result[idx][:3]),reverse=True)
+            for idx in whites[white_budget:]:
+                c=result[idx]
+                factor=144/max(c[:3])
+                result[idx]=tuple(round(v*factor) for v in c)
+        return result
+
+    @staticmethod
+    def _timed_progress_pixels(*, led_count, elapsed, duration, ambient_indices, groups, ambient, progress, steps, ambient_palette=(), ambient_segment_groups=(), ambient_gradient=None):
         px=[(0,0,0,0)]*int(led_count)
-        gradient=AddressableLighting._ambient_gradient(ambient_indices, ambient_palette, ambient_segment_groups) if ambient_palette else {}
+        gradient=ambient_gradient if ambient_gradient is not None else (AddressableLighting._ambient_gradient(ambient_indices, ambient_palette, ambient_segment_groups) if ambient_palette else {})
         for physical_index in ambient_indices:
             if 0 <= physical_index < led_count:
                 px[physical_index]=gradient.get(physical_index, ambient)
@@ -538,6 +588,8 @@ class AddressableLighting(LightingController):
         brightness_steps=(25,50,75,100),
         fade_in_seconds=0.0,
         fade_out_seconds=0.0,
+        crossfade_seconds=0.0,
+        ambient_drift=False,
         key=None,
     ):
         """Run a generic node-local timed progress effect.
@@ -570,8 +622,7 @@ class AddressableLighting(LightingController):
         effect_key=str(key or "")
         if effect_key and getattr(self,"_timed_progress_key","")==effect_key and self._thread and self._thread.is_alive():
             return
-        self.stop_effect()
-        self._timed_progress_key=effect_key
+        previous_timed = bool(getattr(self, "_timed_progress_key", ""))
         ambient_indices=[]
         ambient_segment_groups=[]
         ambient_sizes={}
@@ -588,10 +639,22 @@ class AddressableLighting(LightingController):
             "timed_progress gestartet: duration=%.2fs position=%.2fs ambient=%s progress=%s(%d)",
             duration, position, ambient_sizes, progress_segment, len(progress_indices),
         )
+        # Stop the old writer before sampling its final raw frame. The strip
+        # stays latched; neither stop_effect nor this handover writes black.
+        self.stop_effect()
+        self._timed_progress_key=effect_key
+        crossfade=max(0.0,float(crossfade_seconds or 0.0))
+        previous_pixels=list(self._current_pixels) if previous_timed else [(0,0,0,0)]*self.led_count
         anchor=time.monotonic()-position
         effect_started=time.monotonic()
+        base_gradient=self._ambient_gradient(ambient_indices,palette,ambient_segment_groups) if palette else {}
+        ordered_gradient={idx:base_gradient[idx] for idx in ambient_indices if idx in base_gradient}
+        drift=bool(ambient_drift and base_gradient)
+        LOG.info("timed_progress ambient_drift: requested=%s active=%s colours=%d interval=%.0fms mode=spatial_wave",
+                 bool(ambient_drift), drift, len(set(base_gradient.values())), 100 if drift else 0)
 
         def run():
+            last_log_state=None
             while not self._stop.is_set():
                 now_mono=time.monotonic()
                 elapsed=max(0.0,min(duration,now_mono-anchor))
@@ -600,6 +663,7 @@ class AddressableLighting(LightingController):
                     ambient_indices=ambient_indices, groups=groups, ambient=ambient,
                     progress=progress, steps=steps, ambient_palette=palette,
                     ambient_segment_groups=ambient_segment_groups,
+                    ambient_gradient=self._drift_ambient(ordered_gradient, now_mono-effect_started) if drift else base_gradient,
                 )
                 fade=1.0
                 if fade_in > 0:
@@ -609,19 +673,30 @@ class AddressableLighting(LightingController):
                     fade=min(fade,max(0.0,min(1.0,remaining/fade_out)))
                 if fade < 1.0:
                     px=[tuple(int(round(channel*fade)) for channel in pixel) for pixel in px]
+                if crossfade > 0:
+                    ratio=min(1.0,max(0.0,(now_mono-effect_started)/crossfade))
+                    # Only ambient channels blend; the bottom segment remains
+                    # the current track's exact local progress indicator.
+                    for i in ambient_indices:
+                        px[i]=tuple(round(a+(b-a)*ratio) for a,b in zip(previous_pixels[i],px[i]))
                 self._current_pixels=list(px)
                 result=self._show(px)
                 progress_group, progress_level=self._timed_progress_state(
                     elapsed=elapsed, duration=duration, groups=groups, steps=steps,
                 )
-                LOG.info(
-                    "timed_progress Zustand: group=%d/%d brightness=%d%% elapsed=%.2fs/%.2fs active_pixels=%s power_scale=%s",
-                    progress_group+1, len(groups), progress_level, elapsed, duration,
-                    result.get("active_pixels") if isinstance(result,dict) else "?",
-                    result.get("power_scale") if isinstance(result,dict) else "?",
-                )
+                log_state=(progress_group,progress_level,elapsed>=duration)
+                if not drift or log_state != last_log_state:
+                    LOG.info(
+                        "timed_progress Zustand: group=%d/%d brightness=%d%% elapsed=%.2fs/%.2fs active_pixels=%s power_scale=%s",
+                        progress_group+1, len(groups), progress_level, elapsed, duration,
+                        result.get("active_pixels") if isinstance(result,dict) else "?",
+                        result.get("power_scale") if isinstance(result,dict) else "?",
+                    )
+                    last_log_state=log_state
                 if elapsed >= duration:
-                    self._stop.wait(3600.0)
+                    # Keep the final ambient frame latched, even if the new
+                    # cover has not arrived. Finish an in-flight blend first.
+                    self._stop.wait(0.1 if crossfade > 0 and now_mono-effect_started < crossfade else 3600.0)
                     continue
                 group_span=duration/len(groups)
                 group_index=min(len(groups)-1,int(elapsed/group_span)) if group_span>0 else len(groups)-1
@@ -629,10 +704,13 @@ class AddressableLighting(LightingController):
                 sub_span=group_span/len(steps)
                 next_boundary=(group_index*group_span)+(int(within/sub_span)+1)*sub_span if sub_span>0 else duration
                 wait=max(0.02,next_boundary-elapsed)
-                if ((fade_in > 0 and (now_mono-effect_started) < fade_in)
+                if ((crossfade > 0 and (now_mono-effect_started) < crossfade)
+                        or (fade_in > 0 and (now_mono-effect_started) < fade_in)
                         or (fade_out > 0 and (duration-elapsed) <= fade_out)):
                     # Fades are local visual animation, not network streaming.
                     # Keep them smooth while the node owns the strip.
+                    wait=min(wait,0.1)
+                if drift:
                     wait=min(wait,0.1)
                 self._stop.wait(wait)
 

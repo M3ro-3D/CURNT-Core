@@ -605,6 +605,15 @@ def module_led_effect(manifest: DeclarativeModuleManifest, config: Mapping[str, 
         return dict(rule.effect_map).get(value, rule.fallback_effect)
     return str(getattr(manifest, "led_effect", "") or "")
 
+def module_hue_effect(manifest, config, states):
+    """Independent, declarative light intent; no GPIO or API calls."""
+    rule = getattr(manifest, 'hue_state', None)
+    if rule is not None:
+        value = _resolve(rule.source, effective_module_config(manifest, config), states, '')
+        return dict(rule.effect_map).get(value, rule.fallback_effect)
+    return str(getattr(manifest, 'hue_effect', '') or '')
+
+
 def module_is_relevant(manifest: DeclarativeModuleManifest, config: Mapping[str, object],
                        states: Mapping[str, EntityState], *, design: str = "") -> bool:
     effective = effective_module_config(manifest, config)

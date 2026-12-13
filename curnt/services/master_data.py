@@ -12,4 +12,8 @@ def master_state_client(config):
                                   int(ha.get('reconnect_seconds', 10)))
               if home_assistant_enabled(config.data) else DisabledHomeAssistantClient())
     from curnt.services.prusa_runtime import PrusaSource
-    return MasterStateClient(client, SpotifyStateSource(Path(config.path).parent), PrusaSource(Path(config.path).parent))
+    private = Path(config.path).parent
+    master = MasterStateClient(client, SpotifyStateSource(private), PrusaSource(private))
+    from curnt.services.hue_ambient import HueAmbient
+    master._hue_ambient = HueAmbient(private, master)
+    return master

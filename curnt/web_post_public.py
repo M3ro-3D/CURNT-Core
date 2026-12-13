@@ -82,7 +82,7 @@ def handle_public_post(self, form) -> None:
                     raise ValueError("Ungültige CURNT-Multi-Rolle.")
                 state["multi_role"] = role
                 profile = _first(form, "installation_profile", str(state.get("installation_profile", "home_assistant"))).strip().lower()
-                if profile not in ({"home_assistant", "spotify_only"} if core else {"home_assistant", "meshcore"}):
+                if profile not in ({"home_assistant", "spotify_only"} if core else {"home_assistant"}):
                     raise ValueError("Ungültiges Installationsprofil.")
                 state["installation_profile"] = profile
             elif step == 2:
@@ -129,24 +129,7 @@ def handle_public_post(self, form) -> None:
                 if core:
                     raise ValueError("Core benötigt keine Modul-Konfiguration.")
                 if str(state.get("multi_role", "master")) != "satellite" and str(state.get("installation_profile", "home_assistant")) == "meshcore":
-                    from curnt.integrations.bluetooth import BluetoothManager
-                    manager = BluetoothManager(CONFIG_PATH.parent)
-                    action = _first(form, "setup_mesh_action", "").strip().lower()
-                    pair_address = _first(form, "setup_mesh_pair_address", "").strip()
-                    if pair_address:
-                        action = "pair"
-                    if action == "scan":
-                        state["mesh_scan"] = [item.__dict__ for item in manager.scan(15)]
-                        save_setup_state(state)
-                        self.send_html(render_setup_wizard(4))
-                        return
-                    if action == "pair":
-                        item = manager.connect(pair_address, "", "123456")
-                        if item.protocol != "meshcore":
-                            raise ValueError("Das gekoppelte Gerät wurde nicht als MeshCore-Companion erkannt.")
-                        state["mesh_companion_id"] = item.companion_id
-                        state["mesh_scan"] = []
-                    state["modules"] = ["meshcoretastic"]
+                    raise ValueError("MeshCore ist vorübergehend deaktiviert. Bitte in Schritt 1 ein anderes Profil wählen.")
                 else:
                     allowed = {module_id for module_id, _, _ in MODULES}
                     state["modules"] = [value for value in form.get("module", []) if value in allowed]

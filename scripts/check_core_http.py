@@ -67,6 +67,14 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert (b'data-release-preview="true"' in overview)==(not history and VERSION.startswith(DRAFT[0]+'rc'))
         assert ('Release notes' if os.environ.get('CURNT_TEST_LANGUAGE','de')=='en' else 'Versionshinweise').encode() in overview
         b=check('/?page=multi'); csrf=re.search(br'name="csrf_token" value="([^"]+)"',b).group(1).decode()
+        from curnt.services import hue_ambient
+        hue_ambient.atomic_write_json(private/hue_ambient.CONFIG,{'connection':{'id':'test','ip':'192.168.1.20','key':'secret'},'inventory':{'dining':{'name':'Esszimmer','type':'room','lights':{'1':'Hue color lamp 2','2':'Hue color lamp 3'}}},'rooms':{}})
+        system=check('/?page=system'); assert b'id="hue-system"' in system and b'id="hue-room-ambient"' not in system
+        music=check('/?page=music'); assert b'id="hue-room-ambient"' in music and b'id="hue-system"' not in music and b'<select name="hue_entity"' in music
+        check('/music/hue/room',{'csrf_token':csrf,'return_page':'music','hue_room':'dining','hue_enabled':'1','hue_entity':'media_player.spotify_test','hue_source':'Esszimmer','hue_light':'1','hue_brightness':'35','hue_speed':'70','hue_only_on':'1','hue_restore':'1'})
+        assert hue_ambient.load(private)['rooms']['dining']['source']=='Esszimmer'
+        music=check('/?page=music'); assert b'id="hue-room-ambient"' in music and b'value="70"' in music
+        (private/hue_ambient.CONFIG).unlink()
         p=private/'tufty_music.json'
         check('/multi/badgeware/add',{'csrf_token':csrf,'badgeware_name':'Example Tufty','return_page':'multi'})
         check('/multi/badgeware/add',{'csrf_token':csrf,'badgeware_name':'Tufty 2','return_page':'multi'})
@@ -232,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert b'action="/system/update-install"' not in check('/?page=system')
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':VERSION,'newer':True}))
         assert b'action="/system/update-install"' not in check('/?page=system')
-        major, minor, patch_version = map(int, VERSION.split('.'))
+        major, minor, patch_version = map(int, VERSION.split('rc', 1)[0].split('.'))
         next_version = f'{major}.{minor}.{patch_version+1}'
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':next_version,'newer':True}))
         assert b'action="/system/update-install"' in check('/?page=system')

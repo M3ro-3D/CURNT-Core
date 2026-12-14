@@ -75,15 +75,15 @@ def _open(request: urllib.request.Request, *, timeout: float):
         raise RuntimeError(f"GitHub-Anfrage fehlgeschlagen (HTTP {error.code}).") from None
     except urllib.error.URLError as error:
         raise RuntimeError(f"GitHub ist momentan nicht erreichbar: {error.reason}") from None
-_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:rc(\d+))?$")
+_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:(rc|hf)(\d+))?$")
 
 
 def _version(value: str) -> tuple[int, int, int, int, int]:
     match = _VERSION_RE.fullmatch(str(value).strip())
     if not match:
         raise ValueError(f"Ungültige Stable-Version: {value!r}")
-    major, minor, patch, rc = match.groups()
-    return int(major), int(minor), int(patch), 1 if rc is None else 0, int(rc or 0)
+    major, minor, patch, kind, number = match.groups()
+    return int(major), int(minor), int(patch), 0 if kind == "rc" else 1, int(number or 0)
 
 
 def latest_release(timeout: float = 5.0, *, token: str = "") -> dict[str, str | bool]:

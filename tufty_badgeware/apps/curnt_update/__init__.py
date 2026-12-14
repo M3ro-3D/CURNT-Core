@@ -7,12 +7,17 @@ import wifi
 import machine
 badge.mode(HIRES | VSYNC)
 badge.default_clear=None
+screen.antialias=X2
 try:
     FONT=font.load('/system/assets/fonts/CURNT-Sora-Medium.af')
     VECTOR=True
-except Exception:
-    FONT=font.smart
-    VECTOR=False
+except (OSError, ValueError, RuntimeError):
+    try:
+        FONT=font.load('/system/assets/fonts/MonaSans-Medium.af')
+        VECTOR=True
+    except (OSError, ValueError, RuntimeError):
+        FONT=font.smart
+        VECTOR=False
 screen.font=FONT
 try:import curnt_tufty_ui as ui
 except Exception:ui=None
@@ -38,6 +43,7 @@ def line(text,y,h=30,size=16,muted=False,max_lines=3):
         screen.text(t,rect(16,y+i*h,288,h),size if VECTOR else 1,align=(image.CENTER,image.MIDDLE))
 
 def show(first,second='',pct=None):
+    screen.antialias=X2
     screen.pen=color.rgb(18,18,18);screen.clear()
     if ui is not None:
         ui.header(screen,image,rect,shape,color,badge,FONT,VECTOR,'UPDATE',wifi.is_connected())
@@ -53,27 +59,26 @@ def show(first,second='',pct=None):
 
 
 def power():
-    try:return badge.usb_connected() is True
-    except Exception:return False
+    return ota.power_allowed(badge)
 
 def progress(n,total):show(tr('Software wird geladen','Downloading software'),str(n)+' / '+str(total)+' B',100 if not total else n*100//total)
 
 def run_update():
     if not ota.BOOT_HOOK_RAN:show(tr('Boot-Hook fehlt','Boot hook missing'),tr('USB-Anleitung beachten','See USB instructions'));return
-    if not power():show(tr('USB-Strom anschliessen','Connect USB power'));return
+    if not power():show(tr('Akku zu niedrig oder unbekannt','Battery low or unknown'),tr('USB oder Akku über 50 %','USB or battery above 50%'));return
     show(tr('WLAN wird verbunden','Connecting Wi-Fi'))
     start=time.ticks_ms()
     while not wifi.is_connected():
         if time.ticks_diff(time.ticks_ms(),start)>20000:raise OSError('Wi-Fi timeout')
         wifi.connect();time.sleep_ms(250)
-    show(tr('Update wird geprueft','Checking update'))
+    show(tr('Update wird geprüft','Checking update'))
     r=ota.check()
-    if not r.get('available'):show(tr('Kein freigegebenes Update','No approved update'),tr('Master / Timer pruefen','Check master / timer'));return
+    if not r.get('available'):show(tr('Kein freigegebenes Update','No approved update'),tr('Master / Timer prüfen','Check master / timer'));return
     ota.install(r,progress,power)
     show(tr('Update installiert','Update installed'),tr('Neustart','Restarting'),100)
     time.sleep_ms(800);machine.reset()
 
-show(tr('B: Update pruefen','B: Check update'),tr('USB-Strom erforderlich','USB power required'))
+show(tr('B: Update prüfen','B: Check update'),tr('USB oder Akku über 50 %','USB or battery above 50%'))
 while True:
     badge.poll()
     if badge.pressed(BUTTON_B):
@@ -81,5 +86,6 @@ while True:
         except Exception as e:
             print('CURNT Tufty OTA:',type(e).__name__,str(e))
             detail=tr('Dateisystem schreibgeschützt (30)','Read-only filesystem (30)') if isinstance(e,OSError) and e.args and e.args[0]==30 else str(e) or type(e).__name__
+            if detail=='USB power or battery above 50% required':detail=tr('USB oder Akku über 50 %','USB or battery above 50%')
             show(tr('Update fehlgeschlagen','Update failed'),detail)
     time.sleep_ms(30)

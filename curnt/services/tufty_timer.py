@@ -47,14 +47,14 @@ _FILE_LOCK = threading.RLock()
 _WORKER = None
 
 
-def _valid_seconds(value):
+def _valid_seconds(value, precise=False):
     # Reject booleans and fractions, always use 30s increments.
     try:
         num = int(value)
     except (TypeError, ValueError, OverflowError):
         raise ValueError('Ungültige Zeit')
-    if isinstance(value, bool) or str(value).strip() != str(num) or not MIN_SECONDS <= num <= MAX_SECONDS or num % 30:
-        raise ValueError('Zeit: 30 Sekunden bis 12 Stunden, in 30-Sekunden-Schritten')
+    if isinstance(value, bool) or str(value).strip() != str(num) or not (1 if precise else MIN_SECONDS) <= num <= MAX_SECONDS or (not precise and num % 30):
+        raise ValueError('Zeit: 1 Sekunde bis 12 Stunden' if precise else 'Zeit: 30 Sekunden bis 12 Stunden, in 30-Sekunden-Schritten')
     return num
 
 
@@ -340,13 +340,23 @@ def command(config_path, key, setup, payload):
             if type(index) is not int or not 0 <= index <= len(setup['presets']):
                 raise ValueError('Unbekannte Timer-Vorlage')
             if index == 0:
-                seconds = _valid_seconds(payload.get('seconds'))
+                item=badgeware.entries(badgeware.load(config_path)).get(key,{})
+                seconds = _valid_seconds(payload.get('seconds'), precise=badgeware.hardware_type(item)=='presto')
                 name, action, alarm = 'Manuell', setup['manual_action'], setup['manual_alarm']
             else:
                 selection = setup['presets'][index-1]
                 seconds, name, action, alarm = selection['seconds'], selection['name'], selection['action'], selection['alarm']
+            timer_room=payload.get('timer_room')
+            if timer_room is not None:
+                doc=badgeware.load(config_path)
+                if badgeware.hardware_type(badgeware.entries(doc).get(key,{}))!='presto':
+                    raise PermissionError('Presto required')
+                if not isinstance(timer_room,str) or timer_room not in badgeware.presto_timer_choices(doc,key):
+                    raise ValueError('Timer room not allowed or no chime output')
+                if alarm.get('tone')!='none':
+                    alarm=dict(alarm,speaker=badgeware.presto_timer_targets(doc)[timer_room])
             uid = payload.get('dock_uid')
-            if uid is not None and alarm['output'] != 'fixed':
+            if timer_room is None and uid is not None and alarm['output'] != 'fixed':
                 from curnt.services.tufty_dock import normalize_uid
                 from curnt.services.tufty_audio_outputs import validate_target
                 doc = badgeware.load(config_path)

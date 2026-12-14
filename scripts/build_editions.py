@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build synchronized Full/Core release packages from the canonical Full source tree."""
-import argparse, hashlib, gzip, io, json, tarfile, sys
+import argparse, hashlib, gzip, io, json, tarfile, sys, re
 from check_release_identity import check as check_release_identity
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -11,13 +11,20 @@ CORE_SKIP={'audit','docs','examples','flow_browser_fixture.html','firmware','cur
 # root-level RC journals, screenshots or the old browser fixture.
 CORE_ROOT_DOCS={'CORE_EDITION.md','README.md','DEBIAN_X86_64.md',
                 'KNOWN_ISSUES.md','THIRD_PARTY_NOTICES.md','LICENSE_AUDIT.md',
-                'STORY.md','PATCHNOTES_0.7.7.md','PATCHNOTES_0.7.7rc34.md','PATCHNOTES_0.7.7rc33.md','PATCHNOTES_0.7.7rc32.md','PATCHNOTES_0.7.7rc31.md','PATCHNOTES_0.7.7rc30.md','PATCHNOTES_0.7.7rc29.md','PATCHNOTES_0.7.7rc28.md','PATCHNOTES_0.7.7rc27.md','PATCHNOTES_0.7.7rc26.md','PATCHNOTES_0.7.7rc25.md','PATCHNOTES_0.7.7rc24.md','PATCHNOTES_0.7.7rc23.md','PATCHNOTES_0.7.7rc22.md','PATCHNOTES_0.7.7rc21.md','PATCHNOTES_0.7.7rc20.md','PATCHNOTES_0.7.7rc19.md','PATCHNOTES_0.7.7rc18.md','PATCHNOTES_0.7.7rc17.md','PATCHNOTES_0.7.7rc16.md','PATCHNOTES_0.7.7rc15.md','PATCHNOTES_0.7.7rc14.md','PATCHNOTES_0.7.7rc13.md','PATCHNOTES_0.7.7rc12.md','PATCHNOTES_0.7.7rc11.md','PATCHNOTES_0.7.7rc10.md','PATCHNOTES_0.7.7rc9.md','PATCHNOTES_0.7.7rc8.md','PATCHNOTES_0.7.7rc7.md','PATCHNOTES_0.7.7rc6.md','PATCHNOTES_0.7.7rc5.md','PATCHNOTES_0.7.7rc4.md','PATCHNOTES_0.7.7rc3.md','PATCHNOTES_0.7.7rc2.md','PATCHNOTES_0.7.7rc1.md','PATCHNOTES_0.7.6.md','PATCHNOTES_0.7.5.md','PATCHNOTES_0.7.5rc3.md','PATCHNOTES_0.7.5rc2.md','PATCHNOTES_0.7.5rc1.md','PATCHNOTES_0.7.4.md','PATCHNOTES_0.7.3.md','PATCHNOTES_0.7.3rc4.md','PATCHNOTES_0.7.3rc3.md','PATCHNOTES_0.7.3rc2.md','PATCHNOTES_0.7.3rc1.md','PATCHNOTES_0.7.1.md','PATCHNOTES_0.7.2.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
+                'STORY.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
+# Public Core documentation contains stable-to-stable notes only. Keep the
+# 0.7.x public release history; RC journals remain in the canonical Full tree.
+CORE_STABLE_NOTES=re.compile(r'PATCHNOTES_(\d+)\.(\d+)\.(\d+)(?:hf\d+)?\.md\Z')
+def public_stable_notes(rel):
+    match=CORE_STABLE_NOTES.fullmatch(rel)
+    return bool(match and tuple(map(int,match.groups())) >= (0,7,1))
+
 def filtered(rel):
     if rel.startswith(('docs/core/', 'docs/screenshots/')):
         return False
     if rel.startswith('core_public_docs/'):
         return True
-    if '/' not in rel and rel.endswith('.md') and rel not in CORE_ROOT_DOCS:
+    if '/' not in rel and rel.endswith('.md') and rel not in CORE_ROOT_DOCS and not public_stable_notes(rel):
         return True
     return any(rel==x or rel.startswith(x+'/') for x in CORE_SKIP)
 def transform(rel,data):
@@ -43,7 +50,7 @@ def build(out):
         rel=p.relative_to(ROOT).as_posix()
         if any(x in SKIP for x in p.relative_to(ROOT).parts) or p.suffix in ('.pyc','.pyo') or rel in {'EDITION','BUILD_MANIFEST.json'}: continue
         if p.is_symlink(): raise ValueError('Unexpected symlink '+rel)
-        if p.is_file(): files[rel]=(p.read_bytes(),p.stat().st_mode&0o777)
+        if p.is_file(): files[rel]=(p.read_bytes(),0o755 if p.stat().st_mode&0o111 else 0o644)
     digest=hashlib.sha256()
     for rel,(data,mode) in files.items(): digest.update(rel.encode()+b'\0'+str(mode).encode()+b'\0'+hashlib.sha256(data).digest())
     out.mkdir(parents=True,exist_ok=True)
@@ -53,7 +60,9 @@ def build(out):
         if edition=='core':
             for k,(data,mode) in files.items():
                 if k.startswith('core_public_docs/'):
-                    entries[k.split('/',1)[1]]=(data,mode)
+                    public_path=k.split('/',1)[1]
+                    if not filtered(public_path):
+                        entries[public_path]=(data,mode)
         entries['EDITION']=((edition+'\n').encode(),0o644)
         entries['BUILD_MANIFEST.json']=(json.dumps({'version':version,'edition':edition,'source_sha256':digest.hexdigest(),'exclusions':sorted(CORE_SKIP)+['root-level historical Markdown files'] if edition=='core' else []},indent=2).encode()+b'\n',0o644)
         with (out/(name+'.tar.gz')).open('wb') as raw, gzip.GzipFile(filename='',fileobj=raw,mtime=0,mode='wb') as gz, tarfile.open(fileobj=gz,mode='w') as tar:

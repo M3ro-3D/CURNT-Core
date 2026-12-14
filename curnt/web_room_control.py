@@ -128,7 +128,28 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), ha_areas=N
 .rc-rooms .rc-room-sensors::before{content:attr(data-section-label);font-weight:600;font-size:12px;flex:0 0 100%;margin-bottom:1px}
 </style>'''
     css += '<style>.rc-tag-assignments{padding:9px 12px!important}.rc-tag-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#ccc)}.rc-tag-row label{display:grid;gap:2px!important;margin:0!important}.rc-tag-row small{font-size:11px;opacity:.7}.rc-tag-row select{width:100%!important}@media(max-width:460px){.rc-tag-row{grid-template-columns:1fr}}</style>'
-    out = css+'<section class="page-section page-active page-first rc-rooms" data-functions-label="'+t('Funktionen','functions')+'" data-assigned-label="'+((t('Standardraum','Default room') if rid==badgeware.resolved_fixed_room(doc,key) else t('Raumwechsel erlaubt','Room selection allowed')) if is_presto else t('Auf diesem Tufty','On this Tufty'))+'" data-unassigned-label="'+t('Nicht zugeordnet','Not assigned')+'" data-switch-error="'+t('Änderung konnte nicht gespeichert werden','Change could not be saved')+'" data-extra-label="'+t('Weitere Einzelgeräte','Additional individual devices')+'" data-selected-label="'+t('ausgewählt','selected')+'" data-tile-invalid-label="'+t('Kachelgerät ist nicht mehr ausgewählt','Tile device is no longer selected')+'" data-tile-empty-label="'+t('Bitte mindestens eine Kachel hinzufügen','Add at least one tile')+'"><div class="rc-topline"><h3>ROOM CONTROL</h3>'+help_trigger('tufty-room',t('Hilfe','Help'))+'</div>'
+    css += r'''<style>
+/* One room frame; internal grouping comes from alignment, not nested boxes. */
+.rc-rooms .rc-settings-row{border-top:0;border-bottom:0;padding:3px 0;margin:3px 0;gap:5px 10px}
+.rc-rooms .rc-room-sensors{border:0!important;padding:0!important;margin:3px 0 5px!important;gap:4px 10px}
+.rc-rooms .rc-nav-settings{border:0!important;border-radius:0!important;padding:0!important;margin:4px 0!important;container-type:inline-size}
+.rc-rooms .rc-nav-custom{padding-top:4px}
+.rc-rooms .rc-nav-list{gap:0}
+.rc-rooms .rc-nav-item{border:0!important;border-radius:0!important;border-bottom:1px solid var(--line,#ccc)!important;padding:3px 0!important;gap:3px 4px;min-height:30px}
+.rc-rooms .rc-nav-item:last-child{border-bottom:0!important}
+.rc-rooms .rc-nav-color-box{grid-column:3/4;grid-row:2;margin:0!important;justify-content:flex-end;gap:4px}
+.rc-rooms .rc-nav-color-box>span{display:none}
+.rc-rooms .rc-nav-color-box select{width:auto!important;max-width:115px!important;min-height:26px!important;padding:3px 5px!important;margin:0!important;font-size:12px!important}
+.rc-rooms .rc-nav-add{margin-top:4px}
+.rc-rooms .rc-nav-error:empty{display:none}
+@container (min-width:550px){
+ .rc-rooms .rc-nav-item{grid-template-columns:12px minmax(96px,1fr) minmax(125px,1.6fr) minmax(82px,100px) repeat(3,28px)}
+ .rc-rooms .rc-nav-kind{grid-column:2;grid-row:1}.rc-rooms .rc-nav-entity{grid-column:3;grid-row:1}
+ .rc-rooms .rc-nav-color-box{grid-column:4;grid-row:1}.rc-rooms .rc-nav-color-box select{width:100%!important;max-width:100%!important}
+ .rc-rooms .rc-nav-up{grid-column:5;grid-row:1}.rc-rooms .rc-nav-down{grid-column:6;grid-row:1}.rc-rooms .rc-nav-remove{grid-column:7;grid-row:1}
+}
+</style>'''
+    out = css+'<section class="page-section page-active page-first rc-rooms" data-functions-label="'+t('Funktionen','functions')+'" data-assigned-label="'+(t('Raumwechsel erlaubt','Room selection allowed') if is_presto else t('Auf diesem Tufty','On this Tufty'))+'" data-unassigned-label="'+t('Nicht zugeordnet','Not assigned')+'" data-switch-error="'+t('Änderung konnte nicht gespeichert werden','Change could not be saved')+'" data-extra-label="'+t('Weitere Einzelgeräte','Additional individual devices')+'" data-selected-label="'+t('ausgewählt','selected')+'" data-tile-invalid-label="'+t('Kachelgerät ist nicht mehr ausgewählt','Tile device is no longer selected')+'" data-tile-empty-label="'+t('Bitte mindestens eine Kachel hinzufügen','Add at least one tile')+'"><div class="rc-topline"><h3>ROOM CONTROL</h3>'+help_trigger(('presto-room' if is_presto else 'tufty-room'),t('Hilfe','Help'))+'</div>'
     if message: out+='<p role="status">'+esc(message[0] if isinstance(message,(tuple,list)) else message)+'</p>'
     idle=item.get('room_idle_seconds',180)
     if idle not in (0,60,120,180,300,600,900):idle=180
@@ -150,10 +171,11 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), ha_areas=N
     for rid,r in rooms.items():
         cats={c['kind']:c for c in r['categories']};order=list(cats)+[k for k in rc.KINDS if k not in cats]
         granted=(rid in badgeware.presto_room_choices(doc,key)) if is_presto else rid in item.get('room_access',[])
-        out+='<div class="rc-room-shell" data-room-id="'+esc(rid)+'"><details class="rc-room rc-existing-room" name="rc-room-editor"'+(' open' if len(rooms)==1 else '')+'><summary>'+esc(r['name'])+'<span class="rc-room-summary-meta">'+str(len(cats))+' '+t('Funktionen','functions')+' · '+(((t('Standardraum','Default room') if rid==badgeware.resolved_fixed_room(doc,key) else t('Raumwechsel erlaubt','Room selection allowed')) if is_presto else t('Auf diesem Tufty','On this Tufty')) if granted else t('Nicht zugeordnet','Not assigned'))+'</span></summary>'+form('save',rid)+'<div class="rc-flex rc-identity"><label>'+t('Raumname','Room name')+'<input name="room_name" value="'+esc(r['name'])+'" required maxlength="64"></label><label>'+t('HA-Raum','HA area')+area_select(r.get('area',''))+'</label></div>'
+        out+='<div class="rc-room-shell" data-room-id="'+esc(rid)+'" data-assigned-label="'+esc(t('Standardraum','Default room') if is_presto and rid==badgeware.resolved_fixed_room(doc,key) else t('Raumwechsel erlaubt','Room selection allowed') if is_presto else t('Auf diesem Tufty','On this Tufty'))+'"><details class="rc-room rc-existing-room" name="rc-room-editor"'+(' open' if len(rooms)==1 else '')+'><summary>'+esc(r['name'])+'<span class="rc-room-summary-meta">'+str(len(cats))+' '+t('Funktionen','functions')+' · '+(((t('Standardraum','Default room') if rid==badgeware.resolved_fixed_room(doc,key) else t('Raumwechsel erlaubt','Room selection allowed')) if is_presto else t('Auf diesem Tufty','On this Tufty')) if granted else t('Nicht zugeordnet','Not assigned'))+'</span></summary>'+form('save',rid)+'<div class="rc-flex rc-identity"><label>'+t('Raumname','Room name')+'<input name="room_name" value="'+esc(r['name'])+'" required maxlength="64"></label><label>'+t('HA-Raum','HA area')+area_select(r.get('area',''))+'</label></div>'
         # Separate read-only sensors describe the room, not the heating control.
         def sensor_dropdown(kind, old_id, candidates, name, default_text):
             options=dict(candidates)
+            if kind=='humidity':options['thermostat']={'name':t('Vom Thermostat','From thermostat'),'area':r.get('area','')}
             if old_id and old_id not in options:options[old_id]={'name':old_id,'area':''}
             candidates_order=sorted(options,key=lambda eid:(not bool(r.get('area') and options[eid]['area']==r['area']),options[eid]['name'].casefold()))
             return '<label>'+name+' <select class="rc-room-'+kind+'" name="room_'+kind+'_sensor"><option value="">'+default_text+'</option>'+''.join('<option value="'+esc(e)+'"'+(' selected' if e==old_id else '')+'>'+esc(options[e]['name'])+'</option>' for e in candidates_order)+'</select></label>'
@@ -425,7 +447,7 @@ SCRIPT=r'''<script>
     const active=direct?options:
       enabledRows.map(row=>({row,kind:row.dataset.kind,eid:row.querySelector('.rc-main').value,ink:row.dataset.kind==='light'?(row.querySelector('.rc-main-color')?.value||colors.light):colors[row.dataset.kind],label:row.dataset.previewName}));
     out.replaceChildren();
-    const summary=form.closest('.rc-existing-room')?.querySelector('.rc-room-summary-meta');if(summary){const granted=form.closest('.rc-room-shell')?.querySelector('.rc-room-switch input[name=room_assigned]')?.checked;summary.textContent=active.length+' '+root.dataset.functionsLabel+' · '+(granted?root.dataset.assignedLabel:root.dataset.unassignedLabel);}
+    const summary=form.closest('.rc-existing-room')?.querySelector('.rc-room-summary-meta');if(summary){const granted=form.closest('.rc-room-shell')?.querySelector('.rc-room-switch input[name=room_assigned]')?.checked;summary.textContent=active.length+' '+root.dataset.functionsLabel+' · '+(granted?(form.closest('.rc-room-shell')?.dataset.assignedLabel||root.dataset.assignedLabel):root.dataset.unassignedLabel);}
     form.querySelector('.rc-tu-name').textContent=form.querySelector('input[name="room_name"]').value||tileTexts.room;
     const roomStatus=form.querySelector('.rc-tu-room-status');
     const sensorBox=form.querySelector('.rc-room-sensors');
@@ -441,7 +463,7 @@ SCRIPT=r'''<script>
     const climateId=direct?active.find(o=>o.kind==='climate')?.eid:thermostat?.querySelector('.rc-main').value;
     const temp=tempEid?states[tempEid]:climateId?states[climateId]:null;
     const measured=temp?.current;
-    const humidity=humidityEid?states[humidityEid]?.current:null;
+    const humidity=humidityEid==='thermostat'?states[climateId]?.current_humidity:humidityEid?states[humidityEid]?.current:null;
     let stats=[];
     if(tempEid||climateId)stats.push(tileTexts.actual+' '+(measured===undefined||measured===null?'—':number(measured)+' '+(temp.current_unit||'°C')));
     if(humidityEid)stats.push(tileTexts.humidity+' '+(humidity===undefined||humidity===null?'—':number(humidity)+' %'));
@@ -475,7 +497,7 @@ SCRIPT=r'''<script>
     const update=()=>{
       label.textContent=input.checked?tileTexts.switchOn:tileTexts.switchOff;
       const count=meta.textContent.split(' ')[0];
-      meta.textContent=count+' '+root.dataset.functionsLabel+' · '+(input.checked?root.dataset.assignedLabel:root.dataset.unassignedLabel);
+      meta.textContent=count+' '+root.dataset.functionsLabel+' · '+(input.checked?(shell.dataset.assignedLabel||root.dataset.assignedLabel):root.dataset.unassignedLabel);
     };
     switchForm.addEventListener('submit',async e=>{
       e.preventDefault();input.disabled=true;status.textContent='';

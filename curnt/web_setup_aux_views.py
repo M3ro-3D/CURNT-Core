@@ -1004,12 +1004,6 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                 html.escape(item['location'])+'</code></div>')
     speaker_rows = ''.join(speaker_row(item) for item in speaker_items)
     audio_title = 'Audio outputs' if language == 'en' else 'Audioausgabe'
-    audio_info = ('Discover Raumfeld devices via LAN or Home Assistant media players on demand. '
-                  'Devices with announcement support preserve music themselves. Other HA devices '
-                  'can play MP3 only while idle; CURNT will not blindly resume music.' if language == 'en' else
-                  'Raumfeld-Geräte im LAN und Home-Assistant-Mediaplayer gezielt laden. '
-                  'Geräte mit Ansagefunktion stellen ihre Musik selbst wieder her. '
-                  'Andere HA-Geräte spielen MP3 nur im Leerlauf ab; CURNT setzt Musik nicht blind fort.')
     raumfeld_button = 'Discover Raumfeld' if language == 'en' else 'Raumfeld suchen'
     ha_button = 'Load HA media players' if language == 'en' else 'HA-Mediaplayer laden'
     from curnt.services import raumfeld_multiroom as multiroom
@@ -1020,14 +1014,31 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
         +('Recognize comma-separated Spotify speaker groups' if language=='en' else 'Spotify-Lautsprechergruppen automatisch erkennen')+'</label>'
         '<p class="hint">'+('Existing speaker assignments are retained. Commands control the active group. Join/leave is available for discovered Raumfeld speakers; first join may switch Spotify to Multiroom.' if language=='en' else 'Bestehende Lautsprecherzuordnungen bleiben erhalten. Befehle steuern die aktive Gruppe. Beitreten/Verlassen ist für erkannte Raumfeld-Lautsprecher verfügbar; der erste Beitritt kann Spotify auf Multiroom umstellen.')+'</p>'
         '<button type="submit">'+('Save' if language=='en' else 'Speichern')+'</button></form>')
+    from curnt.services import badgeware as bw
+    audio_doc=bw.load(CONFIG_PATH.parent/'tufty_music.json')
+    room_audio=''
+    if any(bw.hardware_type(v)=='presto' for v in bw.entries(audio_doc).values()):
+        e=lambda value:html.escape(str(value),quote=True)
+        t=lambda de,en:en if language=='en' else de
+        targets=bw.presto_timer_targets(audio_doc)
+        rows=[]
+        for rid,room in audio_doc.get('room_control_rooms',{}).items():
+            selected=targets.get(rid,'')
+            opts='<option value="">'+t('Kein Gongziel','No chime output')+'</option>'
+            if selected and selected not in {i['location'] for i in speaker_items}:
+                opts+='<option selected value="'+e(selected)+'">'+t('Bisheriges Ziel (nicht gefunden)','Previous target (not found)')+'</option>'
+            for i in speaker_items:
+                opts+='<option value="'+e(i['location'])+'"'+(' selected' if i['location']==selected else '')+'>'+e(i['name'])+'</option>'
+            rows.append('<label class="system-row"><span>'+e(room.get('name',rid))+'</span><select name="gong_'+e(rid)+'">'+opts+'</select></label>')
+        if rows:
+            room_audio=('<details><summary>'+t('Gongziele für Presto-Räume','Chime outputs for Presto rooms')+'</summary><form method="post" action="/system/presto-timer-rooms"><input type="hidden" name="csrf_token" value="'+e(csrf_token)+'"><input type="hidden" name="return_page" value="system"><div class="system-list">'+''.join(rows)+'</div><button type="submit">'+t('Speichern','Save')+'</button></form></details>')
     raumfeld_html = (
         '<section id="raumfeld-system"><h3>'+audio_title+'</h3>'
-        '<p class="hint">'+audio_info+'</p>'
         '<div class="test-grid"><button type="button" class="secondary" id="bw-raumfeld-search">'+raumfeld_button+'</button>'
         '<button type="button" class="secondary" id="bw-ha-audio-search">'+ha_button+'</button>'
         '<span class="hint" id="bw-raumfeld-status" role="status"></span></div>'
         '<details id="audio-output-list"><summary>'+str(len(speaker_items))+' '+('saved audio outputs' if language=='en' else 'gespeicherte Audioausgaben')+'</summary><div id="bw-raumfeld-results" class="raumfeld-results">'+speaker_rows+'</div></details>'
-        +multiroom_form+
+        +multiroom_form+room_audio+
         '<script>(()=>{const room=document.getElementById("bw-raumfeld-search"),ha=document.getElementById("bw-ha-audio-search"),'
         'status=document.getElementById("bw-raumfeld-status"),results=document.getElementById("bw-raumfeld-results");if(!room||!ha)return;'
         'async function scan(source){room.disabled=true;ha.disabled=true;status.textContent="Suche …";'
@@ -1077,7 +1088,7 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                 .replace('CURNT-Verbund, Displays und MeshCore bleiben erhalten.', 'Der Badgeware-Verbund bleibt erhalten.')
                 .replace('Name dieser CURNT-Instanz; erscheint auch auf dem Splashscreen.', 'Name dieser CURNT-Instanz.')
                 .replace('Das E-Paper übernimmt die Sprache beim nächsten regulären Update.', 'Sprache des Webinterfaces.')
-                .replace('Prüft ausschließlich den neuesten Stable-Release im privaten offiziellen CURNT-GitHub-Repository. Ein Update wird erst nach deiner Bestätigung installiert; anschließend verteilt der Master es wie gewohnt an seine CURNT-Nodes.', 'Prüft den neuesten öffentlichen Core-Stable-Release. Für öffentliche Releases ist kein GitHub-Token erforderlich. Ein Update wird erst nach deiner Bestätigung installiert.')
+                .replace('Prüft ausschließlich den neuesten Stable-Release im privaten offiziellen CURNT-GitHub-Repository. Ein Update wird erst nach deiner Bestätigung installiert; anschließend verteilt der Master es wie gewohnt an seine CURNT-Nodes.', 'Prüft den neuesten öffentlichen Core-Stable-Release. Ein Update wird erst nach deiner Bestätigung installiert.')
                 .replace('GitHub-Zugang nicht eingerichtet', 'Kein GitHub-Token (öffentlicher Zugriff)')
                 .replace('Täglicher Neustart nach der Sleep-Phase','Täglicher Neustart')
                 .replace('Empfohlen für 24/7-Betrieb. CURNT startet einmal täglich direkt nach Ende der Nachtpause neu.', 'Optional. Täglich um 00:00 Uhr.'))

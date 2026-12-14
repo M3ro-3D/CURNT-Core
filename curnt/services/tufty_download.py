@@ -19,6 +19,8 @@ APP_LABELS = {
     'curnt_timer': 'TIMER',
     'curnt_hub': 'CURNT HUB',
 }
+FONT_OTA_PATH = "system/assets/fonts/CURNT-Sora-Medium.af"
+FONT_USB_PATH = "assets/fonts/CURNT-Sora-Medium.af"
 MAX_ARCHIVE_FILE_BYTES = 512 * 1024  # A single app file should never approach this size.
 
 
@@ -62,7 +64,7 @@ def archive_for_device(config_path: Path, key: str, *, source_root: Path = ASSET
         source_root / 'apps/curnt_update/icon.png',
         source_root / 'ICON-LICENSE.txt',
         source_root / 'LICENSE',
-        source_root / 'system/assets/fonts/CURNT-Sora-Medium.af',
+        source_root / FONT_OTA_PATH,
         source_root / 'licenses/Sora-OFL.txt',
     ]
     for app in apps:
@@ -86,6 +88,8 @@ def archive_for_device(config_path: Path, key: str, *, source_root: Path = ASSET
                 raise ValueError('Ungueltige Tufty-Paketdatei: ' + path.name)
             # Only fixed source tree assets are ever eligible, never user-supplied paths.
             relative = path.relative_to(source_root).as_posix()
+            if relative == FONT_OTA_PATH:
+                relative = FONT_USB_PATH
             info = zipfile.ZipInfo(relative, date_time=(2020, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o644 << 16)

@@ -61,6 +61,13 @@ class WebGetMixin:
 
     def _do_GET(self) -> None:
         print_path = urllib.parse.urlparse(self.path).path
+        if print_path in ('/api/tufty/music/state','/api/tufty/room/rooms','/api/tufty/room/state','/api/tufty/print/printers','/api/tufty/print/state','/api/tufty/timer/state') and self.headers.get('X-CURNT-Version'):
+            # HTTPS allowlist is checked before this dispatcher. Only an authenticated
+            # registered Tufty may report its own installed version.
+            if store_for(CONFIG_PATH).local_role() in {'active','standalone'}:
+                from curnt.services.badgeware_update import record_version
+                try:record_version(CONFIG_PATH.parent/'tufty_music.json',self.headers.get('Authorization'),self.headers.get('X-CURNT-Version'))
+                except (ValueError,OSError):pass
         if print_path.startswith("/api/meshcore/"):
             self.send_error(404); return
         if print_path.startswith('/api/tufty/timer/chime/'):
@@ -99,7 +106,7 @@ class WebGetMixin:
         from curnt.edition import is_core
         if is_core():
             path = urllib.parse.urlparse(self.path).path
-            allowed = {'/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
+            allowed = {'/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/device-updates', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
             if path not in allowed and not path.startswith(('/assets/fonts/','/api/tufty/timer/chime/')):
                 self.send_error(404)
                 return
@@ -212,6 +219,12 @@ class WebGetMixin:
         if not session:
             self.send_html(render_login(), 401)
             return
+        if print_path == '/api/device-updates':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                self.send_json({'error':'master_only'},403);return
+            from curnt.web_badgeware import update_overview
+            lang=(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('lang') or ['de'])[0]
+            self.send_json({'html':update_overview(CONFIG_PATH.parent/'tufty_music.json',lang)});return
         if urllib.parse.urlparse(self.path).path == '/api/tufty/nfc/last':
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                 self.send_json({'error':'master_only'},403); return

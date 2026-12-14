@@ -16,7 +16,7 @@ from curnt import update_release as update
 CORE = 'https://api.github.com/repos/M3ro-3D/CURNT-Core'
 FULL = 'https://api.github.com/repos/M3ro-3D/CURNT'
 CURRENT = (Path(__file__).resolve().parents[1]/'VERSION').read_text().strip()
-major, minor, patch_version = map(int, CURRENT.split('rc')[0].split('.'))
+major, minor, patch_version = map(int, CURRENT.split('rc')[0].split('hf')[0].split('.'))
 NEXT = f'{major}.{minor}.{patch_version+1}'
 
 

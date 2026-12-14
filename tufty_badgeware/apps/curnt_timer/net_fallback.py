@@ -40,6 +40,11 @@ _last_failure=None
 def send(base,path,payload,headers,wifi,cache_path):
     global _last_failure
     try:
+        if payload is None and 'X-CURNT-Version' not in headers:
+            try:
+                with open('/system/curnt_tufty_release.txt') as f:version=f.read().strip()
+                if version:headers=dict(headers);headers['X-CURNT-Version']=version
+            except OSError:pass
         response=_send(base,path,payload,headers,wifi,cache_path)
         _last_failure=None
         return response

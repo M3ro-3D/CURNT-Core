@@ -181,7 +181,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     is_presto = badgeware.hardware_type(badgeware.entries(doc)[key])=='presto'
     tones = available(Path(path).parent)
     speakers_json = json.dumps(cached_outputs(Path(path).parent), ensure_ascii=False).replace('<', r'\u003c')
-    out = compact_head('CURNT TIMER', 'tufty-timer', language) + CSS
+    out = compact_head('CURNT TIMER', ('presto-timer' if is_presto else 'tufty-timer'), language) + CSS
     out += '<div class="timer-configuration">'
     if is_presto: out += '<style>.timer-configuration label:has([data-gong-output]),.timer-configuration [data-nfc-gong-hint]{display:none!important}</style>'
     if message:

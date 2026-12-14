@@ -97,7 +97,13 @@ def snapshot(path, header, private, app=None):
 
 def handle(handler, path, private):
     try:
-        handler.send_json(snapshot(path, handler.headers.get('Authorization'), private, handler.headers.get('X-CURNT-App')))
+        data=snapshot(path, handler.headers.get('Authorization'), private, handler.headers.get('X-CURNT-App'))
+        version=handler.headers.get('X-CURNT-Version')
+        if version:
+            from curnt.services.badgeware_update import record_version
+            try:record_version(path,handler.headers.get('Authorization'),version)
+            except (ValueError,OSError):pass
+        handler.send_json(data)
     except PermissionError:
         handler.send_json({'error':'unauthorized'},401)
     except Exception:

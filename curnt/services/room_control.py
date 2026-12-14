@@ -96,6 +96,15 @@ def humidity_reading(state):
     if unit != '%' or value is None or not 0<=value<=100: return None, '%'
     return value, '%'
 
+def thermostat_humidity(state):
+    if not isinstance(state,dict) or state.get('state') in ('unknown','unavailable',None): return None
+    value=(state.get('attributes') or {}).get('current_humidity')
+    if isinstance(value,bool): return None
+    try: value=float(value)
+    except (TypeError,ValueError): return None
+    return value if math.isfinite(value) and 0<=value<=100 else None
+
+
 def room_readings(room, states):
     """Independent readings; in direct mode only visible climate tiles supply fallback."""
     tid=room.get('temperature_sensor') or ''
@@ -112,7 +121,7 @@ def room_readings(room, states):
         except (TypeError, ValueError):temp=None
         if temp is not None and not math.isfinite(temp):temp=None
         tu=m.get('current_unit') if m else '°C'
-    humid,hu=humidity_reading(states.get(hid)) if hid else (None,'%')
+    humid,hu=(thermostat_humidity(states.get(fallback)),'%') if hid=='thermostat' else humidity_reading(states.get(hid)) if hid else (None,'%')
     return {'temperature':temp,'temperature_unit':tu or '°C',
             'temperature_enabled':bool(tid or fallback),
             'humidity':humid,'humidity_unit':hu,'humidity_enabled':bool(hid)}
@@ -234,7 +243,7 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
             humidity=v('room_humidity_sensor',old.get('humidity_sensor',''))
             by_id={a.get('entity_id'):a for a in ha_states if isinstance(a,dict)}
             for sensor,predicate,sensor_label in ((temp,temperature_sensor,'Temperatursensor'),(humidity,humidity_sensor,'Luftfeuchtesensor')):
-                if sensor and not (predicate(sensor,by_id.get(sensor)) or (re.fullmatch(r'sensor\.[a-z0-9_]+', sensor) and sensor == (old.get('temperature_sensor') or legacy_temp if sensor_label=='Temperatursensor' else old.get('humidity_sensor')))):
+                if sensor and not (sensor_label=='Luftfeuchtesensor' and sensor=='thermostat') and not (predicate(sensor,by_id.get(sensor)) or (re.fullmatch(r'sensor\.[a-z0-9_]+', sensor) and sensor == (old.get('temperature_sensor') or legacy_temp if sensor_label=='Temperatursensor' else old.get('humidity_sensor')))):
                     raise ValueError('Unbekannter '+sensor_label)
             docks=(list(dict.fromkeys(normalize_uid(x.strip()) for x in v('room_docks').splitlines() if x.strip())) if 'room_docks' in form else list(old.get('docks',[])))
             if any(u in r.get('docks',[]) for k,r in registry.items() if k!=rid for u in docks): raise ValueError('NFC-Tag bereits zugeordnet')
@@ -351,7 +360,7 @@ def model(eid,s):
     except (TypeError,ValueError): features=0
     out={'id':eid,'name':str(a.get('friendly_name') or eid),'state':status,'available':status not in ('unknown','unavailable'),'value':None,'min':0,'max':100,'step':5,'mode':'toggle','toggle':domain in ('light','fan','switch','humidifier')}
     if domain=='climate':
-        out.update(mode='value' if features&1 and all(num(a.get(k)) for k in ('temperature','min_temp','max_temp')) else 'readonly', value=a.get('temperature'),min=a.get('min_temp'),max=a.get('max_temp'),step=a.get('target_temp_step') or 0.5,current=a.get('current_temperature'),current_unit=a.get('temperature_unit','°C'),unit=a.get('temperature_unit','°'),toggle=False)
+        out.update(mode='value' if features&1 and all(num(a.get(k)) for k in ('temperature','min_temp','max_temp')) else 'readonly', value=a.get('temperature'),min=a.get('min_temp'),max=a.get('max_temp'),step=a.get('target_temp_step') or 0.5,current=a.get('current_temperature'),current_unit=a.get('temperature_unit','°C'),current_humidity=thermostat_humidity(s),unit=a.get('temperature_unit','°'),toggle=False)
     elif domain=='light':
         modes=a.get('supported_color_modes') or []
         if any(m not in ('onoff','unknown') for m in modes): out.update(mode='value',value=round((a.get('brightness') or 0)*100/255) if status=='on' else 0,step=5)

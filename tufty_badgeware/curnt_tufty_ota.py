@@ -152,10 +152,21 @@ def validate(response):
     if not set(SHARED).issubset(names) or not any('apps/'+app+'/__init__.py' in names for app in APPS):raise ValueError('Incomplete payload')
     return job,manifest,target
 
+def power_allowed(badge):
+    # USB or a verified battery reading strictly above 50 percent.
+    try:
+        if badge.usb_connected() is True:return True
+    except Exception:pass
+    try:
+        level=badge.battery_level()
+        return type(level) in (int,float) and 50 < level <= 100
+    except Exception:return False
+
+
 def install(response,progress,has_power):
     if not BOOT_HOOK_RAN:raise OSError('Boot hook required')
     if exists(JOURNAL):raise OSError('Unresolved journal')
-    if not has_power():raise OSError('USB power required')
+    if not has_power():raise OSError('USB power or battery above 50% required')
     validate(response)
     result=writable(lambda:_install_writable(response,progress,has_power))
     try:check()
@@ -179,17 +190,17 @@ def _install_writable(response,progress,has_power):
             p=path_for(e['name'])+'.ota-new';offset=0
             with open(p,'wb') as f:
                 while offset<e['size']:
-                    if not has_power():raise OSError('USB power required')
+                    if not has_power():raise OSError('USB power or battery above 50% required')
                     data=request('file?job='+job+'&i='+str(e['index'])+'&offset='+str(offset),True)
                     if len(data)!=min(CHUNK,e['size']-offset):raise OSError('Truncated update block')
                     f.write(data);offset+=len(data);done+=len(data);del data;progress(done,total)
             if os.stat(p)[6]!=e['size'] or digest(p)!=e['sha256']:raise OSError('Update hash mismatch')
         sync()
-        if not has_power():raise OSError('USB power required')
+        if not has_power():raise OSError('USB power or battery above 50% required')
         # Revalidate approval and timer idle after the last downloaded byte.
         latest=check()
         if not latest.get('available') or latest.get('job')!=job or latest.get('files')!=manifest:raise OSError('Update no longer approved')
-        if not has_power():raise OSError('USB power required')
+        if not has_power():raise OSError('USB power or battery above 50% required')
         j={'job':job,'changed':changed,'version':target}
         write_json(JOURNAL,j)
         for e in changed:

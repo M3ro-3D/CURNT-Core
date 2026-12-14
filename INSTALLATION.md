@@ -4,11 +4,11 @@
 
 Use a Debian/Raspberry Pi OS computer with systemd, network connectivity and sudo/root access. The installer installs dependencies with apt and pip and downloads the Sora fonts if necessary. Keep a backup before updating an existing installation. No GitHub account is needed for installation from an archive.
 
-Copy `curnt-core-0.7.7.tar.gz` to the master, then run:
+Copy `curnt-core-0.7.8.tar.gz` to the master, then run:
 
 ```bash
-tar -xzf curnt-core-0.7.7.tar.gz
-cd curnt-core-0.7.7
+tar -xzf curnt-core-0.7.8.tar.gz
+cd curnt-core-0.7.8
 sudo ./scripts/install.sh
 sudo reboot
 ```
@@ -52,7 +52,7 @@ If you only intend to use a single CURNT application, the Hub is entirely option
 
 ### Tufty Wi-Fi application updates (experimental)
 
-Install the Bootstrap 2 files from the matching USB package once, even if an older bootstrap is already installed. Follow the early boot hook instructions in the Tufty HUB ZIP. The supported firmware build is `bw-1.29.0-gc` dated 2026-09-23. With USB power connected, approve the update on the device page, open CURNT UPDATE in Badgeware and press B. The first complete OTA update was verified on hardware during rc34; power-loss recovery remains unverified. Keep the existing launcher, credentials and CA.
+Install the Bootstrap 2 files from the matching USB package once, even if an older bootstrap is already installed. Follow the early boot hook instructions in the Tufty HUB ZIP. The supported firmware build is `bw-1.29.0-gc` dated 2026-09-23. With USB power connected or battery above 50%, check Overview for available updates, open CURNT UPDATE in Badgeware and press B. The first complete OTA update was verified on hardware during rc34; power-loss recovery remains unverified. Keep the existing launcher, credentials and CA.
 
 ### Pimoroni Presto
 

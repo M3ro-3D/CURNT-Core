@@ -162,7 +162,11 @@ def fetch_state(net_send,wifi,cache_path,app):
     from curnt_shared_config import SERVER_URL, API_TOKEN
     response = None
     try:
-        response = net_send(SERVER_URL,'/api/tufty/power/state',None,{'Authorization':'Bearer '+API_TOKEN,'X-CURNT-App':app},wifi,cache_path)
+        headers={'Authorization':'Bearer '+API_TOKEN,'X-CURNT-App':app}
+        try:
+            with open('/system/curnt_tufty_release.txt') as f:headers['X-CURNT-Version']=f.read().strip()
+        except OSError:pass
+        response = net_send(SERVER_URL,'/api/tufty/power/state',None,headers,wifi,cache_path)
         return response.json() if response.status_code == 200 else None
     finally:
         if response is not None: response.close()

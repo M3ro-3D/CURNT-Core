@@ -3,9 +3,10 @@ import re
 import threading
 import time
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit, urlencode
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
-from curnt.services.tufty_timer_audio import _lan_ip, cached_speakers, MAX_DESCRIPTION
+from curnt.services.tufty_timer_audio import _lan_ip, cached_speakers, MAX_DESCRIPTION, discover, renderer, soap, validate_location
 from curnt.services.raumfeld_join import parse_zones
 from curnt.services.raumfeld_multiroom import members
 
@@ -55,6 +56,82 @@ def same_source(source, expected):return bool(source) and set(source_names(sourc
 def active_rooms(snapshot):
     return [r for r in snapshot['unassigned'] + [r for z in snapshot['zones'] for r in z['rooms']] if 'active' in r['spotify']]
 
+_IDLE = frozenset(('PAUSED_PLAYBACK','STOPPED','NO_MEDIA_PRESENT'))
+
+
+def other_sessions_idle(snapshot, source):
+    """An active Connect session is not necessarily playing. Unknown is unsafe."""
+    return all(r.get('transport') in _IDLE for r in active_rooms(snapshot) if r['name'] != source)
+
+
+class TransportResolver:
+    """Remember discovered addresses, never cache playback for write decisions.
+
+    Match physical renderer UUIDs from getZones against the observed Raumfeld
+    description URL, not room labels or an arbitrary UPnP speaker. Refresh
+    addresses only after a missing/failed endpoint, with a bounded scan cooldown.
+    Stored speaker configuration is left untouched.
+    """
+    def __init__(self, path):
+        self.path = path
+        self.locations = {}
+        self.last_scan = None
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def index(speakers):
+        result = {}
+        for item in speakers:
+            try:
+                url = validate_location(item['location'])
+                match = re.fullmatch(r'/('+_UUID_PART+r')\.xml', urlsplit(url).path)
+                if match:
+                    result.setdefault('uuid:'+match[1].lower(), set()).add(url)
+            except (KeyError, ValueError, TypeError):
+                continue
+        return {key: next(iter(urls)) for key, urls in result.items() if len(urls)==1}
+
+    @staticmethod
+    def read(location):
+        try:
+            control, service = renderer(location)
+            info = soap(control, service, 'GetTransportInfo', (('InstanceID',0),))
+            if info.get('CurrentTransportStatus') != 'OK':return None
+            return info.get('CurrentTransportState') or None
+        except Exception:
+            return None
+
+    def enrich(self, snapshot, source=None):
+        # Only competing Connect sessions need UPnP status: the selected source
+        # is independently checked by the authenticated Spotify provider.
+        if snapshot['mode'].lower() != 'singleroom':return snapshot
+        rooms = [r for r in active_rooms(snapshot) if source is None or r['name'] != source]
+        if source is None and len(rooms)<2:return snapshot
+        if not rooms:return snapshot
+        with self.lock:
+            if not self.locations and self.last_scan is None:self.locations = self.index(cached_speakers(self.path))
+            def lookup(room):
+                ids=room.get('renderers',[])
+                if len(ids)!=1 or not _UUID.fullmatch(ids[0]):return None
+                return self.locations.get(ids[0].lower())
+            def query(items):
+                with ThreadPoolExecutor(max_workers=min(4,len(items))) as pool:
+                    return list(pool.map(lambda room:self.read(url) if (url:=lookup(room)) else None,items))
+            states=query(rooms)
+            missing=[i for i,state in enumerate(states) if state is None]
+            if missing and (self.last_scan is None or time.monotonic()-self.last_scan>=15):
+                self.last_scan=time.monotonic()
+                try:
+                    # Replace, do not mix old and newly advertised addresses.
+                    self.locations=self.index(discover(timeout=5))
+                except Exception:
+                    self.locations={}
+                    LOG.warning('Raumfeld renderer rediscovery failed',exc_info=True)
+                states=query(rooms)
+            for room,state in zip(rooms,states):room['transport']=state
+        return snapshot
+
+
 def candidate(snapshot,source,target,action):
     """Only exact discovered names; never guess a speaker by its friendly name."""
     rooms = snapshot['unassigned']+[r for z in snapshot['zones'] for r in z['rooms']]
@@ -72,10 +149,10 @@ def candidate(snapshot,source,target,action):
         if action=='leave' and target in old and len(old)>1:
             return {'mode':mode,'zone':z['udn'],'room':by_name[target]['udn'],'old':old,'expected':tuple(n for n in old if n!=target)}
     elif mode=='singleroom' and action=='join' and source in by_name and source!=target:
-        # Never change global mode if another renderer is active or existing
-        # unrelated zones would be affected. Only the tested clean start case.
+        # Never change global mode if another session is playing/unknown or
+        # existing unrelated zones would be affected.
         active=active_rooms(snapshot)
-        if len(active)!=1 or active[0]['name']!=source or snapshot['zones']:return None
+        if not any(r['name']==source for r in active) or not other_sessions_idle(snapshot,source) or snapshot['zones']:return None
         if by_name[source] in snapshot['unassigned'] and by_name[target] in snapshot['unassigned']:
             return {'mode':mode,'zone':'','room':by_name[target]['udn'],'source_room':by_name[source]['udn'],'old':(source,), 'expected':(source,target)}
     return None
@@ -94,8 +171,11 @@ def group_confirm(snapshot, expected, *, active=False):
     return next((z for z in snapshot['zones'] if set(names(z))==set(expected) and (not active or z.get('spotify')=='active')),None)
 
 
-def operate(client, music, source, target, action, expected_plan):
-    snapshot=client.snapshot()
+def operate(client, music, source, target, action, expected_plan, resolver=None):
+    def read_snapshot():
+        s=client.snapshot()
+        return resolver.enrich(s,source) if resolver is not None else s
+    snapshot=read_snapshot()
     p=candidate(snapshot,source,target,action)
     if p is None or p!=expected_plan:raise ValueError('Raumfeld group changed')
     state=music.state()
@@ -121,11 +201,16 @@ def operate(client, music, source, target, action, expected_plan):
         if s.get('track_id')!=track or not same_source(s.get('source'),p['old']):raise RuntimeError('Spotify session changed after pause')
         return s.get('ha_state')=='paused' and not s.get('playing')
     wait_for(paused,interval=1.5)
-    after=client.snapshot()
-    if after['mode'].lower()!='singleroom' or after['zones'] or any(r['name']!=source for r in active_rooms(after)) or not {p['source_room'],p['room']} <= {r['udn'] for r in after['unassigned']}:
+    after=read_snapshot()
+    if after['mode'].lower()!='singleroom' or after['zones'] or not other_sessions_idle(after,source) or not {p['source_room'],p['room']} <= {r['udn'] for r in after['unassigned']}:
         raise RuntimeError('Room membership changed; playback left paused')
     client.write('connectRoomsToZone',roomUDNs=p['source_room']+','+p['room'])
-    wait_for(lambda:group_confirm(client.snapshot(),p['expected']))
+    def created():
+        s=read_snapshot()
+        return s if group_confirm(s,p['expected']) else None
+    grouped=wait_for(created)
+    if grouped['mode'].lower()!='singleroom' or not other_sessions_idle(grouped,source) or len(grouped['zones'])!=1:
+        raise RuntimeError('Another session or zone changed before Spotify mode switch')
     client.write('setSpotifyMode',mode='multiRoom')
     def mode_confirm():
         s=client.snapshot();return s['mode'].lower()=='multiroom' and group_confirm(s,p['expected'])
@@ -168,6 +253,12 @@ _cache={}
 _refreshing=set()
 _job=None
 _results={}
+_resolvers={}
+
+def _resolver(path):
+    with _lock:
+        if path not in _resolvers:_resolvers[path]=TransportResolver(path)
+        return _resolvers[path]
 
 
 def _refresh(path):
@@ -176,7 +267,7 @@ def _refresh(path):
         hosts=list(dict.fromkeys(urlsplit(x['location']).hostname for x in cached_speakers(path)))
         for host in hosts:
             try:
-                c=ZoneClient(host);found.append((c,c.snapshot()))
+                c=ZoneClient(host);found.append((c,_resolver(path).enrich(c.snapshot())))
             except Exception:continue
     finally:
         with _lock:
@@ -220,7 +311,7 @@ def start(path,key,music,source,target,action):
             global _job
             result='failed'
             try:
-                snapshot=operate(client,music,source,target,action,p)
+                snapshot=operate(client,music,source,target,action,p,_resolver(path))
                 with _lock:_cache[path]=(time.monotonic(),[(c,snapshot if c is client else s) for c,s in cached[1]])
                 result='done'
                 if hasattr(music,'_notify'):music._notify({'accepted':True,'confirmed':True})

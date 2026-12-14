@@ -9,15 +9,23 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.7.7
+## What's new in 0.7.8hf1
 
-- **Presto support:** touchscreen control of all four apps, orbital home menu and Full-Cover music layout by default.
-- **Wireless Tufty app updates (experimental):** update over Wi-Fi after a one-time USB bootstrap.
-- **Raumfeld Multiroom (experimental):** join or leave active playback groups from Music Remote.
-- **Hue Room Ambient:** optional album-cover colours on compatible Hue lights.
-- **Refined interfaces:** improved layouts, icons, typography and feedback.
+- Tufty Update: consistent font loading and X2 anti-aliasing.
+- Tufty Room: sufficient space for glyph descenders in device labels.
+- Stable hotfix version support. One-time USB updater replacement is required for existing devices; install the Master hotfix manually from 0.7.8.
 
-See the [release notes](PATCHNOTES_0.7.7.md) for compatibility and current limitations, [Installation](INSTALLATION.md) for upgrade instructions, or [GitHub Releases](https://github.com/M3ro-3D/CURNT-Core/releases) for earlier versions. Existing device-specific HTTPS configurations and saved player layouts are retained.
+See [hotfix release notes](PATCHNOTES_0.7.8hf1.md).
+
+## Previous release: 0.7.8
+
+- Tufty: regenerated Sora Medium and corrected USB installation path with unchanged OTA protocol.
+- Automatic device update provisioning; Tufty OTA with USB or verified battery above 50%.
+- Presto: Room tiles with direct switches and horizontal paging, independent room selectors and timer audio output, improved Music controls.
+- Presto: return to home after confirmed inactivity; native Full-Cover ambient lighting. More compact web UI and device-specific help.
+- Raumfeld: distinguish active playback from paused sessions and rediscover stale renderer addresses.
+
+See the [release notes](PATCHNOTES_0.7.8.md) for compatibility and current limitations, [Installation](INSTALLATION.md) for upgrade instructions, or [GitHub Releases](https://github.com/M3ro-3D/CURNT-Core/releases) for earlier versions. Existing device-specific HTTPS configurations and saved player layouts are retained.
 
 ## The Story Behind CURNT.
 

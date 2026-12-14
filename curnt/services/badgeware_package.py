@@ -12,7 +12,7 @@ MAX_TOTAL=6*1024*1024
 def version(data):
     tree=ast.parse(data.decode('utf-8'))
     versions=[n.value.value for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in n.targets) and isinstance(n.value,ast.Constant) and isinstance(n.value.value,str)]
-    if len(versions)!=1 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:rc[0-9]+)?',versions[0]) or len(versions[0])>48:
+    if len(versions)!=1 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:(?:rc|hf)[0-9]+)?',versions[0]) or len(versions[0])>48:
         raise ValueError('Ungültige Presto-Version / Invalid Presto version')
     return versions[0]
 

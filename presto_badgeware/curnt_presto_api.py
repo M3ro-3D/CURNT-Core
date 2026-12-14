@@ -42,7 +42,7 @@ def brightness(value):
     return value/100 if isinstance(value,(int,float)) and not isinstance(value,bool) and 0<=value<=100 else None
 
 async def settings(page):
-    return await get('presto/settings?app='+('menu' if page<0 else ('music','room','print','timer')[page]))
+    return await get('presto/settings?app='+('menu' if page<0 else ('music','room','print','timer')[page]+'&return_home=1'))
 
 async def read(page, room_id='', printer_index=0):
     if page==0: return await get('music/state')

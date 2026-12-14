@@ -375,7 +375,7 @@ if [[ -n "${USER_RELEASE_HOME}" && -d "${USER_RELEASE_HOME}" ]]; then
     [[ -e "${candidate}" ]] || continue
     candidate_name="$(basename "${candidate}")"
     candidate_base="${candidate_name%.tar.gz}"
-    if [[ ! "${candidate_base}" =~ ^curnt-([0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?)$ ]]; then
+    if [[ ! "${candidate_base}" =~ ^curnt-([0-9]+\.[0-9]+\.[0-9]+((rc|hf)[0-9]+)?)$ ]]; then
       continue
     fi
     candidate_version="${BASH_REMATCH[1]}"
@@ -390,7 +390,7 @@ if [[ -n "${USER_RELEASE_HOME}" && -d "${USER_RELEASE_HOME}" ]]; then
     [[ -e "${candidate}" ]] || continue
     candidate_name="$(basename "${candidate}")"
     candidate_base="${candidate_name%.tar.gz}"
-    if [[ ! "${candidate_base}" =~ ^curnt-([0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?)$ ]]; then
+    if [[ ! "${candidate_base}" =~ ^curnt-([0-9]+\.[0-9]+\.[0-9]+((rc|hf)[0-9]+)?)$ ]]; then
       continue
     fi
     candidate_version="${BASH_REMATCH[1]}"

@@ -125,7 +125,7 @@ class WebPostMixin:
             self.require_csrf(form, session)
             from curnt.edition import is_core
             if is_core():
-                allowed = {'/system/raumfeld-multiroom','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                allowed = {'/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
                 if self.path not in allowed | HUE_PATHS:
                     self.send_error(404)
                     return
@@ -134,6 +134,13 @@ class WebPostMixin:
                     if not set(parse_scopes(_first(form, 'save_scope', ''))).issubset({'system','device'}):
                         self.send_error(403)
                         return
+
+            if self.path == '/system/presto-timer-rooms':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services import badgeware
+                badgeware.configure_presto_timer_targets(CONFIG_PATH.parent/'tufty_music.json',{k[5:]:_first(form,k,'') for k in form if k.startswith('gong_')})
+                self.action_redirect('Gongziele gespeichert.',page='system');return
 
             if self.path == '/system/raumfeld-multiroom':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
@@ -194,7 +201,7 @@ class WebPostMixin:
                 self._curnt_return_page='device'
                 _,contents=(getattr(self,'_curnt_upload_files',{}).get('presto_package') or ('',b''))
                 version=badgeware_update.upload(CONFIG_PATH.parent/'tufty_music.json',key,contents)
-                self.action_redirect('Presto-Paket bereit: '+version,page='device',device='badgeware-'+key); return
+                self.action_redirect('Geräte-Paket bereit: '+version,page='device',device='badgeware-'+key); return
             if self.path == '/multi/badgeware/update':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
                 from curnt.services import badgeware_update

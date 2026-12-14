@@ -42,9 +42,12 @@ class Polygon:
  def rectangle(self,x,y,w,h,corners=(0,0,0,0),stroke=0):self.shape=('rect',(x,y,w,h,corners,stroke))
  def circle(self,*a):self.shape=('circle',a)
  def arc(self,*a):self.shape=('arc',a)
+class Transform:
+ def __init__(self):self.sx=self.sy=1
+ def scale(self,sx,sy):self.sx*=sx;self.sy*=sy
 class Vector:
- def __init__(self,d):self.d=d;self.size=24;self.missing=set();self.bounds=[]
- def set_transform(self,*a):pass
+ def __init__(self,d):self.d=d;self.size=24;self.missing=set();self.bounds=[];self.transform=Transform()
+ def set_transform(self,t):self.transform=t
  def set_antialiasing(self,*a):pass
  def set_font(self,p,size):self.size=size;return True
  def set_font_size(self,n):self.size=n
@@ -59,6 +62,18 @@ class Vector:
   self.d.paint(lambda p:p.text((x,y),s,font=font,fill=self.d.pen,anchor='ls'))
  def draw(self,q):
   k,a=q.shape;pen=self.d.pen
+  if k=='paths' and (self.transform.sx!=1 or self.transform.sy!=1):
+   paths=[[(x*self.transform.sx,y*self.transform.sy) for x,y in pts] for pts in a]
+   xs=[x for pts in paths for x,y in pts];ys=[y for pts in paths for x,y in pts]
+   l=math.floor(min(xs))-2;t=math.floor(min(ys))-2;r=math.ceil(max(xs))+3;b=math.ceil(max(ys))+3
+   mask=Image.new('L',((r-l)*4,(b-t)*4));draw=ImageDraw.Draw(mask)
+   # Match the native even-odd polygon fill, including outline holes.
+   mask=Image.new('1',mask.size)
+   for pts in paths:
+    layer=Image.new('1',mask.size);ImageDraw.Draw(layer).polygon([((x-l)*4,(y-t)*4) for x,y in pts],fill=1)
+    mask=ImageChops.logical_xor(mask,layer)
+   mask=mask.convert('L').resize((r-l,b-t),Image.Resampling.LANCZOS)
+   self.d.im.paste(pen,(l,t,r,b),mask);return
   def f(p):
    if k=='paths':
     mask=Image.new('1',(480,480))
@@ -91,7 +106,7 @@ class JPEG:
   if scale:im=im.resize((im.width//2,im.height//2))
   self.d.im.paste(im,(x,y))
 sys.modules['jpegdec']=types.SimpleNamespace(JPEG=JPEG,JPEG_SCALE_HALF=1,JPEG_SCALE_FULL=0)
-sys.modules.update(presto=types.SimpleNamespace(Presto=Presto),pngdec=types.SimpleNamespace(PNG=PNG),picovector=types.SimpleNamespace(Polygon=Polygon,PicoVector=Vector,Transform=lambda:None,ANTIALIAS_FAST=0,ANTIALIAS_BEST=1),network=types.SimpleNamespace(WLAN=WLAN,STA_IF=0))
+sys.modules.update(presto=types.SimpleNamespace(Presto=Presto),pngdec=types.SimpleNamespace(PNG=PNG),picovector=types.SimpleNamespace(Polygon=Polygon,PicoVector=Vector,Transform=Transform,ANTIALIAS_FAST=0,ANTIALIAS_BEST=1),network=types.SimpleNamespace(WLAN=WLAN,STA_IF=0))
 time.ticks_ms=lambda:int(time.monotonic()*1000);time.ticks_add=lambda a,b:a+b;time.ticks_diff=lambda a,b:a-b
 src=ast.parse((APP/'curnt_presto_app.py').read_text());src.body.pop() # omit asyncio.run(run()) only
 ns={'__name__':'preview'};exec(compile(src,str(APP/'curnt_presto_app.py'),'exec'),ns)

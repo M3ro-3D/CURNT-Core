@@ -18,9 +18,8 @@ def _hardware(path,key):
 
 def _selected(path,key,source=None):
     if _hardware(path,key)=='tufty':
-        if source not in (None,'tufty_bundled'): raise ValueError('Tufty package mismatch')
-        return tufty_packages.bundled(path,key)
-    if source=='tufty_bundled': raise ValueError('Presto package mismatch')
+        return tufty_packages.selected(path,key,source)
+    if source not in (None,'bundled','uploaded'): raise ValueError('Presto package mismatch')
     return packages.selected(path,source)
 
 def available(path,key=None):
@@ -32,21 +31,22 @@ def _presto(path,key):
     item=badgeware.entries(badgeware.load(path)).get(key)
     if not item or badgeware.hardware_type(item)!='presto': raise ValueError('Presto required')
 
-def _ensure_idle(path):
-    if any(s.get('state') in ('queued','downloading') for s in _load(path).values()):
+def _ensure_idle(path,hardware=None):
+    entries=badgeware.entries(badgeware.load(path))
+    if any(s.get('state') in ('queued','downloading') and k in entries and (hardware is None or badgeware.hardware_type(entries[k])==hardware) for k,s in _load(path).items()):
         raise ValueError('Zuerst laufende Update-Aufträge abschließen / Finish pending updates first')
 
 def upload(path,key,raw):
-    _presto(path,key)
+    hardware=_hardware(path,key)
     with LOCK:
-        _ensure_idle(path)
-        return packages.save(path,raw)
+        _ensure_idle(path,hardware)
+        return (tufty_packages if hardware=='tufty' else packages).save(path,raw)
 
 def use_bundled(path,key):
-    _presto(path,key)
+    hardware=_hardware(path,key)
     with LOCK:
-        _ensure_idle(path)
-        packages.package_path(path).unlink(missing_ok=True)
+        _ensure_idle(path,hardware)
+        (tufty_packages if hardware=='tufty' else packages).package_path(path).unlink(missing_ok=True)
 
 def state_path(path): return path.parent/'badgeware_updates.json'
 def _load(path):
@@ -55,13 +55,55 @@ def _load(path):
 def status(path,key):
     with LOCK: return _load(path).get(key,{})
 def _save(path,doc): atomic_write_json(state_path(path),doc)
+def version_key(value):
+    match=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:(rc|hf)(\d+))?',str(value))
+    if not match or len(str(value))>48:return None
+    a,b,c,kind,number=match.groups()
+    return (int(a),int(b),int(c),kind != 'rc',int(number or 0))
+
+def is_newer(installed,target):
+    old,new=version_key(installed),version_key(target)
+    return old is not None and new is not None and new>old
+
+def _job(old,source,version,payload):
+    manifest=packages.manifest(payload)
+    return {**old,'job':secrets.token_hex(12),'target':version,'source':source,'files':manifest,'state':'queued','sent':0,'requested':[],'total':sum(f['size'] for f in manifest)}
+
+def record_version(path,header,version):
+    # Authenticated Tufty heartbeat; version is device-reported, not inferred.
+    if not version or version_key(version) is None:return
+    key,item=authorized(badgeware.load(path),header)
+    if key is None or badgeware.hardware_type(item)!='tufty':return
+    with LOCK:
+        doc=_load(path);s=doc.setdefault(key,{})
+        if s.get('installed')==version:return
+        s['installed']=version;_save(path,doc)
+
+def overview(path):
+    with LOCK:
+        doc=_load(path);rows=[]
+        for key,item in badgeware.entries(badgeware.load(path)).items():
+            s=doc.get(key,{})
+            try:
+                # Avoid hashing/compiling every file on each Overview render.
+                hardware=badgeware.hardware_type(item)
+                if hardware=='tufty' and not tufty_packages.package_path(path).is_file():
+                    if not tufty_packages.tufty_download.enabled_apps(badgeware.load(path),key):continue
+                    target=VERSION
+                elif hardware=='presto' and not packages.package_path(path).is_file():target=VERSION
+                else:target=_selected(path,key)[1]
+            except (ValueError,OSError):continue
+            installed=s.get('installed')
+            if not version_key(installed) or is_newer(installed,target) or (s.get('target')==target and s.get('state') in ('queued','downloading')):
+                rows.append({'key':key,'name':item['name'],'hardware':hardware,'installed':installed if version_key(installed) else None,'target':target,'state':s.get('state') if s.get('target')==target else None})
+        return rows
+
 def queue(path,key):
     with LOCK:
         source,version,payload=_selected(path,key)
-        manifest=packages.manifest(payload)
         doc=_load(path); old=doc.get(key,{})
         if old.get('state') in ('queued','downloading'): raise ValueError('Update already queued; cancel first')
-        doc[key]={**old,'job':secrets.token_hex(12),'target':version,'source':source,'files':manifest,'state':'queued','sent':0,'requested':[],'total':sum(f['size'] for f in manifest)}
+        doc[key]=_job(old,source,version,payload)
         _save(path,doc)
 def cancel(path,key):
     with LOCK:
@@ -92,6 +134,18 @@ def handle(h,path):
                     _,target,payload=_selected(path,key,s.get('source','bundled'))
                     if s.get('target')!=target or s.get('files')!=packages.manifest(payload): s['state']='failed'
                 except (ValueError,OSError): s['state']='failed'
+            if s.get('state') not in ('queued','downloading'):
+                try:
+                    # No forced downgrade, no automatic retry after a failed or
+                    # cancelled job with the same target. Manual queue remains.
+                    # Fast path: no ZIP override and installed current/newer.
+                    uploaded=(tufty_packages if hardware=='tufty' else packages).package_path(path).is_file()
+                    if uploaded or version=='unknown' or is_newer(version,VERSION):
+                        source,target,payload=_selected(path,key)
+                        blocked=s.get('state') in ('failed','cancelled') and s.get('target')==target and s.get('source')==source
+                        if not blocked and (is_newer(version,target) or version=='unknown') and timer_idle(path,key):
+                            s=doc[key]=_job(s,source,target,payload)
+                except (ValueError,OSError):pass
             _save(path,doc)
             if s.get('state') not in ('queued','downloading') or not timer_idle(path,key): return h.send_json({'available':False})
             return h.send_json({'available':True,'job':s['job'],'version':s['target'],'files':s['files']})

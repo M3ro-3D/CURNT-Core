@@ -240,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix='curnt-core-test-') as tmp:
         assert b'action="/system/update-install"' not in check('/?page=system')
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':VERSION,'newer':True}))
         assert b'action="/system/update-install"' not in check('/?page=system')
-        major, minor, patch_version = map(int, VERSION.split('rc', 1)[0].split('.'))
+        major, minor, patch_version = map(int, VERSION.split('rc', 1)[0].split('hf', 1)[0].split('.'))
         next_version = f'{major}.{minor}.{patch_version+1}'
         cache.write_text(json.dumps({'repository':'M3ro-3D/CURNT-Core','version':next_version,'newer':True}))
         assert b'action="/system/update-install"' in check('/?page=system')

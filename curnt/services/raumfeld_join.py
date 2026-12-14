@@ -22,7 +22,7 @@ def parse_zones(raw):
     root=ET.fromstring(raw)
     if root.tag!='zoneConfig': raise ValueError('Not a Raumfeld zone configuration')
     def room(r):
-        return {'name':r.get('name',''),'udn':r.get('udn',''), 'spotify': [x.get('spotifyConnect') for x in r.iter() if x.get('spotifyConnect') is not None]}
+        return {'name':r.get('name',''),'udn':r.get('udn',''), 'spotify': [x.get('spotifyConnect') for x in r.iter() if x.get('spotifyConnect') is not None], 'renderers': [x.get('udn','') for x in r.findall('renderer')]}
     return {'mode':root.get('spotifyMode',''), 'zones':[{'udn':z.get('udn',''),'spotify':z.get('spotifyConnect'),'rooms':[room(r) for r in z.findall('room')]} for z in root.findall('./zones/zone')], 'unassigned':[room(r) for r in root.findall('./unassignedRooms/room')]}
 
 

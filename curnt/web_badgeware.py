@@ -47,7 +47,7 @@ def render(path, csrf, language='de'):
     def t(de, eng): return esc(eng if en else de)
     hidden = f'<input type="hidden" name="csrf_token" value="{esc(csrf)}"><input type="hidden" name="return_page" value="multi">'
     form = (
-        '<div id="multi-badgeware" hidden><h4>' + t('Touch-Gerät hinzufügen', 'Add touch device') + '</h4>'
+        '<div id="multi-badgeware" hidden><h4>' + t('Fernbedienung hinzufügen', 'Add remote') + '</h4>'
         '<div class="compact-form-grid">'
         '<form method="post" action="/multi/badgeware/add">' + hidden + '<input type="hidden" name="badgeware_hardware" value="tufty">'
         '<div class="compact-form-row"><label>' + t('Tufty-Name', 'Tufty name') + '<input name="badgeware_name" maxlength="64" required placeholder="Tufty"></label>'
@@ -57,7 +57,7 @@ def render(path, csrf, language='de'):
         '<div class="compact-form-row"><label>' + t('Presto-Name', 'Presto name') + '<input name="badgeware_name" maxlength="64" required placeholder="Presto"></label>'
         '<button type="submit">' + t('Presto hinzufügen', 'Add Presto') + '</button></div>'
         '<p class="hint">' + t('Stationäres Touch-Gerät mit festem Raum, aktuell ohne NFC.', 'Stationary touch device with a fixed room, currently without NFC.') + '</p></form>'
-        '</div><p class="hint">' + t('Verbindungsdaten und Presto-UI-Test unter Gerät abrufen.', 'Get connection data and the Presto UI test under Device.') + '</p></div>'
+        '</div></div>'
     )
     rows = []
     for key, item in items(path).items():
@@ -87,7 +87,13 @@ COMPACT_CSS = COMPACT_CSS.replace('</style>', r"""
 .bw-settings .bw-music-top>.bw-music-layout{border-left:1px solid var(--line,#ccc);padding-left:22px!important}
 .bw-settings .bw-music-top .bw-row{grid-template-columns:minmax(0,95px) minmax(0,1fr);gap:7px;max-width:none}
 .bw-settings .bw-music-top .bw-row select,.bw-settings .bw-music-top .bw-row input{width:100%;max-width:none}
-.bw-settings .bw-media-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 18px;max-width:760px;padding:4px 0 7px}
+.bw-settings .bw-media-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;max-width:none;padding:2px 0 5px}
+.bw-settings .bw-media-group{padding:7px 0!important}
+.bw-settings .bw-media-footer{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.bw-settings .bw-media-footer details.bw-media-advanced{width:100%;min-width:0;border:0!important;margin:0!important;padding:5px 0!important;background:none!important}
+.bw-settings .bw-media-footer .bw-app-save{padding:0!important;border:0!important;min-height:0;margin-left:0!important}
+.bw-settings .bw-media-footer details[open]+.bw-app-save{margin-left:0!important}
+@media(max-width:720px){.bw-settings .bw-media-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .bw-settings .bw-playlists-fixed{font-size:13px;font-weight:600;line-height:1.35}
 .bw-settings .bw-media-option{min-width:0}
 .bw-settings .bw-app-save{padding:10px 0 18px!important;margin:0!important;border-bottom:1px solid var(--line,#ccc);min-height:44px}
@@ -139,7 +145,7 @@ def device_body(path, key, csrf, language='de', message=''):
     item = badgeware.entries(doc)[key]
     is_presto = hardware_type(item) == 'presto'
     hidden = f'<input type="hidden" name="csrf_token" value="{esc(csrf)}"><input type="hidden" name="badgeware_id" value="{esc(key)}">'
-    out = compact_head(t('Gerät', 'Device'), 'tufty-device', language)
+    out = compact_head(t('Gerät', 'Device'), ('presto-device' if is_presto else 'tufty-device'), language)
     if message:
         out += '<p role="status">' + esc(message[0] if isinstance(message, (tuple, list)) else message) + '</p>'
     out += '<div class="bw-group badgeware-master-connection" data-badgeware-id="' + esc(key) + '" data-language="' + ('en' if en else 'de') + '" data-nfc-reader-enabled="' + ('0' if is_presto else ('1' if item.get('nfc_reader_enabled') is True else '0')) + '">' + hidden + '<h4>' + t('CURNT-Verbindung', 'CURNT connection') + '</h4>'
@@ -162,12 +168,15 @@ def device_body(path, key, csrf, language='de', message=''):
         except (ValueError,OSError): release={'version':'—','source':'invalid'}
         phases={'idle':('Bereit','Ready'),'queued':('Wartet auf Gerät','Waiting for device'),'downloading':('Download / Neustart ausstehend','Download / reboot pending'),'installed':('Installiert','Installed'),'failed':('Fehlgeschlagen','Failed'),'cancelled':('Abgebrochen','Cancelled')}
         out += '<div class="bw-group bw-update"><h4>'+t('Software-Update (experimentell)','Software update (experimental)')+'</h4><p class="bw-status">'+t('Installiert: ','Installed: ')+esc(u.get('installed','—'))+' · '+t('Verfügbar: ','Available: ')+esc(release['version'])+' · '+t(*phases.get(phase,phases['idle']))+'</p>'
+        out += '<p class="bw-status">'+t('Quelle: ','Source: ')+t(*({'tufty_uploaded':('Hochgeladenes Tufty-Paket','Uploaded Tufty package'),'tufty_bundled':('Mitgeliefertes Tufty-Paket','Bundled Tufty package'),'invalid':('Ungültiges Paket','Invalid package')}[release['source']]))+'</p>'
+        out += '<form class="bw-upload" method="post" enctype="multipart/form-data" action="/multi/badgeware/update-upload">'+hidden+'<label>'+t('Tufty-Testpaket (.zip)','Tufty test package (.zip)')+' <input type="file" name="presto_package" accept=".zip,application/zip" required></label> <button type="submit">'+t('Paket hochladen','Upload package')+'</button></form>'
         out += '<form class="bw-update-actions" method="post" action="/multi/badgeware/update">'+hidden
         if phase in ('queued','downloading'):
             out += '<button name="update_action" value="cancel">'+t('Abbrechen','Cancel')+'</button>'
         else:
-            out += '<button name="update_action" value="queue">'+t('Aktualisieren','Update')+'</button>'
-        out += '</form><p class="bw-status">'+t('Einmalig das USB-Paket und den Boot-Hook installieren (Anleitung im ZIP). Tufty am USB-Strom betreiben, CURNT UPDATE im Badgeware-Launcher öffnen und B drücken.','Install the USB package and boot hook once (instructions in ZIP). Connect Tufty to USB power, open CURNT UPDATE in the Badgeware launcher and press B.')+'</p></div>'
+            out += '<button name="update_action" value="queue">'+t('Manuell bereitstellen','Prepare manually')+'</button>'
+            if release['source']!='tufty_bundled':out += ' <button class="secondary" name="update_action" value="bundled">'+t('Mitgeliefertes Paket wählen','Use bundled package')+'</button>'
+        out += '</form><p class="bw-status">'+t('Neue Versionen werden automatisch bereitgestellt. Einmalig USB-Bootstrap installieren. USB-Strom oder Akku über 50 %, CURNT UPDATE öffnen und B drücken.','New versions are available automatically. Install USB bootstrap once. Use USB power or a battery above 50%, open CURNT UPDATE and press B.')+'</p></div>'
     if is_presto:
         from curnt.services.badgeware_update import status, available
         u=status(path,key); phase=u.get('state','idle')
@@ -181,9 +190,9 @@ def device_body(path, key, csrf, language='de', message=''):
         if phase=='queued': out += '<button name="update_action" value="cancel">'+t('Abbrechen','Cancel')+'</button>'
         elif phase=='downloading': out += '<p>'+t('Dateien angefordert: ','Files requested: ')+esc(str(u.get('sent',0)))+' / '+esc(str(u.get('total',0)))+' B</p>'
         else:
-            if release['source']!='invalid': out += '<button name="update_action" value="queue">'+t('Aktualisieren','Update')+'</button>'
+            if release['source']!='invalid': out += '<button name="update_action" value="queue">'+t('Manuell bereitstellen','Prepare manually')+'</button>'
             if release['source']!='bundled': out += ' <button class="secondary" name="update_action" value="bundled">'+t('Mitgeliefertes Paket wählen','Use bundled package')+'</button>'
-        out += '</form><p class="bw-status">'+t('Presto muss im Hauptmenü sein. Seite neu laden für Status.','Presto must be in the main menu. Reload page for status.')+'</p></div>'
+        out += '</form><p class="bw-status">'+t('Neue Versionen werden automatisch bereitgestellt. Presto installiert im unbenutzten Hauptmenü.','New versions are available automatically. Presto installs in the idle main menu.')+'</p></div>'
     if is_presto:
         from curnt.services.room_control import rooms
         selected = badgeware.resolved_fixed_room(doc,key)
@@ -216,7 +225,7 @@ def device_body(path, key, csrf, language='de', message=''):
         out += row(t('Minimum bei Dunkelheit (%)', 'Minimum in darkness (%)'), slider('display_brightness_min', ambient['display_brightness_min'], 5, t('Minimale Helligkeit', 'Minimum brightness')))
         out += row(t('Maximum bei Helligkeit (%)', 'Maximum in bright light (%)'), slider('display_brightness_max', ambient['display_brightness_max'], 5, t('Maximale Helligkeit', 'Maximum brightness')))
         out += '</div><p class="bw-status">' + t('Misst das Umgebungslicht direkt am Gerät. Regelt sanft nach; bei ausgeschaltetem Display bleibt die Beleuchtung aus.', 'Reads ambient light on the device itself. Adjusts smoothly; stays off while the screen sleeps.') + '</p></div>'
-    out += '<div class="bw-row"><span>' + t('Rückseitige Beleuchtung', 'Rear illumination') + '</span>' + check('caselights_enabled', t('Aktiviert', 'Enabled'), led_enabled) + '</div><div class="bw-led-level">' + row(t('LED-Helligkeit (%)', 'LED brightness (%)'), slider('caselights_brightness', led_brightness, 0, t('LED-Helligkeit', 'LED brightness'))) + '</div>'
+    out += '<div class="bw-row"><span>' + t('Rückseitige Beleuchtung', 'Rear illumination') + '</span>' + check('caselights_enabled', t('Aktiviert', 'Enabled'), led_enabled) + '</div><div class="bw-led-level">' + row(t('LED-Helligkeit (%)', 'LED brightness (%)'), slider('caselights_brightness', led_brightness, 0, t('LED-Helligkeit', 'LED brightness'))) + ('<p class="bw-status">'+t('Full-Cover: native LED-Helligkeit (0 % = aus).','Full-cover: native LED brightness (0% = off).')+'</p>' if is_presto else '') + '</div>'
     out += '</div>'
     if not is_presto:
         sleep_minutes = badgeware.deep_sleep_minutes(doc, key)
@@ -249,7 +258,7 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
     hidden = f'<input type="hidden" name="csrf_token" value="{esc(csrf)}"><input type="hidden" name="badgeware_id" value="{esc(key)}">'
     def select(name, current, choices, label):
         return '<select name="' + name + '" aria-label="' + label + '">' + ''.join('<option value="' + v + '"' + (' selected' if v == current else '') + '>' + t(de, en) + '</option>' for v, de, en in choices) + '</select>'
-    out = compact_head('MUSIC REMOTE', 'tufty-music', language)
+    out = compact_head('MUSIC REMOTE', ('presto-music' if is_presto else 'tufty-music'), language)
     if message:
         out += '<p role="status">' + esc(message[0] if isinstance(message, (tuple, list)) else message) + '</p>'
     out += '<form method="post" action="/multi/badgeware/application" id="bw-music-all">' + hidden + '<input type="hidden" name="music_all_settings" value="1">'
@@ -275,11 +284,11 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
             opts = sort_options if provider == 'spotify_direct' or category == 'tracks' else sort_options[:2]
             current = sorts[category] if any(o[0] == sorts[category] for o in opts) else 'spotify'
             return select('sort_' + category, current, opts, t('Sortierung', 'Sort order') + ' · ' + label)
-        out += '<div class="bw-group"><h4>' + t('Medienauswahl', 'Media selection') + '</h4>'
+        out += '<div class="bw-group bw-media-group"><h4>' + t('Medienauswahl', 'Media selection') + '</h4>'
         out += '<div class="bw-media-choices"><span class="bw-playlists-fixed">' + t('✓ Playlists (immer verfügbar)', '✓ Playlists (always available)') + '</span>'
         for category, de, eng in [('podcasts', 'Podcasts (experimentell)', 'Podcasts (experimental)'), ('artists', 'Gefolgte Künstler', 'Followed artists'), ('albums', 'Gespeicherte Alben', 'Saved albums'), ('tracks', 'Lieblingssongs', 'Liked songs')]:
             out += '<div class="bw-media-option">' + check('media_' + category, t(de, eng), category in enabled) + '</div>'
-        out += '</div><details class="bw-media-advanced"><summary>' + t('Sortierung und weitere Einstellungen', 'Sorting and advanced settings') + '</summary>'
+        out += '</div><div class="bw-media-footer"><details class="bw-media-advanced"><summary>' + t('Sortierung und weitere Einstellungen', 'Sorting and advanced settings') + '</summary>'
         out += row('Playlists', sorting('playlists', 'Playlists'))
         for category, de, eng in [('podcasts', 'Podcasts', 'Podcasts'), ('artists', 'Künstler', 'Artists'), ('albums', 'Alben', 'Albums'), ('tracks', 'Lieblingssongs', 'Liked songs')]:
             out += '<div data-media-dep="' + category + '"' + ('' if category in enabled else ' style="display:none"') + '>'
@@ -287,8 +296,9 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
             if category == 'podcasts' and provider == 'spotify_direct':
                 out += '<div class="bw-row bw-media-sub"><span>' + t('Podcast-Wiedergabe', 'Podcast playback') + '</span>' + select('podcast_mode', badgeware.podcast_mode(doc, key), [('episodes', 'Folge auswählen', 'Choose episode'), ('latest', 'Neueste Folge starten', 'Play latest episode')], t('Podcast-Wiedergabe', 'Podcast playback')) + '</div>'
             out += '</div>'
-        out += '</details></div>'
-    out += '<div class="bw-actions bw-app-save"><button type="submit">' + t('Musikeinstellungen speichern', 'Save music settings') + '</button></div></form>'
+        out += '</details><div class="bw-actions bw-app-save"><button type="submit">' + t('Musikeinstellungen speichern', 'Save music settings') + '</button></div></div></div></form>'
+    else:
+        out += '<div class="bw-actions bw-app-save"><button type="submit">' + t('Musikeinstellungen speichern', 'Save music settings') + '</button></div></form>'
     if not is_presto:
         out += '<div class="bw-group bw-music-dock"><details class="bw-dock"><summary>' + t('NFC-Optionen', 'NFC options') + '</summary>'
         out += '<form method="post" action="/multi/badgeware/application" id="bw-music-docks">' + hidden + '<input type="hidden" name="music_dock_settings" value="1">'
@@ -307,7 +317,8 @@ def print_body(path, key, csrf, language='de', message='', *, ha_states=()):
     from curnt.web_prusalink import access_section
     doc = badgeware.load(path)
     hidden = f'<input type="hidden" name="csrf_token" value="{esc(csrf)}"><input type="hidden" name="badgeware_id" value="{esc(key)}">'
-    return (compact_head('PRINT MONITOR', 'tufty-print', language)
+    is_presto = hardware_type(badgeware.entries(doc)[key]) == 'presto'
+    return (compact_head('PRINT MONITOR', ('presto-print' if is_presto else 'tufty-print'), language)
             + ('<p role="status">' + esc(message[0] if isinstance(message, (tuple, list)) else message) + '</p>' if message else '')
             + access_section(doc, key, hidden, language, ha_states=ha_states) + '</section>')
 
@@ -369,3 +380,38 @@ def timer_body(*args, **kwargs):
 def room_body(*args, **kwargs):
     from curnt.web_room_control import body
     return body(*args, **kwargs)
+
+
+def update_overview(path, language='de'):
+    from curnt.services.badgeware_update import overview
+    en=language=='en'
+    def t(de,eng):return esc(eng if en else de)
+    try:rows=overview(path)
+    except (OSError,ValueError):return ''
+    if not rows:return ''
+    out='<section id="badgeware-update-overview"><h2>'+t('Geräteupdates','Device updates')+'</h2><div class="bw-update-list">'
+    for r in rows:
+        installed=esc(r['installed']) if r['installed'] else t('Version unbekannt','Version unknown')
+        hint=t('CURNT UPDATE auf dem Tufty öffnen und B drücken.','Open CURNT UPDATE on Tufty and press B.') if r['hardware']=='tufty' else t('Presto ins Hauptmenü wechseln.','Return Presto to the main menu.')
+        if r['state'] in ('failed','cancelled'):hint=t('Manuelle Bereitstellung unter Gerät erforderlich.','Prepare manually under Device.')
+        out+='<div class="bw-update-row"><a href="'+esc(url(r['key']))+'">'+esc(r['name'])+'</a><b>'+installed+' → '+esc(r['target'])+'</b><small>'+hint+'</small></div>'
+    return out+'</div></section>'
+
+
+UPDATE_OVERVIEW_CSS = """<style>
+#badgeware-update-slot:empty{display:none!important}
+#badgeware-update-overview{margin:0!important;padding:8px 0!important;border:0!important;max-width:none!important}
+#badgeware-update-overview h2{margin:0 0 7px!important;text-align:left!important;font-size:1.05rem!important}
+.bw-update-list{width:100%;min-width:0}
+.bw-update-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(0,1.35fr) minmax(0,2fr);align-items:baseline;gap:4px 12px;padding:5px 0;border-bottom:1px solid var(--line,#ccc);font-size:.85rem}
+.bw-update-row:last-child{border-bottom:0}
+.bw-update-row a{color:inherit;overflow-wrap:anywhere;font-weight:600}
+.bw-update-row b{font-size:.85rem;overflow-wrap:anywhere}
+.bw-update-row small{color:var(--muted,#666);font-size:.8rem;line-height:1.35}
+@media(max-width:900px){.bw-update-row{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}.bw-update-row small{grid-column:1/-1}}
+</style>"""
+
+def live_update_overview(path, language='de'):
+    # Session-authenticated read-only fragment. No device discovery or update writes.
+    lang='en' if language=='en' else 'de'
+    return UPDATE_OVERVIEW_CSS+'<div id="badgeware-update-slot">'+update_overview(path,lang)+'</div>'+"""<script>(function(){const slot=document.getElementById('badgeware-update-slot');if(!slot)return;let busy=false;async function refresh(){if(busy||document.hidden||!slot.isConnected)return;busy=true;try{const r=await fetch('/api/device-updates?lang="""+lang+"""',{cache:'no-store',credentials:'same-origin'});if(r.ok){const data=await r.json();if(typeof data.html==='string'&&slot.innerHTML!==data.html)slot.innerHTML=data.html;}}catch(e){}finally{busy=false;}}setInterval(refresh,10000);document.addEventListener('visibilitychange',refresh);})();</script>"""

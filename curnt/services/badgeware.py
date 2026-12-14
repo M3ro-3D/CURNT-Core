@@ -302,6 +302,56 @@ def presto_room_choices(doc,key):
             for rid,room in registry.items() if rid==default or (rid in mapping and isinstance(mapping[rid],str))}
 
 
+def presto_timer_targets(doc):
+    """Explicit global room-to-chime assignments for touch selection only.
+
+    If no explicit mapping exists yet, reuse unambiguous existing tag audio
+    assignments. Never infer a speaker from Spotify or a room name. Explicit
+    empty values disable a room; NFC tag behavior remains independent.
+    """
+    from curnt.services.nfc_tags import global_room_assignments
+    from curnt.services.tufty_audio_outputs import validate_target
+    configured=doc.get('presto_timer_room_targets',{})
+    if not isinstance(configured,dict):configured={}
+    tags=doc.get('nfc_tag_audio_targets') or {}
+    if not isinstance(tags,dict):tags={}
+    candidates={}
+    for uid,rid in global_room_assignments(doc).items():
+        target=tags.get(uid)
+        if isinstance(target,str) and target:
+            candidates.setdefault(rid,set()).add(target)
+    result={}
+    for rid in doc.get('room_control_rooms',{}):
+        options=candidates.get(rid,set())
+        target=configured.get(rid,next(iter(options)) if len(options)==1 else '')
+        if not isinstance(target,str) or not target:continue
+        try:result[rid]=validate_target(target)
+        except (ValueError,TypeError,OSError):continue
+    return result
+
+
+def presto_timer_choices(doc,key):
+    if hardware_type(entries(doc).get(key,{}))!='presto':return {}
+    targets=presto_timer_targets(doc)
+    return {rid:{'id':rid,'name':room['name']} for rid,room in presto_room_choices(doc,key).items() if rid in targets}
+
+
+def configure_presto_timer_targets(path, mapping):
+    from curnt.services.tufty_audio_outputs import cached_outputs,validate_target
+    if not isinstance(mapping,dict):raise ValueError('Invalid chime room settings')
+    with locked(path) as doc:
+        registry=doc.get('room_control_rooms',{})
+        if set(mapping)!=set(registry):raise ValueError('Room list changed; reload settings')
+        available={item['location'] for item in cached_outputs(Path(path).parent)}
+        previous=presto_timer_targets(doc)
+        for rid,value in mapping.items():
+            if not isinstance(value,str) or (value and value not in available and previous.get(rid)!=value):
+                raise ValueError('Unknown chime output')
+            if value:validate_target(value)
+        doc['presto_timer_room_targets']=dict(mapping)
+        atomic_write_json(path,doc,mode=0o600)
+
+
 def presto_idle_seconds(doc,key):
     value=entries(doc).get(key,{}).get('presto_idle_seconds',180)
     return value if type(value) is int and value in (0,60,120,180,300,600,900,1800) else 180

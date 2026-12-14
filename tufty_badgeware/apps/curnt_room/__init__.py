@@ -390,7 +390,13 @@ def text(s,x,y,w,h,size=16,ink=WHITE,align=None):
     s=str(s)
     try:
         if VECTOR and hasattr(screen,'measure_text'):
-            while size>10 and screen.measure_text(s,size)[0]>w-2: size-=1
+            # Preserve room for descenders and anti-aliasing in each clipped row.
+            while size>1:
+                metrics=screen.measure_text(s,size)
+                tw,th=metrics[0],metrics[1]
+                if tw<=w-2 and max(size+3,th+2)<=h: break
+                if size<=10 and max(size+3,th+2)<=h: break
+                size-=1
             if screen.measure_text(s,size)[0]>w-2:
                 while len(s)>1 and screen.measure_text(s+'…',size)[0]>w-2: s=s[:-1]
                 s+='…'
@@ -428,9 +434,9 @@ def card_label(s, x, y, w, h, single_size=12, two_size=11, ink=WHITE):
     if len(lines)==1:
         text(lines[0], x, y, w, h, single_size, ink)
         return False
-    line_h=max(11, h//2)
+    line_h=h//2
     text(lines[0], x, y, w, line_h, two_size, ink)
-    text(lines[1], x, y+line_h-1, w, line_h, two_size, ink)
+    text(lines[1], x, y+line_h, w, h-line_h, two_size, ink)
     return True
 
 # Font Awesome Free 6.7.2 (CC BY 4.0): consistent solid 24px glyphs.
@@ -578,12 +584,12 @@ def draw():
                kind_name(k) if d and d['id']==c['main'] and kind!='scene' else
                (d['name'] if d else kind_name(k)))
         if n==3:
-            wrapped=card_label(label,x+3,y+31,w-6,24,12,11,WHITE)
+            wrapped=card_label(label,x+3,y+31,w-6,28,12,11,WHITE)
             value_y=y+61 if wrapped else y+58
         else:
             text(label,x+3,y+33,w-6,22,16,WHITE)
             value_y=y+58
-        text(value(d,p),x+3,value_y,w-6,32,24 if n==3 else 31,WHITE if online else MUTED)
+        text(value(d,p),x+3,value_y if n==3 else value_y-2,w-6,32 if n==3 else 36,24 if n==3 else 31,WHITE if online else MUTED)
         sub=''
         if d:
             if kind=='climate': sub=curnt_ui.tr('Solltemperatur', 'Target temperature')

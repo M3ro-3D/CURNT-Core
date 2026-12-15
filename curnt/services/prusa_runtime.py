@@ -7,7 +7,7 @@ from pathlib import Path
 from curnt.models import EntityState
 from curnt.atomic_io import atomic_write_json
 from curnt.services import badgeware
-from curnt.services.prusalink import PrusaLink
+from curnt.services.prusalink import PrusaLink, fingerprint
 from curnt.services.spotify_runtime import runtime_dir
 
 PREFIX = 'curnt.prusalink_'
@@ -43,6 +43,16 @@ def read_snapshot(path):
     except (OSError, ValueError, KeyError, TypeError): return []
 
 
+def read_printer_sample(path,pid,config,max_age=15):
+    try:
+        row=json.loads(snapshot_path(path).read_text())['samples'][pid]
+        stamp=row['stamp']; data=row['state']
+        if row['config']!=fingerprint(config) or not 0<=time.monotonic()-stamp<=max_age:return None
+        if not isinstance(data,dict) or not isinstance(data.get('state'),str):return None
+        return stamp,data
+    except (OSError,ValueError,KeyError,TypeError):return None
+
+
 class PrusaSource:
     def __init__(self, path):
         self.path = Path(path); self.states = {}; self.listeners = []
@@ -57,7 +67,7 @@ class PrusaSource:
 
     def poll(self):
         configs = printers(self.path)
-        previous = self.snapshot(); new = {}
+        previous = self.snapshot(); new = {}; samples = {}
         # No configured printers: no redundant empty snapshots or file writes.
         # The runtime still probes configuration occasionally so adding a
         # printer in the web UI does not require a service restart.
@@ -65,11 +75,13 @@ class PrusaSource:
             return
         for pid, cfg in configs.items():
             if self.stop_event.is_set(): return
-            try: s = entity(pid, cfg, PrusaLink(cfg).state())
+            try:
+                stamp=time.monotonic(); raw=PrusaLink(cfg).state()
+                s=entity(pid,cfg,raw); samples[pid]={'stamp':stamp,'config':fingerprint(cfg),'state':raw}
             except Exception: s = EntityState(entity_id(pid), 'unavailable', {'friendly_name': cfg['name']})
             new[s.entity_id] = s
         with self.lock: self.states = new
-        try: atomic_write_json(snapshot_path(self.path), {'updated':time.time(),'entities':[asdict(s) for s in new.values()]}, mode=0o600)
+        try: atomic_write_json(snapshot_path(self.path), {'updated':time.time(),'entities':[asdict(s) for s in new.values()],'samples':samples}, mode=0o600)
         except OSError: pass
         for eid in previous.keys() | new.keys():
             old = previous.get(eid); s = new.get(eid) or EntityState(eid,'unavailable')

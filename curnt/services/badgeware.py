@@ -56,7 +56,7 @@ def add(path, name, *, application=None, hardware="tufty"):
     if application not in (None, 'curnt_music'):
         raise ValueError('Unbekannte Anwendung.')
     if application and not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
-        raise ValueError('Spotify zuerst unter System autorisieren.')
+        raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
     with locked(path) as doc:
         if any(entry['name'].casefold() == name.casefold() for entry in entries(doc).values()):
             raise ValueError('Gerätename bereits vorhanden.')
@@ -98,7 +98,7 @@ def configure_application(path, key, *, insert=None, remove=None, docks=None):
         if item is None:
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         if item.get('provider') == 'spotify_direct' and not item.get('application') and not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
-            raise ValueError('Spotify zuerst unter System autorisieren.')
+            raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
         target['application'] = 'curnt_music'
         if not assigning:
@@ -394,7 +394,7 @@ def configure_fixed_room(path, key, room_name):
 def configure_provider(path, key, provider, entity_id, private):
     """Select a source per badge; no cross-device or module mutation."""
     import re
-    if provider not in ('spotify_direct','home_assistant'):
+    if provider not in ('spotify_direct','home_assistant','radio_browser'):
         raise ValueError('Ungültige Musikquelle.')
     if provider == 'home_assistant':
         ha = private.get('home_assistant') or {}
@@ -402,8 +402,11 @@ def configure_provider(path, key, provider, entity_id, private):
             raise ValueError('Home Assistant zuerst am Master einrichten.')
         if not re.fullmatch(r'media_player\.[a-z0-9_]+',entity_id or ''):
             raise ValueError('Home Assistant Media-Player auswählen.')
+    elif provider=='radio_browser':
+        from curnt.services import radio_browser
+        if not radio_browser.configured(Path(path).parent):raise ValueError('Radio Browser zuerst unter Integrationen einrichten.')
     elif not authorized_client_id(Path(path).parent / 'spotify_direct_tokens.json'):
-        raise ValueError('Spotify zuerst unter System autorisieren.')
+        raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
     with locked(path) as doc:
         item = entries(doc).get(key)
         if item is None:
@@ -428,7 +431,7 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
     from curnt.services.tufty_dock import normalize_uid
 
     path = Path(path)
-    if provider not in ('spotify_direct', 'home_assistant'):
+    if provider not in ('spotify_direct', 'home_assistant','radio_browser'):
         raise ValueError('Ungültige Musikquelle.')
     if provider == 'home_assistant':
         ha = private.get('home_assistant') or {}
@@ -436,8 +439,11 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
             raise ValueError('Home Assistant zuerst am Master einrichten.')
         if not re.fullmatch(r'media_player\.[a-z0-9_]+', entity_id or ''):
             raise ValueError('Home Assistant Media-Player auswählen.')
+    elif provider=='radio_browser':
+        from curnt.services import radio_browser
+        if not radio_browser.configured(path.parent):raise ValueError('Radio Browser zuerst unter Integrationen einrichten.')
     elif not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
-        raise ValueError('Spotify zuerst unter System autorisieren.')
+        raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
 
     if mode is not None:
         if mode not in PRESTO_DISPLAY_MODES:
@@ -476,8 +482,9 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
             target['entity_id'] = entity_id
         if mode is not None:
             target['display_mode'] = mode
-            target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
-            target['media_sort'] = {**previous_sorts, **sorting}
+            if provider!='radio_browser':
+                target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
+                target['media_sort'] = {**previous_sorts, **sorting}
             if podcast is not None:
                 target['podcast_mode'] = podcast
         if has_docks:

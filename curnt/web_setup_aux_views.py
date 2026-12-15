@@ -39,7 +39,7 @@ def _render_master_shell(*, active_page: str, body_html: str, data: dict, userna
 
 
 def render_restarting(return_page: str = "start", current_device_id: str = "") -> str:
-    safe_page = return_page if return_page in {"start", "display", "hardware", "buttons", "system", "device", "multi", "diagnostics", "modules", "module_builder", "apps"} else "start"
+    safe_page = return_page if return_page in {"start", "display", "hardware", "buttons", "system", "device", "multi", "diagnostics", "modules", "module_builder", "apps", "integrations"} else "start"
     device_query = ("?device=" + urllib.parse.quote(current_device_id, safe="")) if current_device_id else ""
     if safe_page == "diagnostics":
         target = "/diagnostics" + device_query
@@ -849,7 +849,7 @@ def render_login(message: str = "") -> str:
 # Setup layout contract: id="setup-local-hardware" style="margin-top:16px"
 
 
-def render_master_system_page(data: dict, username: str, csrf_token: str, message: str = "", current_device_id: str = "", session_id: str | None = None) -> str:
+def render_master_system_page(data: dict, username: str, csrf_token: str, message: str = "", current_device_id: str = "", session_id: str | None = None, *, integrations: bool = False) -> str:
     """Render the master System page as a standalone server-side document.
 
     Unlike the main assistant document this view has no page-section/data-page
@@ -937,7 +937,7 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
     else:
         update_html = ""
     action_bar_html = render_action_bar(
-        csrf_token=csrf_token, return_page="system", save_form_id="system-config-form",
+        csrf_token=csrf_token, return_page="integrations" if integrations else "system", save_form_id="system-config-form",
         restart_required=CONFIG_PATH.with_name("restart_required").exists(), current_device_id=selected_device.device_id,
     )
     from curnt.services.spotify_direct import credentials as spotify_credentials, LOOPBACK_REDIRECT
@@ -947,6 +947,15 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
     from curnt.services.spotify_oauth_setup import pending_settings
     spotify_pending = pending_settings(session_id)
     spotify_connected = bool(spotify_auth.get('refresh_token'))
+    from curnt.services.spotify_extra_playlists import load as extra_playlists
+    extra_rows = extra_playlists(CONFIG_PATH.parent / 'spotify_direct_tokens.json')
+    extra_csrf = html.escape(csrf_token, quote=True)
+    extra_heading = 'Additional playlists' if language=='en' else 'Zusätzliche Playlists'
+    extra_help = 'Add saved Spotify mixes and radios by their share link.' if language=='en' else 'Spotify-Mixe und Radios über ihren Teilen-Link hinzufügen.'
+    extra_html = '<details class="access-details"><summary>'+extra_heading+'</summary><p class="hint">'+extra_help+'</p>'
+    for row in extra_rows:
+        extra_html += ('<form method="post" action="/system/spotify/extra-playlist"><input type="hidden" name="csrf_token" value="'+extra_csrf+'"><input type="hidden" name="link" value="'+html.escape(row['id'],quote=True)+'"><label>Name<input name="name" maxlength="120" required value="'+html.escape(row['name'],quote=True)+'"></label><button name="operation" value="save">'+('Save' if language=='en' else 'Speichern')+'</button> <button name="operation" value="remove" formnovalidate>'+('Remove' if language=='en' else 'Entfernen')+'</button></form>')
+    extra_html += ('<form method="post" action="/system/spotify/extra-playlist"><input type="hidden" name="csrf_token" value="'+extra_csrf+'"><div class="grid"><label>Name<input name="name" maxlength="120" required></label><label>Spotify-Link<input name="link" required placeholder="https://open.spotify.com/playlist/…"></label></div><button name="operation" value="save">'+('Add' if language=='en' else 'Hinzufügen')+'</button></form></details>') if spotify_connected else '</details>' 
     spotify_client = html.escape(str(spotify_pending.get('client_id') or spotify_auth.get('client_id') or ''), quote=True)
     spotify_redirect = html.escape(str(spotify_pending.get('redirect_uri') or spotify_auth.get('redirect_uri') or LOOPBACK_REDIRECT), quote=True)
     pending_hint = '<p class="hint">Spotify-Autorisierung läuft. Füge die Rücksprungadresse aus dem geöffneten Spotify-Tab ein.</p>' if spotify_pending else ''
@@ -961,7 +970,7 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
 <input type="hidden" name="save_scope" value="system"><input type="hidden" name="return_page" value="system">
 <input type="hidden" name="current_device_id" value="{html.escape(selected_device.device_id, quote=True)}">
-<section id="access"><h2>Zugangsdaten</h2><p class="system-global-note">Alle hier eingerichteten Integrationen stehen dem gesamten CURNT-Verbund zur Verfügung.</p><h3>CURNT-Zugangsdaten</h3><p class="hint">Angemeldet als <b>{html.escape(username)}</b>.</p>
+<section id="access"><h2>Zugangsdaten</h2><h3>CURNT-Zugangsdaten</h3><p class="hint">Angemeldet als <b>{html.escape(username)}</b>.</p>
 <details class="access-details"><summary>Benutzername oder Passwort ändern</summary><div class="grid"><label>Aktuelles Passwort<input type="password" name="current_web_password" autocomplete="current-password"></label><label>Neuer Benutzername<input name="new_web_username" autocomplete="username" placeholder="Unverändert lassen"></label><label>Neues Passwort<input type="password" name="new_web_password" autocomplete="new-password" placeholder="Mindestens 10 Zeichen"></label><label>Neues Passwort wiederholen<input type="password" name="new_web_password_repeat" autocomplete="new-password"></label></div></details>
 <div class="access-separator"></div>{('<h3>Home Assistant</h3>' if ha_enabled else '<h3>Home Assistant hinzufügen</h3><p class="hint">Optional. Das Hinzufügen ändert weder CURNT-Verbund noch MeshCore-Konfiguration.</p>')}<input type="hidden" name="home_assistant_feature_present" value="1"><label class="module-card"><input type="checkbox" name="home_assistant_enabled"{' checked' if ha_enabled else ''}><span><b>Home Assistant verwenden</b></span></label><div class="grid"><label>Home-Assistant-Adresse<input name="home_assistant_url" value="{html.escape(ha_url, quote=True)}" placeholder="http://homeassistant.local:8123"><small>Lokale Adresse deiner Home-Assistant-Installation.</small></label><label>{'Neuer Home-Assistant-Token' if ha_enabled else 'Home-Assistant-Token'}<input type="password" name="home_assistant_token" value="" autocomplete="new-password" placeholder="{'Leer lassen, um den vorhandenen Token zu behalten' if ha_enabled else 'Long-Lived Access Token'}"></label></div><div class="test-grid"><button type="submit" form="ha-master-check" class="secondary">Verbindung prüfen und Entitäten erkennen</button></div></section>
 <section id="general"><h2>Allgemeine Einstellungen</h2><input type="hidden" name="system_identity_present" value="1"><div class="grid"><label>Name dieses CURNT<input name="device_name" data-save-scope="device" maxlength="60" value="{html.escape(identity.name, quote=True)}"><small>Name dieser CURNT-Instanz; erscheint auch auf dem Splashscreen.</small></label><label>Raum<input name="device_room" data-save-scope="device" maxlength="60" value="{html.escape(identity.room, quote=True)}"><small>Optionaler Raum oder Standort.</small></label></div>
@@ -976,21 +985,23 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
 <form method="post" action="/system/spotify/start" target="_blank"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><div class="grid"><label>Client-ID<input name="spotify_client_id" value="{spotify_client}" required autocomplete="off" placeholder="Spotify Client-ID"></label><label>Redirect-URI<input name="spotify_redirect_uri" required value="{spotify_redirect}"><small>Für den normalen HTTP-Betrieb die numerische Loopback-Adresse verwenden.</small></label></div><button type="submit">2. Spotify autorisieren</button></form>
 
 <form method="post" action="/system/spotify/complete"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><label>Spotify-Rücksprungadresse<input name="spotify_callback_url" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8765/system/spotify/callback?code=…&amp;state=…" required></label><button type="submit">3. Autorisierung abschließen</button></form></details>
-<div class="test-grid"><form method="post" action="/system/spotify/devices"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'}>Spotify-Geräteliste aktualisieren</button></form><form method="post" action="/system/spotify/test"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'}>Verbindung testen</button></form><form method="post" action="/system/spotify/disconnect"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'} onclick="return confirm('Spotify-Zugang wirklich trennen?')">Verbindung trennen</button></form></div></section>
+<div class="test-grid"><form method="post" action="/system/spotify/devices"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'}>Spotify-Geräteliste aktualisieren</button></form><form method="post" action="/system/spotify/test"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'}>Verbindung testen</button></form><form method="post" action="/system/spotify/disconnect"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><button type="submit"{'' if spotify_connected else ' disabled'} onclick="return confirm('Spotify-Zugang wirklich trennen?')">Verbindung trennen</button></form></div>{extra_html}</section>
 {update_html}
 <section id="reboot"><h2>Neustart</h2><p class="hint">Startet {html.escape(selected_device.name)} vollständig neu. Das Gerät ist während des Neustarts kurzzeitig nicht erreichbar.</p><form method="post" action="/system/reboot"><input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}"><input type="hidden" name="current_device_id" value="{html.escape(selected_device.device_id, quote=True)}"><button type="submit" onclick="return confirm('Gerät wirklich vollständig neu starten?')">Gerät neu starten</button></form></section>'''
 
-    # System page order: general -> credentials/integrations -> update -> reboot.
-    # Keep the general and access controls in their original single /save form,
-    # so scope, CSRF, and existing data-save-scope contracts remain unchanged.
+    # Keep HA and system credentials in separate forms, sharing the existing
+    # CSRF-protected save path. Neither form submits fields of the other.
     access_pos = body.index('<section id="access">')
     general_pos = body.index('<section id="general">', access_pos)
     form_end = body.index('</form>', general_pos)
-    access_html = body[access_pos:general_pos].replace(
-        '<h2>Zugangsdaten</h2>', '<h2>Zugangsdaten &amp; Integrationen</h2>', 1
-    )
+    access_html = body[access_pos:general_pos]
+    ha_pos = access_html.index('<div class="access-separator"></div>')
+    ha_html = access_html[ha_pos:].replace('<div class="access-separator"></div>','',1).removesuffix('</section>\n')
+    ha_html = ha_html[ha_html.index('<input type="hidden" name="home_assistant_feature_present"'):]
+    ha_html = ha_html.replace('<label class="module-card"><input type="checkbox" name="home_assistant_enabled"', '<label class="integration-toggle"><input type="checkbox" name="home_assistant_enabled"')
     general_html = body[general_pos:form_end]
-    body = body[:access_pos] + general_html + access_html + body[form_end:]
+    form_header=body[len(note):access_pos]
+    body = body[:access_pos] + general_html + access_html[:ha_pos]+'</section>' + body[form_end:]
 
     # All audio outputs are stored at the Master, not on individual Tuftys.
     # Discover only on explicit clicks; display the persisted list immediately.
@@ -1003,17 +1014,25 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                 '</strong><span class="hint">'+html.escape(kind)+'</span><code>'+
                 html.escape(item['location'])+'</code></div>')
     speaker_rows = ''.join(speaker_row(item) for item in speaker_items)
-    audio_title = 'Audio outputs' if language == 'en' else 'Audioausgabe'
     raumfeld_button = 'Discover Raumfeld' if language == 'en' else 'Raumfeld suchen'
     ha_button = 'Load HA media players' if language == 'en' else 'HA-Mediaplayer laden'
     from curnt.services import raumfeld_multiroom as multiroom
-    multiroom_form = ('<form method="post" action="/system/raumfeld-multiroom">'
+    from curnt.services import raumfeld_radio as radio
+    def option_form(part,field,label,checked,help_text=''):
+        return ('<form method="post" action="/system/raumfeld-radio"><input type="hidden" name="csrf_token" value="'+html.escape(csrf_token,quote=True)+'">'
+                '<input type="hidden" name="return_page" value="integrations"><input type="hidden" name="part" value="'+part+'">'
+                '<label class="integration-toggle"><span>'+label+'</span><input type="checkbox" name="'+field+'" value="1"'+(' checked' if checked else '')+' onchange="this.form.requestSubmit()"></label>'
+                +('<p class="hint">'+help_text+'</p>' if help_text else '')+'<noscript><button type="submit">'+('Save' if language=='en' else 'Speichern')+'</button></noscript></form>')
+    radio_form=option_form('radio','enabled','TuneIn internet radio' if language=='en' else 'TuneIn-Internetradio',radio.enabled(CONFIG_PATH.parent))
+    multiroom_form=('<form method="post" action="/system/raumfeld-multiroom">'
         '<input type="hidden" name="csrf_token" value="'+html.escape(csrf_token,quote=True)+'">'
-        '<input type="hidden" name="return_page" value="system">'
-        '<h4>Raumfeld Multiroom</h4><label><input type="checkbox" name="enabled" value="1"'+(' checked' if multiroom.enabled(CONFIG_PATH.parent) else '')+'>'
-        +('Recognize comma-separated Spotify speaker groups' if language=='en' else 'Spotify-Lautsprechergruppen automatisch erkennen')+'</label>'
-        '<p class="hint">'+('Existing speaker assignments are retained. Commands control the active group. Join/leave is available for discovered Raumfeld speakers; first join may switch Spotify to Multiroom.' if language=='en' else 'Bestehende Lautsprecherzuordnungen bleiben erhalten. Befehle steuern die aktive Gruppe. Beitreten/Verlassen ist für erkannte Raumfeld-Lautsprecher verfügbar; der erste Beitritt kann Spotify auf Multiroom umstellen.')+'</p>'
-        '<button type="submit">'+('Save' if language=='en' else 'Speichern')+'</button></form>')
+        '<input type="hidden" name="return_page" value="integrations">'
+        '<label class="integration-toggle"><span>Spotify Multiroom</span><input type="checkbox" name="enabled" value="1"'+(' checked' if multiroom.enabled(CONFIG_PATH.parent) else '')+' onchange="this.form.requestSubmit()"></label>'
+        '<p class="hint">'+('Automatically recognize and control speaker groups. First join may switch Spotify to Multiroom.' if language=='en' else 'Lautsprechergruppen automatisch erkennen und steuern. Der erste Beitritt kann Spotify auf Multiroom umstellen.')+'</p>'
+        '<noscript><button type="submit">'+('Save' if language=='en' else 'Speichern')+'</button></noscript></form>')
+    artwork_form=option_form('artwork','album_art','Find album artwork via MusicBrainz / TheAudioDB (experimental)' if language=='en' else 'Albumcover über MusicBrainz / TheAudioDB suchen (experimentell)',radio.artwork_enabled(CONFIG_PATH.parent),
+        'Song and artist are sent to MusicBrainz and, if needed, TheAudioDB. Station logo is the fallback. TheAudioDB uses its public development API.' if language=='en' else 'Titel und Interpret werden an MusicBrainz und bei Bedarf TheAudioDB gesendet. Senderlogo als Fallback. TheAudioDB verwendet den öffentlichen Entwicklungszugang.')
+    from curnt.services import radio_browser
     from curnt.services import badgeware as bw
     audio_doc=bw.load(CONFIG_PATH.parent/'tufty_music.json')
     room_audio=''
@@ -1031,14 +1050,14 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                 opts+='<option value="'+e(i['location'])+'"'+(' selected' if i['location']==selected else '')+'>'+e(i['name'])+'</option>'
             rows.append('<label class="system-row"><span>'+e(room.get('name',rid))+'</span><select name="gong_'+e(rid)+'">'+opts+'</select></label>')
         if rows:
-            room_audio=('<details><summary>'+t('Gongziele für Presto-Räume','Chime outputs for Presto rooms')+'</summary><form method="post" action="/system/presto-timer-rooms"><input type="hidden" name="csrf_token" value="'+e(csrf_token)+'"><input type="hidden" name="return_page" value="system"><div class="system-list">'+''.join(rows)+'</div><button type="submit">'+t('Speichern','Save')+'</button></form></details>')
+            room_audio=('<details><summary>'+t('Gongziele für Presto-Räume','Chime outputs for Presto rooms')+'</summary><form method="post" action="/system/presto-timer-rooms"><input type="hidden" name="csrf_token" value="'+e(csrf_token)+'"><input type="hidden" name="return_page" value="integrations"><div class="system-list">'+''.join(rows)+'</div><button type="submit">'+t('Speichern','Save')+'</button></form></details>')
     raumfeld_html = (
-        '<section id="raumfeld-system"><h3>'+audio_title+'</h3>'
+        '<section id="raumfeld-system">'
         '<div class="test-grid"><button type="button" class="secondary" id="bw-raumfeld-search">'+raumfeld_button+'</button>'
         '<button type="button" class="secondary" id="bw-ha-audio-search">'+ha_button+'</button>'
         '<span class="hint" id="bw-raumfeld-status" role="status"></span></div>'
         '<details id="audio-output-list"><summary>'+str(len(speaker_items))+' '+('saved audio outputs' if language=='en' else 'gespeicherte Audioausgaben')+'</summary><div id="bw-raumfeld-results" class="raumfeld-results">'+speaker_rows+'</div></details>'
-        +multiroom_form+room_audio+
+        +radio_browser.render_output_aliases(CONFIG_PATH.parent,csrf_token,language)+room_audio+
         '<script>(()=>{const room=document.getElementById("bw-raumfeld-search"),ha=document.getElementById("bw-ha-audio-search"),'
         'status=document.getElementById("bw-raumfeld-status"),results=document.getElementById("bw-raumfeld-results");if(!room||!ha)return;'
         'async function scan(source){room.disabled=true;ha.disabled=true;status.textContent="Suche …";'
@@ -1078,9 +1097,98 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
     else:
         spotify_html,updates_html = music_and_update,''
     ha_check_form = ('<form id="ha-master-check" method="post" action="/diagnostics/reload">'
-                     '<input type="hidden" name="csrf_token" value="'+html.escape(csrf_token,quote=True)+'"></form>')
-    body = (body[:spotify_start] + ha_check_form + spotify_html + hue_html + raumfeld_html
-            + prusalink_html + nfc_html + backup_html + updates_html + body[reboot_start:])
+                     '<input type="hidden" name="return_page" value="integrations"><input type="hidden" name="csrf_token" value="'+html.escape(csrf_token,quote=True)+'"></form>')
+    extra_script=''
+    integration_css=''
+    if integrations:
+        t=lambda de,en:en if language=='en' else de
+        def state(on): return t('Aktiv','Enabled') if on else t('Deaktiviert','Disabled')
+        def count(n,de,en): return f'{n} '+t(de,en)
+        def panel(title,content,ident='',opened=False,status='',positive=False):
+            return ('<details class="integration-panel"'+(' id="'+ident+'"' if ident else '')+(' open' if opened else '')+
+                    '><summary><span class="integration-title">'+title+'</span><span class="integration-status"'+(' data-positive="1"' if positive else '')+'>'+html.escape(status)+'</span></summary><div class="integration-body">'+content+'</div></details>')
+        def group(title,contents):return '<section class="integration-group"><h2>'+title+'</h2>'+contents+'</section>'
+        ha_form=form_header.replace('name="return_page" value="system"','name="return_page" value="integrations"')+ha_html+'</form>'+ha_check_form
+        # All summaries describe local configuration or an existing runtime snapshot.
+        # Rendering the dashboard must not trigger service discovery or network calls.
+        rb_enabled=bool(radio_browser.load(CONFIG_PATH.parent).get('enabled'))
+        radio_on=radio.enabled(CONFIG_PATH.parent)
+        multi_on=multiroom.enabled(CONFIG_PATH.parent)
+        art_on=radio.artwork_enabled(CONFIG_PATH.parent)
+        spotify_ok=spotify_connected and spotify_status.get('reason')=='ok'
+        spotify_summary=(t('Verbunden','Connected') if spotify_ok else t('Konfiguriert','Configured') if spotify_connected else t('Nicht eingerichtet','Not configured'))
+        from curnt.services import hue_bridge
+        from curnt.services.prusa_runtime import printers
+        try:
+            hue_doc=hue_bridge.load(CONFIG_PATH.parent)
+            hue_paired=bool(hue_doc['connection'])
+            hue_summary=t('Gekoppelt','Paired') if hue_paired else t('Nicht eingerichtet','Not configured')
+            room_count=sum(bool(v.get('enabled')) for v in hue_doc['rooms'].values() if isinstance(v,dict))
+        except (OSError,ValueError,TypeError):
+            hue_paired=False;room_count=0;hue_summary=t('Konfiguration prüfen','Check configuration')
+        printer_count=len(printers(CONFIG_PATH.parent))
+        audio_group=group(t('Audio &amp; Musik','Audio &amp; music'),
+            panel('Spotify Web API',spotify_html,status=spotify_summary,positive=spotify_ok)+
+            panel('Radio Browser',radio_browser.render(CONFIG_PATH.parent,csrf_token,language),status=(state(True)+' · '+count(len(radio_browser.rows(CONFIG_PATH.parent)),'Favoriten','favorites')) if rb_enabled else state(False),positive=rb_enabled)+
+            panel('Raumfeld',radio_form+multiroom_form,'raumfeld-radio',status=' · '.join(v for v,on in (('TuneIn',radio_on),('Multiroom',multi_on)) if on)+(' '+state(True) if radio_on or multi_on else state(False)),positive=radio_on or multi_on)+
+            panel(t('Audioausgabe &amp; Lautsprecher','Audio outputs &amp; speakers'),raumfeld_html,status=count(len(speaker_items),'gespeichert','saved'))+
+            panel(t('Albumcover-Suche','Album artwork lookup'),artwork_form,'radio-artwork',status=state(art_on),positive=art_on))
+        light=panel('Philips Hue',hue_html,status=hue_summary,positive=hue_paired)
+        if is_core():
+            from curnt.web_hue import room_section,HUE_ROOM_CSS,HUE_ROOM_JS
+            from curnt.web_setup import load_ha_entity_cache
+            states,_=load_ha_entity_cache() if ha_enabled else ([],None)
+            light+=panel('Room Ambient',room_section(CONFIG_PATH.parent,csrf_token,language,ha_states=states,collapse=True),status=count(room_count,'aktive Räume','enabled rooms'),positive=bool(room_count))
+            integration_css+=HUE_ROOM_CSS
+            extra_script+='<script>'+HUE_ROOM_JS+'</script>'
+        body=note+'<div id="integrations-page">'+audio_group+group(t('Licht &amp; Ambient','Lighting &amp; ambient'),light)+group('Smart Home',panel('Home Assistant',ha_form,'ha-integration',status=t('Konfiguriert','Configured') if ha_enabled and ha_url else t('Nicht eingerichtet','Not configured'),positive=bool(ha_enabled and ha_url)))+group(t('3D-Druck','3D printing'),panel('PrusaLink',prusalink_html,status=count(printer_count,'Drucker','printers')) )+'</div>'
+        body+=render_action_bar(csrf_token=csrf_token,return_page="integrations",save_form_id="system-config-form",restart_required=CONFIG_PATH.with_name("restart_required").exists(),current_device_id=selected_device.device_id)
+        # Open the affected panel after POST redirects or old setup links, not
+        # all panels. Keep the current radio results visible after actions.
+        extra_script+="<script>(()=>{function reveal(){let id=location.hash.slice(1);if(!id)return;const node=document.getElementById(id);if(!node)return;for(let p=node;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;node.scrollIntoView({block:'nearest'});}reveal();window.addEventListener('hashchange',reveal);})();</script>"
+        integration_css+= """
+#integrations-page .integration-group{padding:0!important;margin:0 0 24px!important;border:0!important}
+#integrations-page .integration-group>h2{text-align:left;font-size:1.04rem;margin:0 0 9px}
+#integrations-page .integration-panel{border:0!important;background:var(--option);padding:0!important;margin:0 0 5px!important;min-width:0}
+#integrations-page .integration-panel[open]{background:var(--option-open);padding-bottom:8px!important}
+#integrations-page .integration-panel>summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;padding:11px 14px!important;font-weight:650;min-height:44px}
+#integrations-page summary::-webkit-details-marker{display:none}
+#integrations-page .integration-panel>summary::before,#integrations-page .integration-body details>summary::before{content:"";display:inline-block;width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg);flex:none;margin-right:3px}
+#integrations-page details[open]>summary::before{transform:rotate(45deg)}
+#integrations-page .integration-panel>summary:hover{background:var(--option-hover)}
+#integrations-page .integration-title{flex:1;min-width:0;overflow-wrap:anywhere}
+#integrations-page .integration-status{font-size:.76rem;font-weight:500;color:var(--muted);text-align:right;max-width:45%;overflow-wrap:anywhere}
+#integrations-page .integration-status[data-positive="1"]{color:#32643c}
+#integrations-page .integration-body{background:var(--option-inner);margin:0 8px;padding:13px 15px;min-width:0;font-size:.88rem}
+#integrations-page .integration-body>section{padding:0!important;margin:0!important;border:0!important}
+#integrations-page .integration-body>section>h3:first-child,#integrations-page #hue-room-ambient>h3:first-child{display:none}
+#integrations-page .integration-body details,#integrations-page #hue-room-ambient details.hue-room{background:var(--option)!important;border:0!important;margin:6px 0!important;padding:0 10px 6px!important}
+#integrations-page .integration-body details>summary,#integrations-page #hue-room-ambient .hue-room>summary{display:flex;align-items:center;gap:7px;list-style:none;font-size:.85rem;font-weight:550;padding:9px 0!important}
+#integrations-page .integration-body details>summary:focus-visible,#integrations-page .integration-panel>summary:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+#integrations-page .integration-body .test-grid button,#integrations-page .radio-row button{background:#3A3A35;color:#fff;border:0}
+#integrations-page .integration-body .test-grid button:hover,#integrations-page .radio-row button:hover{background:#252521;color:#fff}
+#integrations-page .radio-list>.radio-item:nth-child(even){background:var(--option)}
+#integrations-page .radio-list>.radio-item:hover,#integrations-page .radio-list>.radio-item:focus-within{background:var(--option-hover)}
+#integrations-page .radio-list>.radio-item{min-width:0;padding:0 9px}
+#integrations-page .radio-list{margin:0 0 12px}
+#integrations-page #raumfeld-system .raumfeld-device{border:0!important;padding:8px 10px!important}
+#integrations-page #raumfeld-system .raumfeld-device:nth-child(even){background:var(--option)}
+#integrations-page .integration-body h4{margin:12px 0 6px}
+#integrations-page .integration-body p{margin:6px 0 10px}
+@media(max-width:500px){#integrations-page .integration-panel>summary{padding:9px!important;gap:6px;font-size:.88rem}#integrations-page .integration-body{margin:0 5px;padding:9px}#integrations-page .integration-status{font-size:.69rem}}
+#integrations-page .integration-toggle{display:flex!important;align-items:center;justify-content:space-between;gap:12px;margin:6px 0;min-height:36px;border:0!important}
+#integrations-page .integration-toggle>input[type=checkbox]{order:2;width:20px!important;height:20px!important;flex:0 0 20px;margin:0}
+#integrations-page .radio-row{display:flex!important;align-items:center;gap:10px;justify-content:space-between;min-height:44px;padding:4px 0;min-width:0}
+#integrations-page .radio-row>span,#integrations-page .radio-row>label{flex:1 1 0;min-width:0;overflow-wrap:anywhere;margin:0}
+#integrations-page .radio-row small{display:block;color:var(--muted);font-size:.77rem}
+#integrations-page .radio-row button,#integrations-page .integration-body button{width:auto!important;max-width:100%;flex:0 0 auto!important;min-height:32px!important;padding:6px 11px!important;white-space:normal;font-size:.82rem;font-weight:550;border-radius:3px}
+#integrations-page #radio-browser form,#integrations-page .audio-aliases form{display:block!important;margin:0!important;padding:0!important}
+#integrations-page .radio-search{align-items:flex-end}
+@media(max-width:500px){#integrations-page .audio-aliases .radio-row{flex-wrap:wrap}#integrations-page .audio-aliases .radio-row>label{flex-basis:100%}}
+"""
+    else:
+        body = body[:spotify_start]+nfc_html+backup_html+updates_html+body[reboot_start:]
+        extra_script='<script>(()=>{const h=location.hash;if(["#spotify-system","#hue-system","#prusalink-system","#raumfeld-system","#radio-browser"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","integrations");location.replace(u.href);}})();</script>'
     body = body.replace('<section id="reboot"><h2>Neustart</h2>', '<section id="reboot"><h2>CURNT neu starten</h2>', 1)
     from curnt.edition import is_core
     if is_core():
@@ -1093,12 +1201,13 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                 .replace('Täglicher Neustart nach der Sleep-Phase','Täglicher Neustart')
                 .replace('Empfohlen für 24/7-Betrieb. CURNT startet einmal täglich direkt nach Ende der Nachtpause neu.', 'Optional. Täglich um 00:00 Uhr.'))
     return _render_master_shell(
-        active_page="system", body_html=body, data=selected_data,
+        active_page="integrations" if integrations else "system", body_html=body, data=selected_data,
         username=username, csrf_token=csrf_token, current_device_id=selected_device.device_id,
-        extra_css=("#spotify-system .test-grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}"
+        extra_script=extra_script,
+        extra_css=integration_css+("#spotify-system .test-grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}"
                    "#spotify-system button:disabled{opacity:.45;cursor:not-allowed}"
                    "#access .access-details,#prusalink-system>details,#spotify-system>details{border-top:0;padding-top:0}"
-                   "#raumfeld-system .test-grid{align-items:center}"
+                   "#raumfeld-system .test-grid{display:flex;flex-wrap:wrap;gap:8px;align-items:center}"
                    "#raumfeld-system .raumfeld-device{display:flex;flex-wrap:wrap;gap:8px 18px;padding:9px 0;border-bottom:1px solid var(--line);font-size:.84rem}"
                    "#raumfeld-system .raumfeld-device code{font-size:.77rem;overflow-wrap:anywhere;word-break:break-word}"
                    "#access label.module-card{border-bottom:0}"

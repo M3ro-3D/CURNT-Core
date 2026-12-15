@@ -583,7 +583,7 @@ def handle_system_post(self, form, session) -> None:
         if last_error is not None:
             HA_PAGE_STATUS["connected"] = False
             message = f"Home-Assistant-Verbindung nach 3 Versuchen fehlgeschlagen: {last_error}"
-        self.action_redirect(message, page="system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error" if last_error is not None else "info")
+        self.action_redirect(message, page="integrations" if _first(form,"return_page","") == "integrations" else "system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error" if last_error is not None else "info")
         return
     if self.path == "/test":
         action = _first(form, "test_action")
@@ -943,6 +943,9 @@ def handle_system_post(self, form, session) -> None:
         # decide which parts of that draft belong to this global Save action.
         save_scope = "system" if "system" in save_scopes else "hardware" if "hardware" in save_scopes else save_scopes[0]
         generation_form = form
+        if save_scope == "system" and _first(form,"return_page","") == "integrations" and "home_assistant_feature_present" in form:
+            generation_form = dict(form)
+            generation_form["daily_reboot_enabled"] = ["on" if bool(context_data.get("system",{}).get("daily_reboot_enabled",True)) else ""]
         # Entity fields may be typed manually.  Validate only module source fields
         # against the current HA cache; condition semantics are intentionally not
         # touched here.  An unavailable/empty cache does not invalidate an

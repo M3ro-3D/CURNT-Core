@@ -18,7 +18,7 @@ def render(canvas:Canvas,entity:EntityState,now:datetime,cover:Image.Image|None=
     canvas.text(title,size=30,bold=True,max_lines=2)
     if artist: canvas.text(artist,size=24,max_lines=2)
     if album: canvas.text(album if not release_year or release_year=='na' else f'{album} · {release_year}',size=19,max_lines=1)
-    if source and service_label.lower() == 'spotify': canvas.text(f'{service_label} – {source}',size=16,max_lines=1)
+    if source and service_label.lower() in ('spotify','tunein','radio browser'): canvas.text(f'{service_label} – {source}',size=16,max_lines=1)
     elif service_label: canvas.text(service_label,size=16,max_lines=1)
     canvas.footer(now)
 
@@ -207,7 +207,8 @@ def render_curnt(canvas:Canvas,entity:EntityState,now:datetime,cover:Image.Image
     # unter dem Artist. Die Service-/Raumzeile folgt als kleine Quellenangabe
     # unterhalb des gesamten Albumblocks.
     album_y=max(455,artist_y+46)
-    _tracked_center(canvas,'ALBUM',album_y,14,3,small=True)
+    if album or attrs.get('audio_source')!='radio':
+        _tracked_center(canvas,'ALBUM',album_y,14,3,small=True)
     yy=album_y+34
     if album:
         album_font=canvas.fonts.bold(25)
@@ -227,7 +228,7 @@ def render_curnt(canvas:Canvas,entity:EntityState,now:datetime,cover:Image.Image
         yy += 28
 
     context_y=max(yy+24, album_y+82)
-    context=((f"{service_label} – {source}" if source else service_label) if service_label.lower() == 'spotify' else service_label).upper()
+    context=((f"{service_label} – {source}" if source else service_label) if service_label.lower() in ('spotify','tunein','radio browser') else service_label).upper()
     context_font=canvas.fonts.small_bold(16)
     context_w=_text_width(canvas,context,context_font)
     canvas.draw.text(((WIDTH-context_w)//2,context_y),context,font=context_font,fill=0)

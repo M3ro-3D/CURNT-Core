@@ -13,7 +13,8 @@ def master_state_client(config):
               if home_assistant_enabled(config.data) else DisabledHomeAssistantClient())
     from curnt.services.prusa_runtime import PrusaSource
     private = Path(config.path).parent
-    master = MasterStateClient(client, SpotifyStateSource(private), PrusaSource(private))
+    from curnt.services.raumfeld_radio import RadioStateSource
+    master = MasterStateClient(client, SpotifyStateSource(private), PrusaSource(private), RadioStateSource(private,client))
     from curnt.services.hue_ambient import HueAmbient
     master._hue_ambient = HueAmbient(private, master)
     return master

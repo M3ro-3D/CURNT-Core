@@ -167,6 +167,11 @@ class HomeAssistantClient:
             wanted = {str(entity_id).strip() for entity_id in entity_ids if str(entity_id).strip()}
             return {entity_id: self.states[entity_id] for entity_id in wanted if entity_id in self.states}
 
+    def media_snapshot(self) -> dict[str, EntityState]:
+        """In-memory media subset for native Music entities, never a HA API read."""
+        with self._lock:
+            return {eid:state for eid,state in self.states.items() if eid.startswith('media_player.')}
+
     def get(self, entity_id: str) -> EntityState | None:
         with self._lock:
             return self.states.get(entity_id)
@@ -521,6 +526,7 @@ class DisabledHomeAssistantClient:
     def last_successful_contact(self): return None
     def reconnect_now(self) -> None: pass
     def snapshot(self, entity_ids=None) -> dict[str, EntityState]: return {}
+    def media_snapshot(self) -> dict[str, EntityState]: return {}
     def get(self, entity_id: str): return None
     def hourly_forecast(self, entity_id: str): return []
     def cached_hourly_forecast(self, entity_id: str, **kwargs): return []

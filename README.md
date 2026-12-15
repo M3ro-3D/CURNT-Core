@@ -9,23 +9,14 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.7.8hf1
+## What's new in 0.7.9
 
-- Tufty Update: consistent font loading and X2 anti-aliasing.
-- Tufty Room: sufficient space for glyph descenders in device labels.
-- Stable hotfix version support. One-time USB updater replacement is required for existing devices; install the Master hotfix manually from 0.7.8.
+- Internet radio with Radio Browser and optional native Raumfeld/TuneIn favourites; global station list and compatible Raumfeld or HA media player output. Spotify remains the default.
+- Optional album artwork lookup with two providers, station-logo fallback and bounded retries; room-based Music entities.
+- Presto: faster radio metadata, improved playback confirmation and source-aware live label.
+- Web interface: grouped integrations with status, compact lists, neutral surface hierarchy and smaller action buttons.
 
-See [hotfix release notes](PATCHNOTES_0.7.8hf1.md).
-
-## Previous release: 0.7.8
-
-- Tufty: regenerated Sora Medium and corrected USB installation path with unchanged OTA protocol.
-- Automatic device update provisioning; Tufty OTA with USB or verified battery above 50%.
-- Presto: Room tiles with direct switches and horizontal paging, independent room selectors and timer audio output, improved Music controls.
-- Presto: return to home after confirmed inactivity; native Full-Cover ambient lighting. More compact web UI and device-specific help.
-- Raumfeld: distinguish active playback from paused sessions and rediscover stale renderer addresses.
-
-See the [release notes](PATCHNOTES_0.7.8.md) for compatibility and current limitations, [Installation](INSTALLATION.md) for upgrade instructions, or [GitHub Releases](https://github.com/M3ro-3D/CURNT-Core/releases) for earlier versions. Existing device-specific HTTPS configurations and saved player layouts are retained.
+See [release notes](PATCHNOTES_0.7.9.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 
@@ -39,7 +30,7 @@ If you're interested in the ideas, design decisions and personal motivations beh
 
 | Application | Features |
 | --- | --- |
-| **Music Remote** | Browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; multiple music layouts; select playback rooms and optionally take over active playback from another room. |
+| **Music Remote** | Play internet radio or browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; multiple music layouts; select playback rooms and optionally take over active playback from another room. |
 | **Room Control** | Control Home Assistant devices and scenes, including lights, dimmers, thermostats, blinds and fans. Arrange rooms, categories or individual device tiles. Display temperature and humidity where configured. |
 | **Print Monitor** | Monitor configured PrusaLink printers or supported Home Assistant printer entities. Model preview and optional camera snapshots. Explicitly confirmed printer actions when direct control is enabled. |
 | **Timer** | Manual countdowns and named presets. Trigger Home Assistant actions, light sequences and optional audio alerts. Choose one-shot or acknowledgement mode. Timers run on the master, independently of the remote. |
@@ -71,7 +62,7 @@ The Tufty apps follow the master web interface language automatically, using Eng
 
 1. Download the Core release archive, transfer it to your Linux master and install it. See [Installation](INSTALLATION.md).
 2. Open `http://<master-ip>:8080` and complete the setup wizard.
-3. Configure the integrations you need under **System**. Add your Tufty under **Devices**, enable the required apps in its Content pages, and download the app package and separate device configuration.
+3. Configure the integrations you need under **Integrations**. Add your Tufty under **Devices**, enable the required apps in its Content pages, and download the app package and separate device configuration.
 4. Copy the files to the Tufty USB drive, configure Wi-Fi in Badgeware, and start an app or CURNT Hub. For Presto, register a Presto device and follow the installation guide in the Presto ZIP.
 
 See the [illustrated Tufty user guide](USER_GUIDE.md) for all buttons, NFC docks and the four applications. For upgrades and backups, see [Installation](INSTALLATION.md).

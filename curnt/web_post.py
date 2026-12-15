@@ -31,7 +31,7 @@ DISPLAY_PATHS = {
     "/modules/import-zip", "/modules/delete", "/modules/toggle", "/modules/configure", "/modules/preview", "/modules/assets-reload",
 }
 SYSTEM_PATHS = {
-    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect", "/logout", "/reload", "/diagnostics/restore", "/diagnostics/reload", "/diagnostics/events-clear",
+    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect", "/system/spotify/extra-playlist", "/logout", "/reload", "/diagnostics/restore", "/diagnostics/reload", "/diagnostics/events-clear",
     "/test", "/save", "/apply", "/system/reboot", "/system/update-token", "/system/update-check", "/system/update-install", "/lighting/control",
     "/bluetooth/scan", "/meshcore/channels", "/meshcore/send", "/meshcore/options", "/meshcore/send-options", "/meshcore/channel/add", "/meshcore/channel/remove", "/meshcore/chat/delete", "/meshcore/contacts/refresh", "/bluetooth/enable", "/bluetooth/connect", "/bluetooth/reconnect", "/bluetooth/disconnect", "/bluetooth/remove",
 }
@@ -43,7 +43,7 @@ JSON_POST_PATHS = {
 }
 
 SATELLITE_MASTER_ONLY_PATHS = {
-    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect",
+    "/system/nfc-tag", "/system/nfc-assignments", "/system/spotify/start", "/system/spotify/complete", "/system/spotify/test", "/system/spotify/devices", "/system/spotify/disconnect", "/system/spotify/extra-playlist",
     "/multi/pair", "/multi/remove", "/multi/handover", "/multi/remove-offline-standby",
     "/multi/preflight-standby-replacement", "/multi/replace-standby",
     "/preview/render", "/quick-mode", "/quick-language",
@@ -125,7 +125,7 @@ class WebPostMixin:
             self.require_csrf(form, session)
             from curnt.edition import is_core
             if is_core():
-                allowed = {'/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                allowed = {'/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/raumfeld-radio','/system/radio-browser','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/system/spotify/extra-playlist','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
                 if self.path not in allowed | HUE_PATHS:
                     self.send_error(404)
                     return
@@ -140,14 +140,38 @@ class WebPostMixin:
                     self.send_error(403);return
                 from curnt.services import badgeware
                 badgeware.configure_presto_timer_targets(CONFIG_PATH.parent/'tufty_music.json',{k[5:]:_first(form,k,'') for k in form if k.startswith('gong_')})
-                self.action_redirect('Gongziele gespeichert.',page='system');return
+                self.action_redirect('Gongziele gespeichert.',page='integrations');return
+
+            if self.path == '/system/radio-browser':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services import radio_browser as rb
+                op=_first(form,'operation','');p=CONFIG_PATH.parent
+                self._curnt_integration_panel='audio' if op=='map' else ''
+                if op=='options':rb.options(p,_first(form,'enabled','')=='1')
+                elif op=='map':rb.map_room(p,_first(form,'room',''),_first(form,'entity',''))
+                elif op=='search':rb.search(p,_first(form,'query',''))
+                elif op=='add':rb.add(p,_first(form,'station',''))
+                elif op=='remove':rb.remove(p,_first(form,'station',''))
+                elif op=='logo':rb.set_logo(p,_first(form,'station',''),_first(form,'logo',''))
+                else:raise ValueError('Invalid Radio Browser operation')
+                self.action_redirect('Radio Browser',page='integrations');return
+
+            if self.path == '/system/raumfeld-radio':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services import raumfeld_radio
+                part=_first(form,'part','')
+                self._curnt_integration_panel='artwork' if part=='artwork' else ''
+                raumfeld_radio.save_options(CONFIG_PATH.parent,None if part=='artwork' else _first(form,'enabled','')=='1',None if part=='radio' else _first(form,'album_art','')=='1')
+                self.action_redirect('Raumfeld Radio gespeichert.',page='integrations');return
 
             if self.path == '/system/raumfeld-multiroom':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                     self.send_error(403);return
                 from curnt.services import raumfeld_multiroom as multiroom
                 multiroom.save(CONFIG_PATH.parent,_first(form,'enabled','')=='1')
-                self.send_html(self.current_page('Raumfeld Multiroom gespeichert.',active_page='system'));return
+                self.action_redirect('Raumfeld Multiroom gespeichert.',page='integrations');return
 
             if self.path in HUE_PATHS:
                 if self.path=='/modules/hue' and is_core():
@@ -192,7 +216,7 @@ class WebPostMixin:
                     self.send_json({"error":"master_only"},403); return
                 from curnt.services.tufty_print_api import configure
                 configure(CONFIG_PATH.parent / "tufty_music.json", None, form)
-                self.action_redirect("PrusaLink gespeichert.", page="system"); return
+                self.action_redirect("PrusaLink gespeichert.", page="integrations"); return
             if self.path == '/multi/badgeware/update-upload':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
                 from curnt.services import badgeware_update
@@ -233,7 +257,7 @@ class WebPostMixin:
                     item = badgeware.entries(badgeware.load(path)).get(key,{})
                     if badgeware.hardware_type(item)=="presto":
                         from curnt.services.presto_download import archive_for_device as presto_archive
-                        self.send_zip(presto_archive(path,key), "CURNT-Presto-0.7.7rc22-Test.zip")
+                        self.send_zip(presto_archive(path,key), "CURNT-Presto-"+_ws.VERSION+".zip")
                         return
                     archive = archive_for_device(path, key)
                     self.send_zip(archive, "CURNT-Tufty-Apps.zip")
@@ -294,10 +318,10 @@ class WebPostMixin:
                         configure(path, key, form)
                     elif "room_settings" in form:
                         from curnt.services.room_control import configure
-                        configure(path,key,form,ha_states=(() if _first(form, 'room_settings', '')=='order' else _ws.load_ha_entity_cache()[0]))
+                        configure(path,key,form,ha_states=(_ws.load_ha_entity_cache()[0] if _first(form, 'room_settings', '') in ('add','save') else ()))
                     elif "print_settings" in form:
                         from curnt.services.tufty_print_api import configure
-                        configure(path,key,form,ha_states=_ws.load_ha_entity_cache()[0])
+                        configure(path,key,form,ha_states=(_ws.load_ha_entity_cache()[0] if _first(form,'print_settings','')=='access' and _first(form,'print_provider',cfg.get('print_provider','prusalink_direct'))=='home_assistant' else ()))
                     elif "music_dock_settings" in form:
                         from curnt.services.nfc_tags import configure_music
                         configure_music(path,key,form)
@@ -459,7 +483,7 @@ class WebPostMixin:
             if self.path == '/system/spotify/complete':
                 from curnt.services.spotify_oauth_setup import complete_from_redirect
                 complete_from_redirect(self.session_id(), _first(form, 'spotify_callback_url', ''))
-                self.redirect('/?page=system')
+                self.redirect('/?page=integrations#spotify-system')
                 return
             if self.path == '/system/spotify/devices':
                 from curnt.services.spotify_runtime import request_devices
@@ -468,7 +492,7 @@ class WebPostMixin:
                     self.send_error(409)
                     return
                 request_devices(CONFIG_PATH.parent)
-                self.send_html(self.current_page('Spotify-Geräteliste wird bei der nächsten regulären Abfrage aktualisiert.', active_page='system'))
+                self.action_redirect('Spotify-Geräteliste wird bei der nächsten regulären Abfrage aktualisiert.',page='integrations')
                 return
             if self.path == '/system/spotify/test':
                 from curnt.services.spotify_oauth_setup import status
@@ -476,14 +500,20 @@ class WebPostMixin:
                 client_id = authorized_client_id()
                 result = status(client_id) if client_id else {'connected': False}
                 message = 'Spotify-Verbindung erfolgreich.' if result['connected'] else 'Spotify-Verbindung nicht verfügbar. Autorisierung und Netzverbindung prüfen.'
-                self.send_html(self.current_page(message, active_page='system'))
+                self.action_redirect(message,page='integrations')
                 return
+            if self.path == '/system/spotify/extra-playlist':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services.spotify_extra_playlists import save
+                save(_first(form,'name',''), _first(form,'link',''), remove=_first(form,'operation','')=='remove', token_path=CONFIG_PATH.parent/'spotify_direct_tokens.json')
+                self.action_redirect('Zusätzliche Playlists gespeichert.',page='integrations');return
             if self.path == '/system/spotify/disconnect':
                 from curnt.services.spotify_direct import disconnect
                 from curnt.services.spotify_oauth_setup import PENDING
                 PENDING.pop(self.session_id(), None)
                 disconnect()
-                self.redirect('/?page=system')
+                self.redirect('/?page=integrations#spotify-system')
                 return
             if self.path in SYSTEM_PATHS:
                 handle_system_post(self, form, session)

@@ -42,6 +42,7 @@ class MusicBridge:
     def state(self) -> dict:
         entity = self._entity()
         a = entity.attributes or {}
+        self.sample_cover_source = a.get("entity_picture")
         sources = a.get("source_list") or []
         if not isinstance(sources, list):
             sources = []

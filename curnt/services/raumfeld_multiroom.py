@@ -23,6 +23,7 @@ def save(private_dir, value):
     if type(value) is not bool: raise ValueError('Invalid multiroom setting')
     path=path_for(private_dir)
     with badgeware.locked(path) as doc:
+        doc.setdefault("raumfeld_radio",doc.get(KEY,False) is True)
         doc[KEY]=value
         atomic_write_json(path,doc,mode=0o600)
 

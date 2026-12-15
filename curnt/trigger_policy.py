@@ -51,8 +51,9 @@ def event_changes_module(
     entities = dict(config.get("entities", {}))
     modules = dict(config.get("modules", {}))
     transition = transition or StateTransition.from_after(old, new, after)
-    before = transition.before
-    after = transition.after
+    from curnt.services.music_display_state import project
+    before = project(config,transition.before)
+    after = project(config,transition.after)
 
     # Conditions are part of the generic module contract. A transition into or
     # out of eligibility is itself presentation-relevant; trigger changes while

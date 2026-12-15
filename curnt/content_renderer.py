@@ -593,7 +593,7 @@ def render_content(
             else:
                 cover, year = _spotify_assets(entity, services)
             renderer = spotify.render_curnt if design == "curnt" else spotify.render
-            renderer(canvas, entity, now, cover, year, _spotify_service_label(data))
+            renderer(canvas, entity, now, cover, year, (entity.attributes.get("radio_service") or "TuneIn") if entity.attributes.get("audio_source")=="radio" else _spotify_service_label(data))
             if design == "curnt":
                 curnt_mode.draw_softkeys(canvas, curnt_cfg, touch_sides=context.touch_sides, active_override=context.active_override)
                 _draw_curnt_overlay_if_present(canvas, curnt_overlay_notification)

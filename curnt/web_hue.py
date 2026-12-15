@@ -20,7 +20,7 @@ def fields(csrf,page,device=''):
 
 def system_section(private,csrf,language='de'):
     t=lambda de,en: esc(en if language=='en' else de)
-    hidden=fields(csrf,'system')
+    hidden=fields(csrf,'integrations')
     out=['<section id="hue-system"><h3>Philips Hue</h3>']
     try: doc=bridge.load(private)
     except (OSError,ValueError):
@@ -82,10 +82,12 @@ def music_options(private,ha_states,configured=()):
         config=tomllib.loads((Path(private)/'config.toml').read_text())
         configured.add(str(config.get('entities',{}).get('spotify_entity') or ''))
     except (OSError,ValueError,TypeError): pass
-    if authorized_client_id(Path(private)/'spotify_direct_tokens.json'):
-        options[DIRECT_ENTITY_ID]='Spotify Web API'
+    from curnt.services.raumfeld_radio import all_rooms
+    radio_rooms=all_rooms(private)
+    if authorized_client_id(Path(private)/'spotify_direct_tokens.json') or radio_rooms:
+        options[DIRECT_ENTITY_ID]='Spotify Web API' if not radio_rooms else 'CURNT Music (Spotify / Radio)'
         snap=read_snapshot(private).get('entity') or {}
-        sources[DIRECT_ENTITY_ID]=source_names(snap.get('attributes') or {})
+        sources[DIRECT_ENTITY_ID]=list(dict.fromkeys(source_names(snap.get('attributes') or {})+radio_rooms))
     for state in ha_states:
         if not isinstance(state,dict): continue
         eid=str(state.get('entity_id','')); a=state.get('attributes') or {}
@@ -103,21 +105,21 @@ def source_names(a):
     return sorted({v for v in [*values,a.get('source')] if isinstance(v,str) and v and v!='all'},key=str.casefold)
 
 
-def room_section(private,csrf,language='de',*,ha_states=(),device=''):
+def room_section(private,csrf,language='de',*,ha_states=(),device='',collapse=False):
     t=lambda de,en: esc(en if language=='en' else de)
-    hidden=fields(csrf,'music')
+    hidden=fields(csrf,'integrations')
     out=['<div id="hue-room-ambient"><h3>Spotify · Room Ambient · Philips Hue</h3>']
     try: doc=hue.load(private)
     except (OSError,ValueError): return ''.join(out)+'<p class="hint">'+t('Hue-Konfiguration ungültig.','Invalid Hue configuration.')+'</p></div>'
     if not doc['connection']:
-        return ''.join(out)+'<p class="hint">'+t('Albumcover-Farben im Raum. Zuerst ','Album artwork colours in the room. First ')+f'<a href="/?page=system#hue-system">{t("Philips Hue koppeln","pair Philips Hue")}</a>.</p></div>'
-    out.append('<p class="hint">'+t('Coverfarben pro Raum, unabhängig von Displays und Tufty.','Artwork colours per room, independently of displays and Tufty.')+' · <a href="/?page=system#hue-system">'+t('Bridge verwalten','Manage bridge')+'</a></p>')
+        return ''.join(out)+'<p class="hint">'+t('Albumcover-Farben im Raum. Zuerst ','Album artwork colours in the room. First ')+f'<a href="/?page=integrations#hue-system">{t("Philips Hue koppeln","pair Philips Hue")}</a>.</p></div>'
+    out.append('<p class="hint">'+t('Coverfarben pro Raum, unabhängig von Displays und Tufty.','Artwork colours per room, independently of displays and Tufty.')+' · <a href="/?page=integrations#hue-system">'+t('Bridge verwalten','Manage bridge')+'</a></p>')
     try:
         info=json.loads((runtime_dir(private)/'hue_ambient_status.json').read_text())
         statuses=info['rooms'] if info.get('bridge_id')==doc['connection']['id'] else {}
     except (OSError,ValueError,KeyError,TypeError): statuses={}
     options,sources=music_options(private,ha_states,{c.get('entity') for c in doc['rooms'].values()})
-    if not options: out.append('<p class="hint">'+t('Keine Musikquelle verfügbar. Spotify oder Home Assistant unter System einrichten.','No music source available. Configure Spotify or Home Assistant in System.')+'</p>')
+    if not options: out.append('<p class="hint">'+t('Keine Musikquelle verfügbar. Spotify oder Home Assistant unter Integrationen einrichten.','No music source available. Configure Spotify or Home Assistant in Integrations.')+'</p>')
     def field(name,label,control,uid):
         return f'<div class="hue-field"><label for="{uid}">{label}</label>{control}</div>'
     def select(name,uid,choices,current,placeholder,attrs=''):
@@ -127,14 +129,14 @@ def room_section(private,csrf,language='de',*,ha_states=(),device=''):
     groups={**doc['inventory']}
     for rid,cfg in doc['rooms'].items():
         if rid not in groups: groups[rid]={'name':cfg.get('name',rid),'type':'missing','lights':{}}
-    if not groups: out.append('<p class="hint">'+t('Keine kompatiblen Farblichter gefunden. Lampenliste unter System aktualisieren.','No compatible colour lights found. Refresh the inventory under System.')+'</p>')
+    if not groups: out.append('<p class="hint">'+t('Keine kompatiblen Farblichter gefunden. Lampenliste unter Integrationen aktualisieren.','No compatible colour lights found. Refresh the inventory under Integrations.')+'</p>')
     def chk(name,label,on,value='1'):
         return f'<label class="hue-check"><input type="checkbox" name="{name}" value="{esc(value)}"{" checked" if on else ""}>{label}</label>'
     for rid,g in sorted(groups.items(),key=lambda i:(i[1].get('type',''),i[1].get('name','').casefold())):
         cfg=doc['rooms'].get(rid,{})
         enabled=bool(cfg.get('enabled'))
         status=t(*STATUS.get(statuses.get(rid),('Bereit','Ready'))) if enabled else t('Aus','Off')
-        out.append(f'<details class="hue-room"{" open" if enabled else ""}><summary><span class="hue-summary"><span>{esc(g["name"])} <span class="hue-type">· {t("Zone","Zone") if g["type"]=="zone" else t("Raum","Room")}</span></span><span class="hue-status">{status}</span></span></summary><form method="post" action="/music/hue/room">{hidden}<input type="hidden" name="hue_room" value="{esc(rid)}">')
+        out.append(f'<details class="hue-room"{" open" if enabled and not collapse else ""}><summary><span class="hue-summary"><span>{esc(g["name"])} <span class="hue-type">· {t("Zone","Zone") if g["type"]=="zone" else t("Raum","Room")}</span></span><span class="hue-status">{status}</span></span></summary><form method="post" action="/music/hue/room">{hidden}<input type="hidden" name="hue_room" value="{esc(rid)}">')
         out.append(chk('hue_enabled',t('Room Ambient aktivieren','Enable Room Ambient'),enabled))
         if g['type']=='missing':
             out.append('<p class="hint">'+t('Raum nicht mehr vorhanden. Bitte deaktivieren.','Room no longer available. Please disable.')+'</p>')
@@ -207,7 +209,7 @@ def handle(handler,private,form):
         hue.configure(private,first('hue_room'),enabled=enabled,entity=entity,source=source,lights=form.get('hue_light',[]),brightness=int(first('hue_brightness')),speed=int(first('hue_speed')),only_on=first('hue_only_on')=='1',restore=first('hue_restore')=='1')
         message='Room Ambient gespeichert.'
     else: raise ValueError('Unknown Hue action')
-    handler.action_redirect(message,page="music" if path in {"/system/hue/room","/music/hue/room"} else "system")
+    handler.action_redirect(message,page="integrations")
 
 
 def module_section(private,device,module,csrf,language='de',*,config=None):
@@ -217,7 +219,7 @@ def module_section(private,device,module,csrf,language='de',*,config=None):
     try: doc=bridge.load(private)
     except (OSError,ValueError): return heading+'<p class="hint">'+t('Hue-Konfiguration ungültig.','Invalid Hue configuration.')+'</p></div>',''
     if not doc['connection']:
-        return heading+'<p class="hint"><a href="/?page=system#hue-system">'+t('Hue am Master koppeln','Pair Hue on the master')+'</a></p></div>',''
+        return heading+'<p class="hint"><a href="/?page=integrations#hue-system">'+t('Hue am Master koppeln','Pair Hue on the master')+'</a></p></div>',''
     cfg=doc.get('outputs',{}).get(device,{}).get(module,{})
     # Old settings remain visible as an explicit prefill, not an implicit claim.
     legacy={}

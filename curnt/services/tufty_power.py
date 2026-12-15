@@ -24,10 +24,22 @@ def setting_for_header(path, header):
 
 
 def music_idle(doc, header, private):
-    from curnt.services.tufty_music_api import authenticated_config, bridge, native_state
+    from curnt.services.tufty_music_api import authenticated_config, bridge, native_state, selected_room, radio_rooms, SETTINGS
     cfg = authenticated_config(header, doc)
     if cfg is None:
         return True  # Music Remote is not enabled for this device.
+    target=selected_room(cfg)
+    if target and target in radio_rooms(cfg):
+        from pathlib import Path
+        from curnt.services.raumfeld_radio import state,sampled
+        if not sampled(Path(SETTINGS).parent,target):return False
+        radio=state(Path(SETTINGS).parent,target)
+        if radio and (radio.get('playing') or radio.get('ha_state')=='buffering'):return False
+    if cfg.get('provider')=='radio_browser':
+        from curnt.services.raumfeld_radio import sampled,state
+        from pathlib import Path
+        targets=[target] if target else radio_rooms(cfg)
+        return bool(targets) and all(sampled(Path(SETTINGS).parent,r) and not ((state(Path(SETTINGS).parent,r) or {}).get('playing') or (state(Path(SETTINGS).parent,r) or {}).get('ha_state')=='buffering') for r in targets)
     s = native_state() if cfg.get('provider') == 'spotify_direct' else bridge(cfg, private).state()
     return s.get('playing') is False and s.get('ha_state') in ('idle','off','standby','paused')
 
@@ -53,7 +65,7 @@ def timer_activity_marker(path, key):
 def print_idle(path, header, private, cfg):
     if cfg.get('print_enabled') is not True:
         return True
-    from curnt.services.tufty_print_api import authenticate
+    from curnt.services.tufty_print_api import authenticate, state
     from curnt.services.prusalink import PrusaLink, IDLE
     from curnt.services.tufty_print_ha import HAClient
     printers = authenticate(path, header)[3]
@@ -62,7 +74,7 @@ def print_idle(path, header, private, cfg):
     for p in printers.values():
         client = HAClient(p, private) if p.get('provider') == 'home_assistant' else PrusaLink(p)
         # Read live state, not the camera or preview, and never issue a command.
-        s = client.state()
+        s = client.state() if p.get('provider')=='home_assistant' else state(client,p,fresh=True)
         if s.get('state') not in IDLE or (s.get('job_id') is not None and s.get('state') not in ('FINISHED','STOPPED')):
             return False
     return True

@@ -1,10 +1,10 @@
-# CURNT Presto 0.7.8hf1 — native UI and authenticated app control.
-import time, math, gc, asyncio
+# CURNT Presto 0.7.9 — native UI and authenticated app control.
+import time, math, gc, asyncio, os
 import curnt_ota
-VERSION="0.7.8hf1"
+VERSION="0.7.9"
 from presto import Presto
 from pngdec import PNG
-from curnt_presto_api import read, get, settings as fetch_settings, safe_id
+from curnt_presto_api import read, get, settings as fetch_settings, safe_id, artwork as fetch_artwork
 import curnt_presto_api as room_api
 import curnt_presto_gfx as gfx
 from curnt_presto_ambient import Ambient, pulse_weight
@@ -144,6 +144,7 @@ try:
 except OSError:EN=True
 last_touch=time.ticks_ms(); last_connect=time.ticks_add(last_touch,-30000)
 last_settings=time.ticks_add(last_touch,-30000); last_ota=last_settings
+settings_revision=""; art_retry_at=None
 brightness=getattr(local_config,'BRIGHTNESS',0.5) if 'local_config' in globals() else 0.5; asleep=False; swallow=False; booting=True; boot_at=last_touch
 HOME_IDLE_MS=900000; HOME_SAMPLE_MAX_MS=30000
 home_idle_since=None; home_idle_sample=None
@@ -152,14 +153,16 @@ pending=None; confirmation=None; fetch_pending=False; highlighted=-1; reveal_at=
 media_items=[]; media_offset=0; media_category=None; media_show=None; media_pending=False
 media_cache={}; media_error=''; media_scope=None; media_show_name=''; media_return_offset=0; media_scroll_at=0
 MEDIA_TOP=78; MEDIA_BOTTOM=410; MEDIA_ROW=52; MEDIA_TTL=300000
+held_track=None; held_since=None
 cover_key=None; cover_path='/curnt_presto_cover.tmp'; print_key=None; print_path='/curnt_presto_print.tmp'; image_mode='model'; art_pending=False; print_art_pending=False
-last_local_tick=-1; led_started=None; led_phase=0; led_app=-1; ambient=Ambient(); last_led=last_touch; led_sent=[None]*7; native_led=False; native_led_failed=False
+last_local_tick=-1; led_started=None; led_phase=0; led_app=-1; ambient=Ambient(); last_led=last_touch; led_sent=[None]*7
 REFRESH_MS=(10000,15000,15000,5000)
 BACKGROUND_MS=(18000,20000,25000,10000)
 # Local command intent survives lagging HA polls, keyed to room and entity.
 intent=None; volume_intent=None; volume_pending=None; volume_ack=None; volume_notice=None; command_busy=False; ui_busy=False; dirty=False; boot_message=''; offline_choice=False
 last_retry=last_connect; network_ready=False; boot_phase='wifi'; boot_animation_requested=False
 player_intent=None; player_ack=None; player_notice=None; action_notice=None
+room_followup=None
 background_task=None; background_interrupted=False
 media_start=None; media_start_ack=None; media_start_error=None
 swipe_started=False; wifi_attempt=0; last_progress_pos=None; takeover_at=None; takeover_target=None
@@ -255,7 +258,7 @@ def press_feedback(rect,pressed):
     if page==0 and view==2 and media_category is None and rect in MODE_RECTS:
         mode_button(MODE_RECTS.index(rect),state[0] or {},False,pressed);presto.partial_update(*rect);return
     if page==0 and view==0 and own_music() and y==CONTROL_Y-26:
-        i=CONTROL_X.index(x+36);player_button(i,player_playing(state[0] or {}),False,pressed)
+        i=CONTROL_X.index(x+36);player_button(i,player_playing(state[0] or {}),False,pressed,radio=(state[0] or {}).get('audio_source')=='radio')
         presto.partial_update(x,y,w,h);return
     if page==1 and rect==(124,204,232,82) and not room_grid():
         # The switch knob itself is the feedback, not a rectangular outline.
@@ -569,8 +572,8 @@ def clear_volume(message=None):
 
 def check_volume(s):
     if volume_intent is None:return
-    target,value,_=volume_intent
-    if config.get('music_target')!=target or s.get('source')!=target or not s.get('can_volume'):
+    target,value,_,audio_source=volume_intent
+    if config.get('music_target')!=target or s.get('source')!=target or s.get('audio_source')!=audio_source or not s.get('can_volume'):
         clear_volume(tr('Wiedergabeziel geändert','Playback target changed'));return
     if volume_ack is None:return
     if pct(s.get('volume'))==value:clear_volume()
@@ -584,8 +587,47 @@ def volume_value(s):
 def music_changed(a,b,ignore_volume=False):
     # Compare only visible/interactive state, not volatile clocks or API metadata.
     if a is None or b is None:return a!=b
-    keys=('title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','actual_source')
+    keys=('audio_source','title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','actual_source')
     return any(a.get(k)!=b.get(k) for k in keys if not (ignore_volume and k=='volume'))
+
+def update_artwork(previous, current):
+    global held_track,held_since,cover_key,art_pending,art_retry_at
+    mode=config.get('display_mode','full_cover')
+    key=(current.get('cover_reference'),mode)
+    if not own_music(current) or (mode=='text' and not config.get('led_enabled')):
+        held_track=None;held_since=None;cover_key=None;art_pending=False;ambient.clear();return
+    if key[0] and cover_key==key:
+        held_track=None;held_since=None;art_pending=False;return
+    if cover_key and cover_key[1]==mode and mode!='text' and own_music(previous or {}):
+        if held_track is None and cover_key[0]==previous.get('cover_reference'):
+            held_track={k:previous.get(k) for k in ('title','artist','album','cover_reference')}
+            held_since=now()
+        if held_track is not None and current.get('audio_source')=='radio':
+            # Radio metadata is independent of asynchronous artwork.
+            for field in ('title','artist','album'):held_track[field]=current.get(field)
+    else:
+        held_track=None;held_since=None;cover_key=None
+    art_pending=bool(key[0])
+
+
+def held_visible(s):
+    return held_track is not None and cover_key is not None and own_music(s)
+
+def display_cover_reference(s):
+    return held_track['cover_reference'] if held_visible(s) else s.get('cover_reference')
+
+def display_music(s):
+    if held_visible(s):
+        return dict(s,**held_track)
+    return s
+
+
+def expire_held_track():
+    global held_track,held_since,cover_key,time_patch_key
+    if held_since is not None and age(held_since)>=6000:
+        held_track=None;held_since=None;cover_key=None;time_patch_key=None
+        request_render()
+
 
 def progress_pos(s):
     return min(num(s.get('duration')),num(s.get('position'))+(max(0,num(s.get('sample_age_seconds')))+max(0,age(received[0]))/1000 if s.get('playing') else 0))
@@ -635,7 +677,7 @@ def speaker_shapes(x,y):
             a=math.radians(angle);q=Polygon();q.circle(round(x-2+(radius-1.5)*math.cos(a)),round(y+(radius-1.5)*math.sin(a)),2);shapes.append(q)
     speaker_cache[(x,y)]=shapes;return shapes
 
-def player_button(i,playing,register=True,pressed=False):
+def player_button(i,playing,register=True,pressed=False,radio=False):
     x=CONTROL_X[i];y=CONTROL_Y;p=player_feedback()
     active=p is not None and i=={'previous':1,'play':2,'pause':2,'next':3}.get(p[0],-1)
     if register:hit_regions.append((x-36,y-26,72,52))
@@ -643,7 +685,8 @@ def player_button(i,playing,register=True,pressed=False):
     if i==2:
         # Solid primary control restores the old play/pause glyph in-place.
         circle(x,y,25,FG if pressed else COLORS[0]);pen=BG
-        if playing:box(x-9,y-12,6,24,pen);box(x+3,y-12,6,24,pen)
+        if playing and radio:box(x-9,y-9,18,18,pen)
+        elif playing:box(x-9,y-12,6,24,pen);box(x+3,y-12,6,24,pen)
         else:polygon(((x-7,y-12),(x-7,y+12),(x+12,y)),pen)
     elif i==1:polygon(((x+7,y-11),(x+7,y+11),(x-8,y)),pen);box(x-13,y-11,4,22,pen)
     elif i==3:polygon(((x-7,y-11),(x-7,y+11),(x+8,y)),pen);box(x+9,y-11,4,22,pen)
@@ -660,7 +703,7 @@ def player_feedback_now(action):
     if page==0 and view==0 and not asleep and own_music():
         i={'previous':1,'play':2,'pause':2,'next':3}.get(action)
         if i is not None:
-            player_button(i,player_playing(state[0] or {}),False)
+            player_button(i,player_playing(state[0] or {}),False,radio=(state[0] or {}).get('audio_source')=='radio')
             presto.partial_update(CONTROL_X[i]-36,CONTROL_Y-26,72,52)
 
 def clear_player(message=None):
@@ -678,8 +721,8 @@ def check_player(s):
         elif action in ('next','previous') and s.get('track_id')!=track:clear_player()
         elif age(player_ack)>=20000:clear_player(tr('Befehl nicht bestätigt','Command not confirmed'))
 
-def control_icons(playing):
-    for i in range(5):player_button(i,playing)
+def control_icons(playing,radio=False):
+    for i in range(5):player_button(i,playing,radio=radio)
 
 def title_lines(title,x,y,size,pen,width=430,control=False):
     title=str(title or '');vector.set_font_size(size)
@@ -708,7 +751,7 @@ time_patch_path='/curnt_presto_time.tmp';time_patch_key=None
 TIME_REGION=(16,378,128,40)
 
 def restore_time_background():
-    s=state[0] or {};key=(s.get('cover_reference'),'full_cover')
+    s=display_music(state[0] or {});key=(s.get('cover_reference'),'full_cover')
     return time_patch_key==key and jpeg_show(time_patch_path,16,378)
 
 def media_start_check(s,fresh=True):
@@ -717,8 +760,9 @@ def media_start_check(s,fresh=True):
     target,label,uri,old_track,old_position,old_playing,started=media_start
     if config.get('music_target')!=target:
         media_start_error=(label,tr('Wiedergabeziel geändert','Playback target changed'));media_start=None;media_start_ack=None;request_render();return
+    radio_id=uri.startswith('radio-browser:')
     if fresh and media_start_ack is not None and own_music(s) and s.get('playing') is True:
-        changed=(s.get('track_id')!=old_track or not old_playing or (isinstance(s.get('position'),(int,float)) and isinstance(old_position,(int,float)) and s['position']+2<old_position))
+        changed=(s.get('audio_source')=='radio' and s.get('radio_station_id')==uri) if radio_id else ((s.get('audio_source')=='radio' and s.get('title')==label) or s.get('track_id')!=old_track or not old_playing or (isinstance(s.get('position'),(int,float)) and isinstance(old_position,(int,float)) and s['position']+2<old_position))
         if changed:media_start=None;media_start_ack=None;media_start_error=None;request_render();return
     if age(started)>=35000:
         media_start_error=(label,tr('Wiedergabe nicht bestätigt','Playback not confirmed'));media_start=None;media_start_ack=None;request_render()
@@ -738,7 +782,19 @@ def mode_button(i,s,register=True,pressed=False):
     text(value,x+w//2,y+41,20,pen,'center',w-12,True)
     if register:hit_regions.append(rect)
 
+def radio_live_label(s):
+    backend=s.get('radio_backend')
+    album=s.get('album')
+    if backend in ('radio_browser','radio_browser_native') or str(s.get('radio_station_id') or '').startswith('radio-browser:') or album=='Radio Browser':
+        return 'LIVE · RADIO BROWSER'
+    if album=='TuneIn':return 'LIVE · TUNEIN'
+    return 'LIVE · RADIO'
+
+
 def progress_row(s,register=True):
+    if s.get('audio_source')=='radio':
+        if register:text(radio_live_label(s),240,399,18,FG,'center',380)
+        return
     # Wide bar without a solid strip across the cover. Partial ticks only
     # repaint the elapsed time and the bar, never the player buttons.
     pos=progress_pos(s);dur=num(s.get('duration'));ratio=max(0,min(1,pos/dur)) if dur else 0
@@ -785,29 +841,32 @@ def music():
         if takeover_available(s):
             btn(tr('Musik übernehmen','Take over playback'),48,280,384,76,COLORS[0]);text(s['source'],240,379,22,MUTED,'center',390,True)
         return
+    s=display_music(s)
     mode=config.get('display_mode','full_cover');full=mode=='full_cover';cover=mode=='cover';expected=(s.get('cover_reference'),mode)
     dur=num(s.get('duration'));ratio=max(0,min(1,progress_pos(s)/dur)) if dur else 0
     if full and cover_key==expected:
-        jpeg_show(cover_path,0,0);header(False)
+        if not jpeg_show(cover_path,0,0):clear()
+        header(False)
     if mode=='contour_large':
         if cover_key==expected:jpeg_show(cover_path,40,76)
         else:box(40,76,400,400,PANEL)
-        contour(ratio,(32,70,448,476))
+        if s.get('audio_source')!='radio':contour(ratio,(32,70,448,476))
         title_lines(s.get('title'),240,326,28,FG,380);text(s.get('artist'),240,360,22,FG,'center',380)
     elif cover:
         if cover_key==expected:jpeg_show(cover_path,120,82)
         else:box(120,82,240,240,TRACK);text(tr('Cover','Artwork'),240,202,20,MUTED,'center')
-        contour(ratio)
+        if s.get('audio_source')!='radio':contour(ratio)
         title_lines(s.get('title'),240,347,22,FG);text(s.get('artist'),240,369,17,MUTED,'center',430)
     else:
         title_lines(s.get('title'),240,316 if full else 193,34,FG)
         text(s.get('artist'),240,346 if full else 241,22,FG if full else MUTED,'center',430)
         if not full:text(s.get('album'),240,282,18,MUTED,'center',430)
     progress_row(s)
-    control_icons(player_playing(s))
+    control_icons(player_playing(s),s.get('audio_source')=='radio')
 
 def music_tick():
-    s=state[0] or {};dur=num(s.get('duration'));pos=progress_pos(s);ratio=max(0,min(1,pos/dur)) if dur else 0
+    if (state[0] or {}).get('audio_source')=='radio':return
+    s=display_music(state[0] or {});dur=num(s.get('duration'));pos=progress_pos(s);ratio=max(0,min(1,pos/dur)) if dur else 0
     mode=config.get('display_mode','full_cover')
     if mode=='contour_large':
         contour(ratio,(32,70,448,476))
@@ -821,10 +880,13 @@ def music_tick():
 def media_cats():
     return (state[0] or {}).get('media_categories',['playlists'])
 
-def all_media_cats():return ('playlists','podcasts','artists','albums','tracks')
+def all_media_cats():
+    cats=('playlists','podcasts','artists','albums','tracks')
+    if 'radio' in media_cats():return tuple(c for c in cats+('radio',) if c in media_cats())
+    return cats
 
 def media_name(cat):
-    return {'playlists':tr('Playlists','Playlists'),'podcasts':'Podcasts','artists':tr('Künstler','Artists'),'albums':tr('Alben','Albums'),'tracks':tr('Lieblingssongs','Liked songs'),'episodes':tr('Folgen','Episodes')}.get(cat,cat or '')
+    return {'playlists':tr('Playlists','Playlists'),'podcasts':'Podcasts','artists':tr('Künstler','Artists'),'albums':tr('Alben','Albums'),'tracks':tr('Lieblingssongs','Liked songs'),'episodes':tr('Folgen','Episodes'),'radio':tr('Radiosender','Radio stations')}.get(cat,cat or '')
 
 def media_key():return (media_category,media_show)
 
@@ -835,10 +897,12 @@ def media_open(cat,show=None,name='',offset=0):
     media_category=cat;media_show=show;media_show_name=name;media_offset=offset;media_error=''
     hit=media_cache.get(media_key())
     media_items=hit[1] if hit else [];media_offset=min(media_offset,media_max())
-    media_pending=cat is not None and (hit is None or age(hit[0])>=MEDIA_TTL)
+    media_pending=cat is not None and (hit is None or age(hit[0])>=(10000 if len(hit)>2 or not hit[1] else MEDIA_TTL))
 
 CATEGORY_ROW=52
-def category_row(i):return (16,MEDIA_TOP+i*CATEGORY_ROW,432,CATEGORY_ROW-2)
+def category_step():return 43 if len(all_media_cats())>5 else CATEGORY_ROW
+def category_row(i):
+    step=category_step();return (16,MEDIA_TOP+i*step,432,step-2)
 
 def media_list(partial=False):
     box(16,MEDIA_TOP,448,MEDIA_BOTTOM-MEDIA_TOP,BG)
@@ -854,7 +918,7 @@ def media_list(partial=False):
     elif not media_items:
         msg=media_error or (tr('Wird geladen ...','Loading ...') if media_pending else tr('Keine Einträge','No items'))
         text(msg,240,240,24,FG,'center',420)
-        if media_error:btn(tr('Erneut versuchen','Retry'),105,305,270,58)
+        if not media_pending:btn(tr('Erneut versuchen','Retry'),105,305,270,58)
     else:
         first=media_offset//MEDIA_ROW
         # Fast antialiasing while the finger moves; full-quality on release.
@@ -924,10 +988,14 @@ def room_is_toggle(dev):
     return dev.get('mode') in ('toggle','switch') and bool(dev.get('toggle'))
 
 
+def room_has_switch(kind,dev):
+    return room_is_toggle(dev) or (kind=='light' and dev.get('mode')=='value' and bool(dev.get('toggle')))
+
+
 def room_grid():
     if page!=1 or room_detail:return False
     ds=room_devices()
-    return len(ds)>1 or (len(ds)==1 and room_is_toggle(ds[0][1]))
+    return len(ds)>1 or (len(ds)==1 and room_has_switch(*ds[0]))
 
 
 def room_status_line():
@@ -1002,17 +1070,17 @@ def room_icon_rect(x,y,w,h,r=1.2):
 def room_icon_paths(kind):
     c=room_curve;circle_path=room_icon_circle;rect=room_icon_rect
     if kind=='climate':
-        outer=c((10.5,17),[(10.5,7),(10.5,0.5,21.5,0.5,21.5,7),(21.5,17),(31,25,24,31,16,31),(8,31,1,25,10.5,17)])
-        inner=c((13,18.3),[(13,7),(13,3.8,19,3.8,19,7),(19,18.3),(26,24,22,28.5,16,28.5),(10,28.5,6,24,13,18.3)])
+        outer=c((10.5,17),[(10.5,7),(10.5,0.5,21.5,0.5,21.5,7),(21.5,17),(29,25,23,31,16,31),(9,31,3,25,10.5,17)])
+        inner=c((13,18.3),[(13,7),(13,3.8,19,3.8,19,7),(19,18.3),(24,24,21,28.5,16,28.5),(11,28.5,8,24,13,18.3)])
         stem=c((14.8,13),[(17.2,13),(17.2,20.2),(21.8,21.7,20.5,26.8,16,26.8),(11.5,26.8,10.2,21.7,14.8,20.2),(14.8,13)])
         return (outer,inner,stem)
     if kind=='light':
-        outer=c((10.4,23.4),[(10.4,21.3),(9.8,18,4,16.3,4,10.7),(4,4.4,9.3,1.5,16,1.5),(22.7,1.5,28,4.4,28,10.7),(28,16.3,22.2,18,21.6,21.3),(21.6,23.4),(10.4,23.4)])
-        inner=c((12.9,20.9),[(12.6,17.4,6.6,16,6.6,10.7),(6.6,6,10.9,4,16,4),(21.1,4,25.4,6,25.4,10.7),(25.4,16,19.4,17.4,19.1,20.9),(12.9,20.9)])
+        outer=c((10.4,23.4),[(10.4,21.3),(10.2,18,6,16.3,6,10.7),(6,4.4,10.3,1.5,16,1.5),(21.7,1.5,26,4.4,26,10.7),(26,16.3,21.8,18,21.6,21.3),(21.6,23.4),(10.4,23.4)])
+        inner=c((12.9,20.9),[(12.9,17.4,8.6,16,8.6,10.7),(8.6,6,11.8,4,16,4),(20.2,4,23.4,6,23.4,10.7),(23.4,16,19.1,17.4,19.1,20.9),(12.9,20.9)])
         return (outer,inner,rect(11,25.5,10,2.4),rect(13,29,6,2.2,1.1))
     if kind=='humidifier':
-        outer=c((16,1),[(21,7.8,28.5,15.2,28.5,21),(28.5,28,23,31,16,31),(9,31,3.5,28,3.5,21),(3.5,15.2,11,7.8,16,1)])
-        inner=c((16,5.3),[(20.5,11.3,26,16.3,26,21),(26,26.1,21.9,28.5,16,28.5),(10.1,28.5,6,26.1,6,21),(6,16.3,11.5,11.3,16,5.3)])
+        outer=c((16,1),[(20,7.8,26.5,15.2,26.5,21),(26.5,28,22,31,16,31),(10,31,5.5,28,5.5,21),(5.5,15.2,12,7.8,16,1)])
+        inner=c((16,5.3),[(19.5,11.3,24,16.3,24,21),(24,26.1,21,28.5,16,28.5),(11,28.5,8,26.1,8,21),(8,16.3,12.5,11.3,16,5.3)])
         return (outer,inner)
     if kind=='cover':
         return (rect(2,2,28,28,4),rect(4.5,4.5,23,23,1.5),rect(6,8,20,2.4),rect(6,14.8,20,2.4),rect(6,21.6,20,2.4))
@@ -1075,12 +1143,24 @@ def room_card_title(name,cx,cy,width,pen,size=23):
     else:room_center_text(name,cx,cy,size,pen,width)
 
 
-def room_tile_switch(cx,cy,on):
+def room_tile_switch(cx,cy,on,label=None):
+    global room_icon_transform,room_icon_identity
     # Label and knob share one compact, symmetric switch; no separate screen.
     w=100;h=32
-    rounded_box(cx-w//2,cy-h//2,w,h,COLORS[1] if on else TRACK,h//2)
+    # Continuous capsule contour: avoid maximal-radius rectangle artefacts.
+    pts=[];r=h/2
+    for dx,start in ((w/2-r,-90),(-w/2+r,90)):
+        for i in range(25):
+            a=(start+i*180/24)*math.pi/180
+            pts.append((cx+dx+r*math.cos(a),cy+r*math.sin(a)))
+    q=Polygon();q.path(*[(round(x*8),round(y*8)) for x,y in pts])
+    if room_icon_transform is None:
+        room_icon_transform=Transform();room_icon_transform.scale(1/8,1/8);room_icon_identity=Transform()
+    d.set_pen(COLORS[1] if on else TRACK);vector.set_transform(room_icon_transform)
+    try:vector.draw(q)
+    finally:vector.set_transform(room_icon_identity)
     circle(cx+33 if on else cx-33,cy,12,FG)
-    room_center_text(tr('Ein','On') if on else tr('Aus','Off'),cx-13 if on else cx+13,cy,19,FG,49)
+    room_center_text(label if label is not None else (tr('Ein','On') if on else tr('Aus','Off')),cx-13 if on else cx+13,cy,19,FG,49)
 
 
 room_card_targets={}
@@ -1103,7 +1183,8 @@ def room_cards():
         pen=FG if enabled else MUTED
         room_device_icon(kind,cx,y+27,COLORS[1] if enabled else MUTED,36)
         room_card_title(dev.get('name',''),cx,y+round(h*.49),w-24,pen,24 if w>300 else 22)
-        if direct and enabled:room_tile_switch(cx,y+h-30,dev.get('state')=='on')
+        if room_has_switch(kind,dev) and enabled and dev.get('state') in ('on','off'):
+            room_tile_switch(cx,y+h-30,dev.get('state')=='on',device_status(kind,dev) if not direct else None)
         else:room_center_text(device_status(kind,dev),cx,y+h-30,32 if enabled else 22,pen,w-24)
     if count>4:
         pages=(count+3)//4;current=start//4
@@ -1220,7 +1301,7 @@ def room_back_rect(dev):
     return (CX-125,420,250,48)
 
 def room_action_rects(dev):
-    mode=dev.get('mode');back=len(room_devices())>1
+    mode=dev.get('mode');back=len(room_devices())>1 or (mode=='value' and dev.get('toggle') and str(dev.get('id','')).startswith('light.'))
     if mode=='cover':
         keys=[k for k in ('open','stop','close') if dev.get(k)]
         w=140;gap=10;left=CX-(len(keys)*w+max(0,len(keys)-1)*gap)//2
@@ -1302,7 +1383,7 @@ def ring_actions():
         else:btn(tr('Zurück','Back'),115,420,250,42)
     elif page==1:
         kind,dev=active_device()
-        if len(room_devices())>1:room_btn(tr('Zurück','Back'),room_back_rect(dev))
+        if len(room_devices())>1 or room_has_switch(kind,dev):room_btn(tr('Zurück','Back'),room_back_rect(dev))
         for k,rect in room_action_rects(dev):
             label={'on':tr('Ein','On'),'off':tr('Aus','Off'),'activate':tr('Aktivieren','Activate'),'open':tr('Auf','Open'),'stop':tr('Stopp','Stop'),'close':tr('Zu','Close')}[k]
             room_btn(label,rect)
@@ -1347,9 +1428,9 @@ def render():
     if asleep:return
     if booting:splash();return
     if page<0:menu();return
-    clear()
-    full_art=page==0 and view==0 and not room_picker and not confirmation and media_start is None and media_start_error is None and own_music() and (state[0] or {}).get('raumfeld_job')!='pending' and takeover_at is None and config.get('display_mode','full_cover')=='full_cover' and cover_key==((state[0] or {}).get('cover_reference'),'full_cover')
-    if not full_art:header(not (page==0 and view==0 and config.get('display_mode','full_cover')=='full_cover'))
+    full_art=page==0 and view==0 and not room_picker and not confirmation and media_start is None and media_start_error is None and own_music() and (state[0] or {}).get('raumfeld_job')!='pending' and takeover_at is None and config.get('display_mode','full_cover')=='full_cover' and cover_key==(display_cover_reference(state[0] or {}),'full_cover')
+    if not full_art:
+        clear();header(not (page==0 and view==0 and config.get('display_mode','full_cover')=='full_cover'))
     if room_picker:room_picker_screen()
     elif confirmation:confirm_screen()
     elif page==0 and view!=1:music()
@@ -1400,7 +1481,7 @@ async def background_read(fn,*args):
         background_task=None; background_interrupted=False
 
 async def refresh(p):
-    global status,fetch_pending,timer_seconds,cover_key,art_pending,print_art_pending,print_key,intent,last_settings,room_selected,room_detail,room_offset
+    global status,fetch_pending,timer_seconds,cover_key,art_pending,print_art_pending,print_key,intent,last_settings,room_selected,room_detail,room_offset,art_retry_at
     rid=control_room_id() if p==1 else config.get('room_id','');pi=printer_index
     if p<0 or not config_ok or not app_enabled(p):return
     if p==page:fetch_pending=False
@@ -1408,9 +1489,11 @@ async def refresh(p):
     try:
         previous=state[p];previous_status=status;previous_intent=intent;previous_takeover=takeover_at;previous_volume=volume_intent;previous_player=player_intent
         first=previous is None
-        data=await background_read(read,p,rid,pi)
+        if p==2 and 'printers' in config:data=await background_read(read,p,rid,pi,config['printers'])
+        else:data=await background_read(read,p,rid,pi)
         if not app_enabled(p) or (p==1 and rid!=control_room_id()) or (p==2 and pi!=printer_index):return
         state[p]=data;received[p]=now()
+        if p==0 and (previous or {}).get('track_id')!=data.get('track_id'):print('CURNT track state ms',age(last_fetch[p]),'position',data.get('position'))
         if p==1 and room_selected is not None:
             selected=next((dev for _,dev in room_devices() if dev.get('id')==room_selected),None)
             if selected is None:room_selected=None;room_detail=False;room_offset=0
@@ -1423,9 +1506,9 @@ async def refresh(p):
                 intent=None
                 if p==page:status=tr('Sollwert nicht bestätigt','Target not confirmed')
         if p==0:
+            if (previous or {}).get('cover_reference')!=data.get('cover_reference'):art_retry_at=None
             check_takeover(data);check_volume(data);check_player(data);media_start_check(data)
-            key=(data.get('cover_reference'),config.get('display_mode','full_cover'))
-            if cover_key!=key:cover_key=None;art_pending=bool(key[0]) and own_music(data)
+            update_artwork(previous,data)
         if p==2:
             key=(data.get('_printer_id'),data.get('job_id'),image_mode)
             if print_key!=key:print_key=None;print_art_pending=True
@@ -1461,7 +1544,7 @@ def select(p):
     started=now()
     if p>=0:led_app=p;led_started=started;led_phase=0;reveal_at=None
     else:prior_page=page;reveal_at=None;led_started=None
-    page=p;leds(True);led_ms=age(started);view=0;status='';preview=None;room_index=0;room_selected=None;room_detail=False;room_offset=0;fetch_pending=p>=0 and state[p] is None;highlighted=-1;render()
+    page=p;leds(True);led_ms=age(started);view=0;status='';preview=None;room_index=0;room_selected=None;room_detail=False;room_offset=0;fetch_pending=p>=0 and (p!=0 or last_fetch[0] is None or age(last_fetch[0])>2000);highlighted=-1;render()
     print("CURNT app",p,"LED ms",led_ms,"render total ms",age(started))
 
 def change_view(step):
@@ -1487,6 +1570,31 @@ def queue(path,payload):
     status=tr('Bitte laufenden Befehl abwarten','Please wait for current command') if network_ready and wlan.isconnected() else tr('Master nicht erreichbar','Master unavailable');request_render()
     return False
 
+def apply_room_reply(payload,result):
+    current=state[1] or {};updated=result.get('device') if isinstance(result,dict) else None
+    if not isinstance(updated,dict) or current.get('_room_id')!=payload.get('room') or result.get('room')!=payload.get('room') or updated.get('id')!=payload.get('entity') or result.get('entity')!=payload.get('entity'):return False
+    for cat in current.get('categories',[]):
+        if cat.get('kind')!=payload.get('kind'):continue
+        for dev in cat.get('devices',[]):
+            if dev.get('id')==updated['id']:
+                dev.update(updated);return True
+    return False
+
+
+def room_reply_matches(payload,dev):
+    if not dev or not dev.get('available'):return False
+    action=payload.get('action');value=payload.get('value');actual=dev.get('value');st=dev.get('state')
+    if action in ('on','off'):return st==action
+    if action=='set':
+        if dev['id'].startswith(('light.','fan.')) and value==0:return st=='off'
+        if dev['id'].startswith(('light.','fan.')) and st!='on':return False
+        return isinstance(actual,(int,float)) and isinstance(value,(int,float)) and abs(actual-value)<=.01
+    if action=='open':return st in ('open','opening')
+    if action=='close':return st in ('closed','closing')
+    if action=='stop':return st in ('open','closed')
+    return False
+
+
 def room_command_for(kind,dev,action,value=None):
     rid=(state[1] or {}).get('_room_id')
     if not dev.get('available') or not rid:return False
@@ -1503,31 +1611,31 @@ def music_command(action,value=None):
     if not target or (action=='takeover' and not takeover_available(s)):return
     if action in ('join','leave'):
         if s.get('raumfeld_action')!=action or s.get('raumfeld_job')=='pending':return False
-        if queue('music/command',{'action':action,'source':s.get('actual_source') or s.get('source'),'expected_source':target,'scoped':True}):
+        if queue('music/command',{'action':action,'source':s.get('actual_source') or s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}):
             s['raumfeld_job']='pending';request_render();return True
         return False
     if action=='volume':
         if not (wlan.isconnected() and config_ok and network_ready and s.get('source')==target and s.get('can_volume')):
             volume_notice=(tr('Lautstärke nicht verfügbar','Volume unavailable'),now());request_render();return False
-        volume_intent=(target,int(value),now());volume_ack=None;volume_notice=None
+        volume_intent=(target,int(value),now(),s.get('audio_source'));volume_ack=None;volume_notice=None
         # Latest requested value wins; never resend an already issued write.
         volume_pending=volume_intent
         return True
     global player_intent,player_ack,player_notice
     if action in ('shuffle','repeat'):
         if not own_music(s) or not s.get('can_'+action) or player_intent is not None:return False
-        return queue('music/command',{'action':action,'value':value,'source':target,'expected_source':target,'scoped':True})
+        return queue('music/command',{'action':action,'value':value,'source':target,'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')})
     if action=='toggle':action='pause' if s.get('playing') is True else 'play'
     if action in ('play','pause','next','previous'):
         if player_intent is not None:
             # Never enqueue a second toggle or ambiguous skip while first is outstanding.
             player_feedback_now(player_intent[0]);return False
         if not own_music(s):return False
-        if queue('music/command',{'action':action,'value':value,'source':target,'expected_source':target,'scoped':True}):
+        if queue('music/command',{'action':action,'value':value,'source':target,'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}):
             player_intent=(action,target,s.get('track_id'),now());player_ack=None;player_notice=None
             player_feedback_now(action);return True
         player_notice=(tr('Befehl nicht gesendet','Command not sent'),now());request_render();return False
-    if queue('music/command',{'action':action,'value':value,'source':s.get('source'),'expected_source':target,'scoped':True}) and action=='takeover':
+    if queue('music/command',{'action':action,'value':value,'source':s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}) and action=='takeover':
         takeover_at=now();takeover_target=target;request_render()
 
 def adjust(x,y):
@@ -1621,9 +1729,9 @@ def tap(x,y):
                     if rect==MODE_RECTS[0]:music_command('shuffle',not s.get('shuffle'))
                     elif rect==MODE_RECTS[1]:music_command('repeat',{'off':'context','context':'track','track':'off'}.get(s.get('repeat'),'off'))
                     else:
-                        cats=all_media_cats();i=(y-MEDIA_TOP)//CATEGORY_ROW
+                        cats=all_media_cats();i=(y-MEDIA_TOP)//category_step()
                         if i<len(cats) and cats[i] in media_cats():media_open(cats[i])
-                elif media_error and not media_items:
+                elif not media_items and not media_pending and gfx.contains((105,305,270,58),x,y):
                     media_error='';media_pending=True
                 else:
                     i=(media_offset+y-MEDIA_TOP)//MEDIA_ROW
@@ -1668,7 +1776,7 @@ def tap(x,y):
                         # A background poll can change a tile before the queued redraw.
                         # Never apply a command to a different or stale visible tile.
                         render();return
-                    if room_is_toggle(dev):
+                    if room_is_toggle(dev) or (room_has_switch(kind,dev) and y>=by+h-54):
                         # Send the explicit desired state to the exact card entity.
                         if dev.get('state') in ('on','off'):
                             room_command_for(kind,dev,'off' if dev['state']=='on' else 'on')
@@ -1676,7 +1784,7 @@ def tap(x,y):
                     return
             return
         kind,dev=active_device();mode=dev.get('mode')
-        if len(room_devices())>1 and gfx.contains(room_back_rect(dev),x,y):
+        if (len(room_devices())>1 or room_has_switch(kind,dev)) and gfx.contains(room_back_rect(dev),x,y):
             room_selected=None;room_detail=False;render();return
         if mode!='value' and dev.get('toggle') and 124<=x<=356 and 204<=y<=286:room_command('off' if dev.get('state')=='on' else 'on')
         else:
@@ -1733,7 +1841,13 @@ def wake():
 def apply_settings(data):
     global media_scope,media_pending,media_items,media_offset,media_error,config,config_ok,brightness,idle_confirmed,active_known,last_touch,EN,fetch_pending,cover_key,art_pending,room_selected,room_detail,room_offset,print_key,print_art_pending,intent
     global room_picker,room_switching,view,room_override,timer_room,room_pick_offset
-    old=config;old_control_room=control_room_id();music_data=data.pop('music_state',None);config=data
+    global settings_revision,art_retry_at,held_track,held_since,printer_index
+    old=config;old_control_room=control_room_id();music_data=data.pop('music_state',None)
+    revision=data.pop('revision','');unchanged=data.pop('unchanged',False)
+    if unchanged:
+        if not settings_revision or revision!=settings_revision:raise ValueError('Settings revision mismatch')
+        data=dict(old,**data)
+    settings_revision=revision;config=data
     if room_override is not None and not any(r.get('id')==room_override for r in data.get('rooms',[])):room_override=None
     # Keep a removed timer choice invalid (rather than silently redirecting a gong).
     if room_picker and page in (1,3):
@@ -1752,16 +1866,17 @@ def apply_settings(data):
         if page==0 and view==2:media_open(None)
     config_ok=True;brightness=data['brightness'];EN=data.get('language','en' if EN else 'de')=='en'
     if music_data is not None:
+        if (state[0] or {}).get('cover_reference')!=music_data.get('cover_reference'):art_retry_at=None
         prior_music=state[0];prior_takeover=takeover_at;prior_volume=volume_intent;prior_player=player_intent
-        state[0]=music_data;received[0]=now();last_fetch[0]=now();check_takeover(music_data);check_volume(music_data);check_player(music_data);media_start_check(music_data)
+        state[0]=music_data;received[0]=now();last_fetch[0]=now()
+        if page==0:fetch_pending=False
+        check_takeover(music_data);check_volume(music_data);check_player(music_data);media_start_check(music_data)
         if page==0 and view!=2 and (music_changed(prior_music,music_data,volume_intent is not None and prior_volume is volume_intent) or prior_takeover!=takeover_at or prior_volume!=volume_intent or prior_player!=player_intent):request_render()
-        key=(music_data.get('cover_reference'),data.get('display_mode','full_cover'))
-        if cover_key!=key:
-            cover_key=None;art_pending=bool(key[0]) and own_music(music_data)
+        update_artwork(prior_music,music_data)
     for i in range(4):
         if not data.get('apps',[False]*4)[i]:
             state[i]=None;last_fetch[i]=None
-    if not data.get('apps',[False]*4)[0]:ambient.clear();cover_key=None;art_pending=False
+    if not data.get('apps',[False]*4)[0]:ambient.clear();cover_key=None;art_pending=False;held_track=None;held_since=None
     if old.get('language')!=data.get('language'):
         try:
             with open('/curnt_presto_language.txt','w') as f:f.write('en' if EN else 'de')
@@ -1779,26 +1894,61 @@ def apply_settings(data):
         state[1]=None;last_fetch[1]=None;room_selected=None;room_detail=False;room_offset=0;intent=None
         if page==1:fetch_pending=True
     if old.get('display_mode')!=data.get('display_mode') or old.get('music_target')!=data.get('music_target'):
-        cover_key=None;art_pending=bool((state[0] or {}).get('cover_reference')) and own_music()
+        cover_key=None;held_track=None;held_since=None;ambient.clear();art_retry_at=None;art_pending=bool((state[0] or {}).get('cover_reference')) and own_music()
+    if old.get('printers')!=data.get('printers'):
+        printer_index=0;state[2]=None;last_fetch[2]=None;print_key=None;print_art_pending=False
+        if page==2:fetch_pending=True
     if not data.get('apps',[False]*4)[2]:print_key=None;print_art_pending=False
     if page>=0 and not app_enabled(page):select(-1)
     elif old!=data:request_render()
 
 def save_jpeg(data,path,field='jpeg'):
-    encoded=data.get(field)
-    if not encoded:return False
-    raw=binascii.a2b_base64(encoded)
-    with open(path,'wb') as f:f.write(raw)
+    raw=data.get(field+'_raw')
+    if raw is None:
+        encoded=data.get(field)
+        if not encoded:return False
+        raw=binascii.a2b_base64(encoded)
+    if not raw:return False
+    tmp=path+'.new'
+    try:
+        with open(tmp,'wb') as f:
+            if f.write(raw)!=len(raw):raise OSError('Incomplete artwork write')
+        os.rename(tmp,path)
+    finally:
+        try:os.remove(tmp)
+        except OSError:pass
     return True
+
+def music_end_window():
+    if page!=0 or not app_enabled(0) or not own_music():return False
+    s=state[0] or {};duration=num(s.get('duration'))
+    if not s.get('playing') or duration<=0:return False
+    remaining=duration-num(s.get('position'))-max(0,num(s.get('sample_age_seconds')))-max(0,age(received[0]))/1000
+    return -8<=remaining<=9
+
+
+def visible_art_due():
+    return (page==0 and view==0 and art_pending and app_enabled(0) and own_music()
+            and (config.get('display_mode')!='text' or config.get('led_enabled'))
+            and (art_retry_at is None or age(art_retry_at)>=1500))
+
 
 def next_due_app():
     if volume_intent is not None and volume_ack is not None and app_enabled(0) and (last_fetch[0] is None or age(last_fetch[0])>=1000):return 0
     if page==0 and app_enabled(0) and last_fetch[0] is None:return 0
+    if music_end_window():
+        return 0 if last_fetch[0] is None or age(last_fetch[0])>=1000 else None
     candidates=[]
     for i in range(4):
         if not app_enabled(i):continue
+        music_pending=i==0 and (volume_intent is not None or player_intent is not None or media_start is not None or takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending')
+        if i!=page and not (music_pending or (i==1 and intent is not None)):continue
+        # Settings already supplies the same authoritative music sample. Keep
+        # immediate opening, end-window and command reads independent.
+        if i==0 and not music_pending and not fetch_pending and last_fetch[0] is not None and age(last_settings)>=9000:continue
         interval=REFRESH_MS[i] if i==page else BACKGROUND_MS[i]
-        if (i==1 and intent is not None) or (i==0 and (takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending')):interval=700
+        if i==0 and i==page and (state[0] or {}).get('audio_source')=='radio':interval=5000
+        if (i==1 and intent is not None and room_followup is None) or (i==0 and (takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending')):interval=700
         if i==0 and ((player_intent is not None and player_ack is not None) or (media_start is not None and media_start_ack is not None)):interval=2000
         elapsed=age(last_fetch[i]) if last_fetch[i] is not None else 100000
         if elapsed>=interval or (i==page and fetch_pending):
@@ -1807,8 +1957,9 @@ def next_due_app():
 
 
 async def network_tick():
+    global held_track,held_since
     global net_status,last_connect,last_settings,last_ota,booting,reveal_at,splash_anim,config_ok,idle_confirmed,active_known,status,pending,confirmation,fetch_pending,media_pending,media_items,art_pending,cover_key,print_art_pending,print_key,network_ready,boot_message,offline_choice,boot_animation_requested,command_busy,intent,wifi_attempt,takeover_at,media_error,media_offset,time_patch_key,volume_pending,volume_ack,volume_notice
-    global player_ack,media_start,media_start_ack,media_start_error,room_switching,action_notice
+    global player_ack,media_start,media_start_ack,media_start_error,room_switching,action_notice,room_followup,settings_revision,art_retry_at
     if globals().get("splash_anim") is not None or globals().get("reveal_at") is not None or (globals().get("boot_animation_requested") and wlan.isconnected() and network_ready):return
     if not wlan.isconnected():
         if room_switching:
@@ -1828,7 +1979,7 @@ async def network_tick():
             pending=None;intent=None;takeover_at=None;action_notice=None;clear_volume(tr('WLAN nicht verbunden','Wi-Fi disconnected'));clear_player(tr('WLAN nicht verbunden','Wi-Fi disconnected'))
         return
     if net_status!='online':
-        net_status='online';last_settings=time.ticks_add(now(),-30000);boot_message=tr('Master wird verbunden ...','Connecting to master ...');request_render();print('CURNT WiFi ready ms',age(boot_at))
+        settings_revision='';net_status='online';last_settings=time.ticks_add(now(),-30000);boot_message=tr('Master wird verbunden ...','Connecting to master ...');request_render();print('CURNT WiFi ready ms',age(boot_at))
     if time.localtime()[0]<2025:
         started=now();boot_message=tr('Uhrzeit wird synchronisiert ...','Synchronizing clock ...');request_render()
         await asyncio.sleep_ms(20)
@@ -1840,10 +1991,10 @@ async def network_tick():
             print('CURNT NTP:',exc);offline_choice=True;boot_message=tr('Uhrzeit fehlt – neuer Versuch','Clock unavailable - retrying');request_render();await asyncio.sleep_ms(1500);return
     if globals().get("player_intent") is not None and globals().get("player_ack") is not None and last_fetch[0] is None and not ui_busy and pending is None and volume_pending is None and network_ready:
         await refresh(0);return
-    if not network_ready or (age(last_settings)>=10000 and pending is None and volume_pending is None and not ui_busy and not (page==0 and view==2 and media_pending)):
+    if not network_ready or (age(last_settings)>=10000 and pending is None and volume_pending is None and not ui_busy and not (page==0 and view==2 and media_pending) and (room_switching or age(last_settings)>=20000 or (page==0 and (state[0] or {}).get('audio_source')=='radio') or not (music_end_window() or visible_art_due()))):
         p=page;started=now();was_ready=network_ready;previous_status=status;requested=room_api.requested_room
         try:
-            data=await background_read(fetch_settings,p) if was_ready and not room_switching else await fetch_settings(p)
+            data=await background_read(fetch_settings,p,settings_revision) if was_ready and not room_switching else await fetch_settings(p,settings_revision)
             if requested!=room_api.requested_room:return  # discard a poll begun before room selection
             # Settings idle decision must correspond to the currently displayed app.
             if p!=page:data['idle']=False;data['home_idle']=False
@@ -1859,17 +2010,17 @@ async def network_tick():
             if requested!=room_api.requested_room:return
             if room_switching:
                 room_switching=False;room_api.requested_room=config.get('room_id','') if config.get('room_id')!=config.get('default_room_id') else '';request_render()
-            network_ready=False;active_known=False;reset_home_idle();status=errors(exc);offline_choice=True
+            settings_revision='';network_ready=False;active_known=False;reset_home_idle();status=errors(exc);offline_choice=True
             boot_message=tr('Master nicht erreichbar – neuer Versuch','Master unavailable - retrying');request_render();await asyncio.sleep_ms(1500)
         last_settings=now();return
     if volume_pending is not None and not booting and pending is None:
         requested=volume_pending;volume_pending=None;command_busy=True
-        target,value,_=requested
+        target,value,_,audio_source=requested
         try:
-            if not app_enabled(0) or config.get('music_target')!=target or (state[0] or {}).get('source')!=target:
+            if not app_enabled(0) or config.get('music_target')!=target or (state[0] or {}).get('source')!=target or (state[0] or {}).get('audio_source')!=audio_source:
                 raise ValueError('Playback target changed')
             started=now()
-            result=await get('music/command',{'action':'volume','value':value,'source':target,'expected_source':target,'scoped':True})
+            result=await get('music/command',{'action':'volume','value':value,'source':target,'expected_source':target,'scoped':True,'audio_source':audio_source})
             if result.get('accepted') is not True:raise ValueError('Volume not accepted')
             print('CURNT volume command ms',age(started))
             if volume_intent is requested:volume_ack=now()
@@ -1886,16 +2037,25 @@ async def network_tick():
         started=now()
         if player_write and player_intent is not None:print("CURNT player queue ms",age(player_intent[3]))
         try:
-            if player_write and (not app_enabled(0) or payload.get('expected_source')!=config.get('music_target')):raise ValueError('Playback target changed')
+            if player_write and (not app_enabled(0) or payload.get('expected_source')!=config.get('music_target') or payload.get('audio_source')!=(state[0] or {}).get('audio_source')):raise ValueError('Playback target changed')
             if path=='music/command' and payload.get('action') in ('shuffle','repeat') and (not app_enabled(0) or payload.get('expected_source')!=config.get('music_target')):raise ValueError('Playback target changed')
             if media_write and (not app_enabled(0) or payload.get('source')!=config.get('music_target')):raise ValueError('Playback target changed')
-            result=await get(path,payload);status='';last_fetch[requested_page]=None
+            result=await get(path,payload);status=''
+            scoped_room=path=='room/command' and result.get('scoped_reads') is True
+            if path=='room/command':
+                room_followup=None
+                applied=apply_room_reply(payload,result)
+                if scoped_room and payload['action']!='activate' and not (applied and result.get('confirmed')):
+                    room_followup=(payload,0,now())
+                elif scoped_room and applied and result.get('confirmed') and intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
+            if not scoped_room:last_fetch[requested_page]=None
             if path.startswith(('room/','print/','timer/')):
                 if isinstance(result,dict) and result.get('accepted') is False:raise ValueError('Command not accepted')
                 action_notice=(requested_page,tr('Befehl übermittelt','Command delivered'),'success',now()) if path!='print/prepare' else None
             if media_write and media_start is not None:
                 if result.get('accepted') is not True:raise ValueError('Media not accepted')
                 media_start_ack=now()
+                if payload.get('category')=='radio':media_start=media_start[:6]+(now(),)
             if path=='music/command' and payload.get('action') in ('shuffle','repeat') and result.get('accepted') is not True:raise ValueError('Command not accepted')
             if player_write:
                 if result.get('accepted') is not True:raise ValueError('Command not accepted')
@@ -1905,14 +2065,19 @@ async def network_tick():
                     # current track. Poll state independently of command lock.
                 else:player_ack=now()
                 print('CURNT player command',payload['action'],'ms',age(started))
-            if requested_page==page:fetch_pending=True
+            if requested_page==page and not scoped_room:fetch_pending=True
             if path=='print/prepare' and requested_page==page:confirmation=(str(result.get('action',''))+' '+str(result.get('name','')), 'print/confirm',{'printer':payload['printer'],'nonce':result['nonce']})
         except Exception as exc:
             status=errors(exc);last_fetch[requested_page]=None
             if path.startswith(('room/','print/','timer/')):action_notice=None
             if requested_page==page:fetch_pending=True
             if media_write and media_start is not None:
-                media_start_error=(media_start[1],tr('Wiedergabe nicht bestätigt','Playback not confirmed'));media_start=None;media_start_ack=None
+                if payload.get('category')=='radio' and str(payload.get('value','')).startswith('radio-browser:') and not any('HTTP '+str(code) in str(exc) for code in (400,401,403,404,409)):
+                    # A lost HTTP acknowledgement does not prove a failed write.
+                    # Observe exact station ID and room, without resending Play.
+                    media_start=media_start[:6]+(now(),);media_start_ack=now()
+                else:
+                    media_start_error=(media_start[1],tr('Wiedergabe nicht bestätigt','Playback not confirmed'));media_start=None;media_start_ack=None
             if player_write:clear_player(tr('Befehl nicht bestätigt','Command not confirmed'))
             if path=='music/command' and payload.get('action')=='takeover':takeover_at=None
             if path=='music/command' and payload.get('action') in ('join','leave') and state[0] is not None:state[0]['raumfeld_job']='failed'
@@ -1928,6 +2093,7 @@ async def network_tick():
             if available.get('available') and page<0 and not ui_busy and age(last_touch)>=3000:curnt_ota.poll(VERSION,progress)
         except Exception as exc:print('CURNT OTA:',type(exc).__name__,str(exc))
         return
+    expire_held_track()
     if not config_ok:return
     if asleep:return  # settings activity checks above remain active
     if ui_busy:return  # do not start background work during touch/scroll
@@ -1936,9 +2102,16 @@ async def network_tick():
         try:
             path='music/media?category='+cat
             if show:path+='&show='+''.join(chr(b) if chr(b) in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' else '%%%02X'%b for b in show.encode())
-            data=await background_read(get,path);items=data.get('items',[])
+            data=await background_read(get,path);items=data.get('items')
+            if not isinstance(items,list):raise ValueError('Invalid media response')
             if scope==media_scope and (cat in media_cats() or (cat=='episodes' and 'podcasts' in media_cats())):
                 # Bounded cache, no truncation of the currently displayed list.
+                previous=media_cache.get(key)
+                if not items and previous and previous[1] and len(previous)==2:
+                    # Retain once; expire in ten seconds so a real deletion can be confirmed.
+                    items=previous[1];media_cache[key]=(now(),items,True)
+                    if key==media_key():media_items=items;media_error=''
+                    media_pending=False;request_render();return
                 media_cache.pop(key,None)
                 while media_cache and (len(media_cache)>=5 or sum(len(v[1]) for v in media_cache.values())+len(items)>1500):
                     oldest=max(media_cache,key=lambda k:age(media_cache[k][0]));media_cache.pop(oldest)
@@ -1949,30 +2122,62 @@ async def network_tick():
             if key==media_key() and scope==media_scope:media_error=errors(exc)
         if key==media_key() and scope==media_scope:media_pending=False;request_render()
         return
+    if room_followup is not None:
+        payload,attempt,started=room_followup
+        if not app_enabled(1) or control_room_id()!=payload['room'] or (state[1] or {}).get('_room_id')!=payload['room']:
+            room_followup=None
+        elif age(started)>=(400,600,1200,2000)[attempt]:
+            matched=False
+            try:
+                result=await background_read(get,'room/entity?room='+payload['room']+'&kind='+payload['kind']+'&entity='+payload['entity'])
+                applied=apply_room_reply(payload,result)
+                matched=applied and room_reply_matches(payload,result.get('device'))
+                if matched:
+                    room_followup=None
+                    if intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
+                else:room_followup=(payload,attempt+1,now()) if attempt<3 else None
+                if applied and page==1:request_render()
+            except BackgroundInterrupted:return
+            except Exception:room_followup=(payload,attempt+1,now()) if attempt<3 else None
+            if attempt==3 and room_followup is None and not matched:
+                if intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
+                if page==1:status=tr('Status nicht bestätigt','State not confirmed');request_render()
+            return
     due=next_due_app()
-    if due is not None:
+    if due is not None and (not visible_art_due() or (due==0 and (music_end_window() or (state[0] or {}).get('audio_source')=='radio'))):
         await refresh(due);return
-    if art_pending and app_enabled(0) and (config.get('display_mode')!='text' or config.get('led_enabled')):
+    if music_end_window() and not visible_art_due():return  # leave the short transition window free of long background reads
+    if page==0 and view==0 and art_pending and (art_retry_at is None or age(art_retry_at)>=1500) and app_enabled(0) and (config.get('display_mode')!='text' or config.get('led_enabled')):
         art_pending=False;s=state[0] or {};mode=config.get('display_mode','full_cover')
         key=(s.get('cover_reference'),mode)
         if not key[0] or cover_key==key or not own_music(s):return
         try:
-            data=await background_read(get,'music/cover?size='+('presto_large' if mode=='contour_large' else 'presto_full' if mode=='full_cover' else 'presto'))
+            started=now();data=await background_read(fetch_artwork,'music/cover?size='+('presto_large' if mode=='contour_large' else 'presto_full' if mode=='full_cover' else 'presto'))
             # Keep completed artwork while a finger is down; do not download
             # it twice just because a tap overlaps the end of the read.
             while ui_busy and pending is None and not asleep:await asyncio.sleep_ms(12)
             if pending is not None or asleep:
                 art_pending=True;return  # newer command/state takes precedence
-            if data.get('cover_reference')==s.get('cover_reference')==(state[0] or {}).get('cover_reference') and mode==config.get('display_mode','full_cover'):
+            if data.get('cover_reference')==s.get('cover_reference')==(state[0] or {}).get('cover_reference') and mode==config.get('display_mode','full_cover') and own_music() and s.get('source')==(state[0] or {}).get('source'):
                 if mode=='text' or save_jpeg(data,cover_path):
+                    held_track=None;held_since=None
                     cover_key=(s.get('cover_reference'),mode)
-                    time_patch_key=cover_key if mode=='full_cover' and save_jpeg(data,time_patch_path,'time_patch') else None
-                ambient.set_palette(s.get('cover_reference'),data.get('palette'),now(),time.ticks_diff)
+                    time_patch_key=None
+                    if mode=='full_cover':
+                        try:
+                            if save_jpeg(data,time_patch_path,'time_patch'):time_patch_key=cover_key
+                        except OSError as exc:print('CURNT time patch:',exc)
+                    if data.get('palette'):ambient.set_palette(s.get('cover_reference'),data['palette'],now(),time.ticks_diff)
+                if cover_key!=key:art_pending=True;art_retry_at=now()
+                else:art_retry_at=None;print('CURNT cover ms',age(started),'position',progress_pos(state[0] or {}))
+            elif (state[0] or {}).get('cover_reference')==key[0]:art_pending=True;art_retry_at=now()
         except BackgroundInterrupted:art_pending=True;return
-        except Exception as exc:print('CURNT artwork:',exc)
+        except Exception as exc:art_pending=True;art_retry_at=now();print('CURNT artwork:',exc)
         if page==0:request_render()
         return
-    if print_art_pending and app_enabled(2):
+    if due is not None:
+        await refresh(due);return
+    if page==2 and view in (0,1) and print_art_pending and app_enabled(2):
         print_art_pending=False;s=state[2] or {};mode=image_mode
         try:
             pid=safe_id(s.get('_printer_id'));data=await background_read(get,'print/image?printer='+pid+'&mode='+mode)
@@ -1991,21 +2196,10 @@ async def network_loop():
 
 
 def leds(force=False):
-    global last_led,led_started,led_phase,native_led,native_led_failed
+    global last_led,led_started,led_phase
     stamp=now();level=config.get('led_brightness',0) if config.get('led_enabled') else 0
     pulse=led_started is not None and led_app==page
     music_on=level and not asleep and page==0 and active_music() and ambient.colors
-    native_wanted=bool(level and not asleep and not booting and page==0 and view==0 and not room_picker and not confirmation and not pulse and media_start is None and media_start_error is None and takeover_at is None and (state[0] or {}).get('raumfeld_job')!='pending' and active_music() and player_playing(state[0] or {}) and config.get('display_mode','full_cover')=='full_cover' and cover_key is not None and cover_key==((state[0] or {}).get('cover_reference'),'full_cover'))
-    if native_led and not native_wanted:
-        # Never leave the firmware drawing ambient colours on another screen.
-        try:presto.auto_ambient_leds(False);native_led=False;led_sent[:]=[None]*7
-        except Exception as exc:print('CURNT native LED disable:',exc);return
-    if native_wanted and not native_led_failed:
-        if not native_led:
-            try:presto.auto_ambient_leds(True);native_led=True
-            except Exception as exc:print('CURNT native LED:',exc);native_led_failed=True
-        if native_led:return  # no Python palette interpolation or manual writes
-    if config.get('display_mode','full_cover')=='full_cover' and not native_led_failed:music_on=False
     if not force and time.ticks_diff(stamp,last_led)<(40 if pulse else 100) and not any(rgb is None for rgb in led_sent):return
     last_led=stamp
     if not level or asleep or page<0:
@@ -2162,6 +2356,7 @@ async def run():
                 if volume_notice is not None and age(volume_notice[1])>=6000:
                     volume_notice=None
                     if page==0:request_render()
+                expire_held_track()
                 if dirty:dirty=False;render()
                 power_tick()
                 tick=now()//1000
@@ -2172,8 +2367,6 @@ async def run():
             leds();down=touched;await asyncio.sleep_ms(12)
     finally:
         task.cancel()
-        if native_led:
-            presto.auto_ambient_leds(False)
         for i in range(7):presto.set_led_rgb(i,0,0,0)
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.parse import urlsplit, parse_qs
 from curnt.services import badgeware
+from curnt.services.ha_scoped_states import entity_id, read_many, read_one
 from curnt.services.prusalink import NoRedirect
 from curnt.atomic_io import atomic_write_json
 from curnt.features import home_assistant_enabled
@@ -103,6 +104,18 @@ def thermostat_humidity(state):
     try: value=float(value)
     except (TypeError,ValueError): return None
     return value if math.isfinite(value) and 0<=value<=100 else None
+
+
+def room_entity_ids(room):
+    """Only assigned visible devices and selected independent sensors."""
+    direct = navigation_items(room)
+    ids = ([eid for kind, eid in direct if valid_entity(kind, eid)] if direct is not None
+           else [eid for cat in room.get('categories', []) for eid in cat['entities'] if valid_entity(cat['kind'], eid)])
+    for key in ('temperature_sensor', 'humidity_sensor'):
+        eid = room.get(key)
+        if isinstance(eid, str) and re.fullmatch(r'sensor\.[a-z0-9_]+', eid):
+            ids.append(eid)
+    return tuple(dict.fromkeys(ids))
 
 
 def room_readings(room, states):
@@ -348,8 +361,10 @@ class HA:
             raw=r.read(8*1024*1024+1)
             if len(raw)>8*1024*1024: raise ValueError('HA response too large')
         return json.loads(raw)
-    def states(self): return {s['entity_id']:s for s in self.request('/api/states')}
-    def state(self,eid): return self.request('/api/states/'+eid)
+    def states(self):
+        # Explicit discovery only (e.g. search for compatible audio outputs).
+        return {s['entity_id']:s for s in self.request('/api/states')}
+    def state(self,eid): return self.request('/api/states/'+entity_id(eid))
     def service(self,domain,service,data): return self.request('/api/services/'+domain+'/'+service,data)
 
 def num(x): return isinstance(x,(float,int)) and not isinstance(x,bool) and math.isfinite(x)
@@ -374,7 +389,7 @@ def model(eid,s):
 
 def command(ha,kind,eid,action,value,expected=None):
     if not valid_entity(kind,eid): raise ValueError('Invalid entity')
-    s=ha.state(eid); m=model(eid,s); d=eid.split('.')[0]; data={'entity_id':eid}
+    s=read_one(ha.state,eid); m=model(eid,s); d=eid.split('.')[0]; data={'entity_id':eid}
     if not m['available']: raise ValueError('Unavailable')
     if expected is not None and (m['state']!=expected.get('expected_state') or m['value']!=expected.get('expected_value')): raise ValueError('State changed')
     if action=='set' and m['mode']=='value':
@@ -390,6 +405,27 @@ def command(ha,kind,eid,action,value,expected=None):
     elif action=='activate' and m['mode']=='activate': service='turn_on'
     else: raise ValueError('Unsupported action')
     ha.service(d,service,data)
+
+def allowed_room_entity(room, kind, eid):
+    if not valid_entity(kind,eid): return False
+    direct=navigation_items(room)
+    return ((kind,eid) in direct if direct is not None else
+            any(cat['kind']==kind and eid in cat['entities'] for cat in room['categories']))
+
+
+def command_confirmed(device, action, value):
+    if not device or not device.get('available'): return False
+    state=device.get('state');actual=device.get('value')
+    if action in ('on','off'): return state==action
+    if action=='set':
+        if device['id'].startswith(('light.','fan.')) and value==0: return state=='off'
+        if device['id'].startswith(('light.','fan.')) and state!='on': return False
+        return num(actual) and num(value) and abs(actual-value)<=0.01
+    if action=='open': return state in ('open','opening')
+    if action=='close': return state in ('closed','closing')
+    if action=='stop': return state in ('open','closed')
+    return False
+
 
 def handle(handler,path,method,private):
     try:
@@ -438,7 +474,7 @@ def handle(handler,path,method,private):
             return handler.send_json({'name':room['name'],'categories':[],'room_status':room_readings(room,{})})
         ha=HA(private)
         if endpoint=='state' and method=='GET':
-            states=ha.states()
+            states=read_many(ha.state, room_entity_ids(room))
             direct=navigation_items(room)
             if direct is not None:
                 # Fetch models only for the visible cards, never all historic
@@ -463,16 +499,29 @@ def handle(handler,path,method,private):
                     result.append({'kind':cat['kind'],'main':cat['main'],'devices':devices})
             return handler.send_json({'name':room['name'],'categories':result,
                                       'navigation_mode':'tiles' if direct is not None else 'categories',
-                                      'room_status':room_readings(room,states)})
+                                      'room_status':room_readings(room,states),'scoped_reads':True})
+        if endpoint=='entity' and method=='GET':
+            kind=(q.get('kind') or [''])[0];eid=(q.get('entity') or [''])[0]
+            if not allowed_room_entity(room,kind,eid): raise ValueError('Not allowed')
+            row=read_one(ha.state,eid)
+            return handler.send_json({'room':rid,'entity':eid,'device':model(eid,row)})
         if endpoint=='command' and method=='POST':
-            kind=data.get('kind'); eid=data.get('entity'); cat=next((c for c in room['categories'] if c['kind']==kind),None)
-            direct = navigation_items(room)
-            authorized = ((kind,eid) in direct if direct is not None
-                          else bool(cat and eid in cat['entities']))
-            if not authorized: raise ValueError('Not allowed')
+            kind=data.get('kind'); eid=data.get('entity')
+            if not allowed_room_entity(room,kind,eid): raise ValueError('Not allowed')
             # Re-read authorization just before forwarding a single explicit command.
             if authenticate(path,handler.headers.get('Authorization'))[0].get(rid)!=room: raise ValueError('Configuration changed')
-            command(ha,kind,eid,data.get('action'),data.get('value'),data); return handler.send_json({'ok':True})
+            command(ha,kind,eid,data.get('action'),data.get('value'),data)
+            # The write already succeeded. Read only its target, never retry
+            # the write or misrepresent an unavailable confirmation as failure.
+            result={'ok':True,'room':rid,'entity':eid,'scoped_reads':True,'confirmed':False}
+            try:
+                confirmed=read_one(ha.state,eid)
+                if confirmed is not None:
+                    result['device']=model(eid,confirmed)
+                    result['confirmed']=command_confirmed(result['device'],data.get('action'),data.get('value'))
+            except Exception:
+                pass
+            return handler.send_json(result)
         raise ValueError('Invalid endpoint')
     except PermissionError: handler.send_json({'error':'unauthorized_or_disabled'},403)
     except (ValueError,KeyError,TypeError): handler.send_json({'error':'rejected'},400)

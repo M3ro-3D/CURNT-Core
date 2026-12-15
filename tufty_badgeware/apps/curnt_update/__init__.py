@@ -64,6 +64,8 @@ def power():
 def progress(n,total):show(tr('Software wird geladen','Downloading software'),str(n)+' / '+str(total)+' B',100 if not total else n*100//total)
 
 def run_update():
+    if not callable(getattr(ota,'power_allowed',None)):
+        show(tr('Bootstrap zu alt','Bootstrap too old'),tr('USB-Update erforderlich','USB update required'));return
     if not ota.BOOT_HOOK_RAN:show(tr('Boot-Hook fehlt','Boot hook missing'),tr('USB-Anleitung beachten','See USB instructions'));return
     if not power():show(tr('Akku zu niedrig oder unbekannt','Battery low or unknown'),tr('USB oder Akku über 50 %','USB or battery above 50%'));return
     show(tr('WLAN wird verbunden','Connecting Wi-Fi'))

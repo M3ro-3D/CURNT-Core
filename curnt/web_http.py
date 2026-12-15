@@ -121,13 +121,25 @@ class WebHTTPMixin:
         elif return_page == "module_builder":
             path = "/modules"
         else:
-            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music"}
+            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music", "integrations"}
             if return_page not in allowed:
                 return_page = "start"
             path = "/?" + urllib.parse.urlencode({"page": return_page})
         if return_device:
             separator = "&" if "?" in path else "?"
             path += separator + urllib.parse.urlencode({"device": return_device})
+        if return_page == "integrations":
+            action = getattr(self, "path", "")
+            anchor = ("radio-browser" if action == "/system/radio-browser" and getattr(self,"_curnt_integration_panel","") != "audio" else
+                      "raumfeld-system" if action in {"/system/presto-timer-rooms","/system/radio-browser"} else
+                      "raumfeld-radio" if action == "/system/raumfeld-radio" else
+                      "raumfeld-radio" if action == "/system/raumfeld-multiroom" else
+                      "spotify-system" if action.startswith("/system/spotify/") else
+                      "hue-system" if action.startswith("/system/hue/") else
+                      "hue-room-ambient" if action.startswith("/music/hue/") else
+                      "prusalink-system" if action == "/system/prusalink" else "ha-integration")
+            if getattr(self,"_curnt_integration_panel","") == "artwork": anchor = "radio-artwork"
+            path += "#"+anchor
         # A failed Save returns to the same editor, not a successful close.
         editor = str(getattr(self, "_curnt_edit_module", ""))
         if kind == "error" and return_page == "modules" and editor and len(editor) <= 128 and all(c.isascii() and (c.isalnum() or c in "_-") for c in editor):

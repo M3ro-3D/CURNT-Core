@@ -7,7 +7,7 @@ except ImportError:
 requested_room=""
 
 # Shared CURNT transport checks both the installation CA and the fixed TLS identity.
-async def get(path, payload=None):
+async def get(path, payload=None, binary=False):
     import network
     from curnt_presto_transport import request
     if not cfg or not cfg.SERVER_URL or not cfg.API_TOKEN or not cfg.TLS_CA_DER_B64:
@@ -29,7 +29,7 @@ async def get(path, payload=None):
             try: detail=r.json().get('error','')
             except Exception: detail=''
             raise ValueError('Master HTTP %s: %s' % (r.status_code,detail))
-        return r.json()
+        return unpack_artwork(r.content) if binary else r.json()
     finally:
         r.close()
 
@@ -41,17 +41,36 @@ def safe_id(value):
 def brightness(value):
     return value/100 if isinstance(value,(int,float)) and not isinstance(value,bool) and 0<=value<=100 else None
 
-async def settings(page):
-    return await get('presto/settings?app='+('menu' if page<0 else ('music','room','print','timer')[page]+'&return_home=1'))
+def unpack_artwork(body):
+    import json
+    if len(body)<4:raise ValueError('Invalid artwork packet')
+    n=int.from_bytes(body[:4],'big')
+    if not 0<n<=4096 or 4+n>len(body):raise ValueError('Invalid artwork metadata')
+    meta=json.loads(body[4:4+n]);a=meta.get('jpeg_length');b=meta.get('patch_length')
+    if type(a) is not int or type(b) is not int or min(a,b)<0 or 4+n+a+b!=len(body):raise ValueError('Invalid artwork lengths')
+    meta['jpeg_raw']=memoryview(body)[4+n:4+n+a];meta['time_patch_raw']=memoryview(body)[4+n+a:]
+    return meta
 
-async def read(page, room_id='', printer_index=0):
+async def artwork(path):
+    try:return await get(path+'&format=binary',binary=True)
+    except ValueError as exc:
+        if 'Master HTTP 400' not in str(exc):raise
+        return await get(path)  # mixed-version master
+
+async def settings(page,revision=''):
+    path='presto/settings?app='+('menu' if page<0 else ('music','room','print','timer')[page]+'&return_home=1')
+    if revision:path+='&revision='+safe_id(revision)
+    return await get(path)
+
+async def read(page, room_id='', printer_index=0, printers=None):
     if page==0: return await get('music/state')
     if page==1:
         if not room_id: raise ValueError('room_not_assigned')
         data=await get('room/state?room='+safe_id(room_id));data['_room_id']=room_id
         return data
     if page==2:
-        s=await get('print/printers'); printers=s.get('printers',[])
+        if printers is None:
+            s=await get('print/printers'); printers=s.get('printers',[])
         if not printers: raise ValueError('no_printer')
         pid=safe_id(printers[printer_index%len(printers)]['id'])
         data=await get('print/state?printer='+pid);data['_printer_id']=pid;data['_printers']=printers

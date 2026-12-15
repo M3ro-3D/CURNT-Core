@@ -67,6 +67,8 @@ def _browser_display_preview(mode: str, data: dict | None = None, states_raw: li
         preview_states = [item for item in preview_states if item.get("entity_id") != native["entity_id"]] + [native]
     from curnt.services.prusa_runtime import read_snapshot as prusa_snapshot
     preview_states = list(preview_states) + prusa_snapshot(CONFIG_PATH.parent)
+    from curnt.services.music_display_state import web_states
+    preview_states = web_states(CONFIG_PATH.parent, preview_states, preview_data)
     manifests = {item.id: item for item in ModuleRegistry(MODULE_REGISTRY_PATH).list()}
     custom_configs = load_module_configs(preview_data)
     return render_browser_preview(mode, preview_data, preview_states, view, force_module, custom_manifests=manifests, custom_configs=custom_configs, battery_percent=battery_percent)

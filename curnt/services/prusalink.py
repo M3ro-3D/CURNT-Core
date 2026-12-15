@@ -1,5 +1,6 @@
 """Local PrusaLink v1 client; credentials remain on the master."""
 import io
+import hashlib
 import json
 import subprocess
 import urllib.request as u
@@ -8,6 +9,10 @@ from PIL import Image
 
 MAX_BODY = 4 * 1024 * 1024
 IDLE = {'IDLE','READY','FINISHED','STOPPED'}
+
+def fingerprint(config):
+    return hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+
 
 class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):

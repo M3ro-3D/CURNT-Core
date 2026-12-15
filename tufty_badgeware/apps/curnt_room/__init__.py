@@ -100,6 +100,7 @@ api_ready=False
 startup_error=0
 # Bounded, read-only follow-up after an accepted HA command.
 _confirmations={}
+_scoped_reads=False
 _CONFIRM_DELAYS=(0,500,500,1000,2000)
 
 app_not_configured = False
@@ -216,8 +217,46 @@ def finish_confirmations(success):
             else: c['due']=time.ticks_add(now,_CONFIRM_DELAYS[c['attempt']])
 
 
+def apply_device_reply(eid,result):
+    if not isinstance(result,dict) or result.get('room')!=room or result.get('entity')!=eid:return False
+    dev=result.get('device')
+    if not isinstance(dev,dict) or dev.get('id')!=eid:return False
+    for cat in categories:
+        for d in cat['devices']:
+            if d['id']==eid:d.update(dev);return True
+    return False
+
+
+def fetch_confirmations():
+    # Only the pending entities are reread, not the room or HA catalog.
+    now=time.ticks_ms()
+    for eid,c in list(_confirmations.items()):
+        if time.ticks_diff(now,c['due'])<0:continue
+        kind=next((cat['kind'] for cat in categories if any(d['id']==eid for d in cat['devices'])),None)
+        if kind is None:del _confirmations[eid];continue
+        result=request('entity?room='+room+'&kind='+kind+'&entity='+eid)
+        if apply_device_reply(eid,result) and confirmation_matches(result['device'],c):
+            del _confirmations[eid];continue
+        c['attempt']+=1
+        if c['attempt']>=len(_CONFIRM_DELAYS):del _confirmations[eid]
+        else:c['due']=time.ticks_add(time.ticks_ms(),_CONFIRM_DELAYS[c['attempt']])
+
+
+def accept_command_reply(eid,action,value,result):
+    global online,last_poll,_scoped_reads
+    if result and result.get('ok'):
+        if result.get('scoped_reads') is True:
+            _scoped_reads=True
+            applied=apply_device_reply(eid,result)
+            if applied and result.get('confirmed'):_confirmations.pop(eid,None)
+            else:arm_confirmation(eid,action,value)
+            return
+        arm_confirmation(eid,action,value)
+    online=False;last_poll=None
+
+
 def fetch_state():
-    global categories,focus,room_name,room_status,last_poll,online,pending,targets,notice,notice_at
+    global categories,focus,room_name,room_status,last_poll,online,pending,targets,notice,notice_at,_scoped_reads
     last_poll=time.ticks_ms()
     if not room: online=False; _confirmations.clear(); return
     result=request('state?room='+room)
@@ -228,6 +267,7 @@ def fetch_state():
     # HA entity, not by category type, across every API refresh.
     previous = categories[focus] if categories else None
     previous_key = (previous['kind'], previous['main']) if previous else None
+    _scoped_reads=result.get('scoped_reads') is True
     categories=result['categories']; room_name=result['name']; room_status=result.get('room_status') or {}; online=True
     focus=next((i for i,c in enumerate(categories) if (c['kind'], c['main']) == previous_key),0)
     targets={c['kind']:targets[c['kind']] for c in categories if c['kind'] in targets and any(d['id']==targets[c['kind']] for d in c['devices'])}
@@ -267,8 +307,8 @@ def apply():
         p=dict(entity=d['id'],action=action,value=None,baseline=d.get('value'),state=d['state'])
     if p['entity']!=d['id']: return
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=p['action'],value=p['value'],expected_state=p['state'],expected_value=p['baseline']))
-    if result and result.get('ok'): arm_confirmation(d['id'],p['action'],p['value'])
-    say(curnt_ui.tr('Übernommen', 'Applied') if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status')); online=False; last_poll=None
+    accept_command_reply(d['id'],p['action'],p['value'],result)
+    say(curnt_ui.tr('Übernommen', 'Applied') if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status'))
     if page=='dimmer': page='main'
 
 
@@ -286,9 +326,8 @@ def light_command(action):
         return
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=action,value=None,
                                   expected_state=d['state'],expected_value=d.get('value')))
-    if result and result.get('ok'): arm_confirmation(d['id'],action,None)
+    accept_command_reply(d['id'],action,None,result)
     say((curnt_ui.tr('Eingeschaltet', 'Switched on') if action=='on' else curnt_ui.tr('Ausgeschaltet', 'Switched off')) if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status'))
-    online=False;last_poll=None
 
 
 def dimmable_light():
@@ -793,7 +832,9 @@ def run():
         if link_ready and held_key is None and page=='main':
             if last_registry is None or time.ticks_diff(now,last_registry)>= (60000 if api_ready else 1500):
                 fetch_rooms();redraw=True
-            if last_poll is None or confirmation_due(time.ticks_ms()) or time.ticks_diff(now,last_poll)>=10000:
+            if _scoped_reads and confirmation_due(time.ticks_ms()):
+                fetch_confirmations();redraw=True
+            elif last_poll is None or confirmation_due(time.ticks_ms()) or time.ticks_diff(now,last_poll)>=10000:
                 fetch_state();redraw=True
         if NFC_ENABLED:
             try:

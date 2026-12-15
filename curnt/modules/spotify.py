@@ -60,13 +60,10 @@ class SpotifyModule:
 
     def event_refresh_fingerprint(self, states, entities: Mapping[str, object]):
         state = configured_entity(states, entities, "spotify_entity")
-        return entity_snapshot(
-            state,
-            "media_content_id",
-            "media_title",
-            "media_artist",
-            "media_album_name",
-        )
+        fingerprint=entity_snapshot(state,"media_content_id","media_title","media_artist","media_album_name")
+        if state and state.attributes.get('audio_source')=='radio':
+            return fingerprint+(str(state.attributes.get('entity_picture') or ''),str(state.attributes.get('radio_service') or ''))
+        return fingerprint
 
     def visible_fingerprint(self, states, entities: Mapping[str, object], *, display_design="overview"):
         state = configured_entity(states, entities, "spotify_entity")
@@ -77,7 +74,7 @@ class SpotifyModule:
             "spotify", display_design, str(state.state),
             str(attrs.get("media_content_id") or ""), str(attrs.get("media_title") or ""),
             str(attrs.get("media_artist") or ""), str(attrs.get("media_album_name") or ""),
-            str(attrs.get("entity_picture") or ""), str(attrs.get("source") or ""),
+            str(attrs.get("entity_picture") or ""), str(attrs.get("source") or ""), str(attrs.get("radio_service") or ""),
         )
 
     def configured_trigger_fingerprint(self, trigger: str, states, entities: Mapping[str, object], *, display_design="overview"):

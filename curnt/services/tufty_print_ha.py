@@ -8,6 +8,7 @@ from curnt.integrations.home_assistant.discovery import printer_device_groups, e
 from curnt.services.data import printer_data
 from curnt.models import EntityState
 from curnt.features import home_assistant_enabled
+from curnt.services.ha_scoped_states import read_many, entity_id
 
 
 def groups(states):
@@ -56,7 +57,7 @@ class HAClient:
     def request(self,path,binary=False):
         if binary:
             if not re.fullmatch(r'/api/(camera_proxy/camera|image_proxy/image)\.[a-z0-9_]+',path): raise ValueError('Invalid image entity')
-        elif path!='/api/states': raise ValueError('Invalid HA path')
+        elif not re.fullmatch(r'/api/states/[a-z_]+\.[a-z0-9_]+',path): raise ValueError('Invalid HA path')
         req=Request(self.url+path,headers={'Authorization':'Bearer '+self.token})
         with self.opener.open(req,timeout=5) as resp:
             raw=resp.read(MAX_BODY+1)
@@ -65,7 +66,7 @@ class HAClient:
 
     def state(self):
         fields=self.config['fields']
-        states={s['entity_id']:EntityState.from_ha(s) for s in self.request('/api/states') if s.get('entity_id') in fields.values()}
+        states={eid:EntityState.from_ha(s) for eid,s in read_many(lambda eid: self.request('/api/states/'+entity_id(eid)),(eid for eid in fields.values() if eid)).items()}
         main=states.get(fields.get('printer'))
         if not main or main.state.lower() in ('unknown','unavailable'): raise ValueError('Printer unavailable')
         info=printer_data(states,fields,provider='prusalink') or {}

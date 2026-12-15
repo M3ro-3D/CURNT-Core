@@ -68,6 +68,10 @@ def build_display_dependency_index(config: dict[str, Any], manifests: Iterable[A
         for module_id in modules_for_entity(entities, entity_id):
             _add(mapping, entity_id, module_id)
 
+    # Radio arrives via the master music snapshot, also for HA-backed displays.
+    if entities.get('spotify_entity') and config.get('spotify',{}).get('source'):
+        from curnt.services.spotify_direct import DIRECT_ENTITY_ID
+        _add(mapping,DIRECT_ENTITY_ID,'spotify')
     # User conditions may point at arbitrary entities outside module data.
     for module_id, raw in dict(config.get("modules", {})).items():
         if not isinstance(raw, dict):
@@ -109,6 +113,7 @@ def dependency_signature(config: dict[str, Any], manifests: Iterable[Any] = ()) 
     """Stable cache key for the dependency-relevant parts of one display."""
     payload = {
         "entities": config.get("entities", {}),
+        "spotify": config.get("spotify", {}),
         "modules": config.get("modules", {}),
         "custom_modules": config.get("custom_modules", {}),
         "overview": config.get("overview", {}),

@@ -183,4 +183,5 @@ def conditions_match(config: dict[str, Any], module_id: str, states: Mapping[str
     """
     if not intrinsic_eligibility_match(config, module_id, states):
         return False
-    return _matches_group(configured_conditions(config, module_id), states, logic=module_condition_logic(config, module_id))
+    from curnt.services.music_display_state import raw_states
+    return _matches_group(configured_conditions(config, module_id), raw_states(states), logic=module_condition_logic(config, module_id))

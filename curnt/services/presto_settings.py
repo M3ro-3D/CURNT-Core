@@ -21,6 +21,9 @@ def handle(h,path,private):
     doc=badgeware.load(path); header=h.headers.get('Authorization'); key,item=tufty_power.authorized(doc,header)
     if key is None or badgeware.hardware_type(item)!='presto': return h.send_json({'error':'unauthorized'},403)
     data=snapshot(doc,key,item,h.headers.get('X-CURNT-Room',''))
+    if data['apps'][2]:
+        from curnt.services.tufty_print_api import printer_registry
+        data['printers']=[{'id':k,'name':v['name']} for k,v in printer_registry(doc,key,item).items()]
     data['language']='en' if private.get('local',{}).get('language')=='en' else 'de'
     query=parse_qs(urlsplit(h.path).query)
     app=(query.get('app') or ['menu'])[0]
@@ -31,21 +34,16 @@ def handle(h,path,private):
         idle=tufty_power.timer_idle(path,key)
         home_music_idle=True
         if data['apps'][0]:
-            from curnt.services.tufty_music_api import authenticated_config,get_state
+            from curnt.services.tufty_music_api import authenticated_config,get_state,exposed_categories,library_scope
             cfg=authenticated_config(header,doc,data['room_id'])
-            scope=[cfg.get('provider'),cfg.get('entity_id'),cfg.get('media_categories'),cfg.get('media_sort'),cfg.get('podcast_mode')]
-            # Never include credentials in a client-visible revision. A direct token
-            # refresh can invalidate the cache too; this is conservative.
-            if cfg.get('provider')=='spotify_direct':
-                from curnt.services import spotify_direct
-                try:
-                    stat=spotify_direct.TOKEN_PATH.stat();scope.extend([stat.st_mtime_ns,stat.st_size])
-                except (AttributeError,OSError):pass
-            data['library_scope']=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+            data['library_scope']=library_scope(cfg)
             music=get_state(cfg,private)
             data['music_state']=music
-            data['music_state']['media_categories']=badgeware.media_categories(doc,key)
+            data['music_state']['media_categories']=exposed_categories(cfg)
             data['music_state']['podcast_mode']=badgeware.podcast_mode(doc,key) if cfg.get('provider')=='spotify_direct' else 'episodes'
+            from curnt.services.raumfeld_radio import sampled
+            from curnt.services.tufty_music_api import radio_rooms
+            if data['music_target'] in radio_rooms(cfg) and not sampled(path.parent,data['music_target']):idle=False
             home_music_idle=(music.get('playing') is False and music.get('ha_state') in ('idle','off','standby','paused') and music.get('raumfeld_job')!='pending')
             if music.get('playing') is True and (not data['music_target'] or music.get('source')==data['music_target']): idle=False
             elif music.get('playing') is not False and music.get('playing') is not True: idle=False
@@ -63,4 +61,11 @@ def handle(h,path,private):
                 data['home_idle']=False
     except Exception:
         data['idle']=False
+    dynamic = {'idle','home_idle','music_state'}
+    static = {k:v for k,v in data.items() if k not in dynamic}
+    revision = hashlib.sha256(json.dumps(static,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    if query.get('revision') == [revision]:
+        data = {k:v for k,v in data.items() if k in dynamic}
+        data['unchanged'] = True
+    data['revision'] = revision
     h.send_json(data)

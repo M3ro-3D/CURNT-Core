@@ -1,6 +1,5 @@
 """Master-owned Print Monitor API; two-step one-time confirmation for every write."""
 import base64
-import hashlib
 import hmac
 import json
 import logging
@@ -12,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from urllib.error import HTTPError
 from curnt.services import badgeware
-from curnt.services.prusalink import PrusaLink, IDLE, jpeg, camera_frame, validate_config
+from curnt.services.prusalink import PrusaLink, IDLE, jpeg, camera_frame, validate_config, fingerprint
 from curnt.atomic_io import atomic_write_json
 
 LOCK=threading.RLock()
@@ -107,6 +106,15 @@ def configure(path,key,form,*,ha_states=()):
             CAMERA_ATTEMPTS.clear()
 
 
+def printer_registry(doc,key,item):
+    target=doc if key=='legacy' else item
+    if target.get('print_enabled') is not True:return {}
+    if target.get('print_provider')=='home_assistant':
+        config=target.get('print_ha_config')
+        return {'ha-'+target['print_ha_id']:config} if config and target.get('print_ha_id') else {}
+    return doc.get('prusa_printers',{})
+
+
 def authenticate(path,header):
     doc=badgeware.load(path)
     for key,item in badgeware.entries(doc).items():
@@ -114,9 +122,8 @@ def authenticate(path,header):
             target=doc if key=='legacy' else item
             if target.get('print_enabled') is True:
                 if target.get('print_provider')=='home_assistant':
-                    config=target.get('print_ha_config'); registry={'ha-'+target['print_ha_id']:config} if config and target.get('print_ha_id') else {}
-                    return key,item['token'],False,registry,badgeware.display_brightness(doc,key)
-                return key,item['token'],target.get('print_control') is True,doc.get('prusa_printers',{}),badgeware.display_brightness(doc,key)
+                    return key,item['token'],False,printer_registry(doc,key,item),badgeware.display_brightness(doc,key)
+                return key,item['token'],target.get('print_control') is True,printer_registry(doc,key,item),badgeware.display_brightness(doc,key)
     raise PermissionError('unauthorized')
 
 
@@ -124,14 +131,20 @@ def _ambient_for_auth(path, key):
     doc = badgeware.load(path)
     return {**badgeware.display_ambient_settings(doc,key),**badgeware.caselight_settings(doc,key),**badgeware.nfc_settings(doc,key)}
 
-def fingerprint(config):
-    return hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
-
-
-def state(client,config, fresh=False):
-    key=fingerprint(config); now=time.monotonic()
-    if not fresh and key in CACHE and now-CACHE[key][0]<3: return CACHE[key][1]
-    s=client.state(); CACHE[key]=(time.monotonic(),s); return s
+def state(client,config,fresh=False,*,source=None):
+    key=fingerprint(config)
+    with LOCK:
+        now=time.monotonic(); cached=CACHE.get(key)
+        if not fresh:
+            if cached and cached[1] is not None and 0<=now-cached[0]<3:return cached[1]
+            if source is not None and config.get('provider')!='home_assistant':
+                from curnt.services.prusa_runtime import read_printer_sample
+                sample=read_printer_sample(*source,config)
+                if sample is not None and (cached is None or sample[0]>=cached[0]):
+                    CACHE[key]=sample;return sample[1]
+        # Live checks bypass both caches. The start stamp prevents a central
+        # poll that started before a write from replacing a newer local sample.
+        stamp=time.monotonic();result=client.state();CACHE[key]=(stamp,result);return result
 
 
 def choices(s):
@@ -175,11 +188,11 @@ def confirm(auth,pid,client,config,payload):
     if plan(client,config,cmd['action'],cmd['target'],cmd['state'])!=cmd: raise ValueError('Target changed')
     if pending['expires']<=time.monotonic(): raise ValueError('Confirmation expired')
     try: client.execute(cmd['action'],cmd['target'])
-    finally: CACHE.pop(fingerprint(config),None)
+    finally: CACHE[fingerprint(config)]=(time.monotonic(),None)
     return {'ok':True,'accepted':True}
 
 
-def get_image(client,config,mode):
+def get_image(client,config,mode,*,source=None):
     # Camera works independently of PrusaLink's current job/status. This lets
     # users view a printer even if its API is temporarily unavailable.
     if mode=='camera' and config.get('camera'):
@@ -188,7 +201,7 @@ def get_image(client,config,mode):
             return result
     # Model image is the fallback; status polling remains on its existing path.
     try:
-        current=state(client,config)
+        current=state(client,config,source=source)
     except Exception:
         current={}
     key=(fingerprint(config),'model',current.get('job_id'),current.get('name'))
@@ -237,8 +250,8 @@ def handle(handler,path,method,*,private=None):
             current=authenticate(path,handler.headers.get('Authorization'))
             if current[:3]!=auth[:3] or current[3].get(pid)!=config: raise ValueError('Configuration changed')
             if endpoint=='state' and method=='GET':
-                s=dict(state(client,config)); s.pop('thumbnail',None); s.update(actions=choices(s) if auth[2] else [],printer_name=config['name'],camera=bool(config['camera']),brightness=auth[4],**_ambient_for_auth(path,auth[0])); result=s
-            elif endpoint=='image' and method=='GET': result=get_image(client,config,'model' if (query.get('mode') or [''])[0]=='model' else 'camera')
+                s=dict(state(client,config,source=(Path(path).parent,pid))); s.pop('thumbnail',None); s.update(actions=choices(s) if auth[2] else [],printer_name=config['name'],camera=bool(config['camera']),brightness=auth[4],**_ambient_for_auth(path,auth[0])); result=s
+            elif endpoint=='image' and method=='GET': result=get_image(client,config,'model' if (query.get('mode') or [''])[0]=='model' else 'camera',source=(Path(path).parent,pid))
             elif endpoint=='files' and method=='GET': result={'files':client.files((query.get('folder') or ['/usb'])[0])} if auth[2] else {'files':[]}
             elif endpoint=='prepare' and method=='POST': result=prepare(auth,pid,client,config,data)
             elif endpoint=='confirm' and method=='POST': result=confirm(auth,pid,client,config,data)

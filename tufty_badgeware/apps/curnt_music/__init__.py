@@ -336,6 +336,10 @@ def poll():
         if state.get("raumfeld_job") in ("done","failed") and old_group[1]!=state.get("raumfeld_job"):
             notice=curnt_ui.tr("Gruppe geändert","Group changed") if state["raumfeld_job"]=="done" else curnt_ui.tr("Gruppenwechsel fehlgeschlagen","Group change failed")
             notice_at=time.ticks_ms()
+    scope=data.get('library_scope')
+    if scope!=state.get('library_scope'):
+        _last_media.clear();state['library_scope']=scope
+    state['audio_source'] = data.get('audio_source')
     for field in ('title', 'artist', 'album', 'source'):
         if isinstance(data.get(field), str):
             state[field] = data[field]
@@ -366,7 +370,7 @@ def poll():
         if value is None or (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 8640000000):
             state[field] = value
     # Only the master configures which library lists are exposed.
-    state['media_categories'] = [x for x in ('playlists','podcasts','artists','albums','tracks') if x in data['media_categories']] if isinstance(data.get('media_categories'), list) else []
+    state['media_categories'] = [x for x in ('playlists','podcasts','artists','albums','tracks','radio') if x in data['media_categories']] if isinstance(data.get('media_categories'), list) else []
     state['podcast_mode'] = 'latest' if data.get('podcast_mode') == 'latest' else 'episodes'
     if state.get('menu_category', 'playlists') not in ['playlists'] + state['media_categories']:
         state['menu_category'] = 'playlists'
@@ -509,6 +513,7 @@ def command(action, value=None, **target):
         payload["value"] = value
     if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
         payload['expected_source'] = state.get('source')
+        payload['audio_source'] = state.get('audio_source')
     payload.update(target)
     if action in ("join","leave"):
         payload["expected_source"]=state.get("selected_target")
@@ -820,6 +825,7 @@ def progress_geometry(duration):
 
 
 def draw_progress(pos, duration, geometry=None):
+    if state.get('audio_source')=='radio':return
     left, right = elapsed_text(pos), elapsed_text(duration)
     cy,bar_h,r,bar_x,end_x,slot,size = geometry or progress_geometry(duration)
     width = end_x-bar_x
@@ -1155,7 +1161,9 @@ def draw_player_controls(full_background=False):
     fill(CONTROL_A_X-10, 208, 3, 18, WHITE)
     triangle(CONTROL_A_X-6, 208, 16, 18, True)
     disc(CONTROL_B_X, 217, 17, WHITE)
-    if state['playing']:
+    if state['playing'] and state.get('audio_source')=='radio':
+        fill(CONTROL_B_X-7,210,14,14,BG)
+    elif state['playing']:
         rounded(CONTROL_B_X-6, 208, 4, 18, 1, BG)
         rounded(CONTROL_B_X+2, 208, 4, 18, 1, BG)
     else:
@@ -1355,7 +1363,7 @@ def draw_menu_footer(room_selection, cycle, transfer=False):
 
 
 def media_label(category):
-    return {'playlists':'Playlists', 'podcasts':'Podcasts', 'artists':curnt_ui.tr('Künstler', 'Artists'), 'albums':curnt_ui.tr('Alben', 'Albums'), 'tracks':curnt_ui.tr('Lieblingssongs', 'Liked songs')}.get(category, 'Playlists')
+    return {'playlists':'Playlists', 'podcasts':'Podcasts', 'artists':curnt_ui.tr('Künstler', 'Artists'), 'albums':curnt_ui.tr('Alben', 'Albums'), 'tracks':curnt_ui.tr('Lieblingssongs', 'Liked songs'), 'radio':curnt_ui.tr('Radiosender','Radio stations')}.get(category, 'Playlists')
 
 
 def media_error_label(result, title):
@@ -1369,6 +1377,8 @@ def media_error_label(result, title):
         return curnt_ui.tr('Podcast nicht verfügbar', 'Podcast unavailable')
     return title + curnt_ui.tr(' nicht verfügbar', ' unavailable')
 
+
+_last_media = {}
 
 def load_media(category, show=None):
     global page, index, menu_message, selected_media
@@ -1394,8 +1404,17 @@ def load_media(category, show=None):
     else:
         result = request('/api/tufty/music/playlists')
         items = result.get('playlists') if isinstance(result, dict) else None
-    state['episodes' if show else 'library_items'] = [x for x in items if isinstance(x, dict) and x.get('id')] if isinstance(items, list) else []
-    menu_message = '' if isinstance(items, list) else media_error_label(result, title)
+    key=(category,show)
+    previous=_last_media.get(key)
+    rows=[x for x in items if isinstance(x, dict) and x.get('id')] if isinstance(items, list) else None
+    if rows is None or (not rows and previous and previous[0] and not previous[1]):
+        if previous and time.ticks_diff(time.ticks_ms(),previous[2])<900000:
+            rows=previous[0];_last_media[key]=(rows,True,previous[2])
+    elif rows is not None:
+        if len(_last_media)>=4 and key not in _last_media:_last_media.pop(next(iter(_last_media)))
+        if len(rows)<=500:_last_media[key]=(rows,False,time.ticks_ms())
+    state['episodes' if show else 'library_items']=rows or []
+    menu_message = '' if rows is not None else media_error_label(result,title)
 
 
 def select_media(item, **target):
@@ -1426,7 +1445,7 @@ def load_rooms(mode):
         display.update(True)
     except (NameError, AttributeError, TypeError):
         pass
-    result = request('/api/tufty/music/sources')
+    result = request('/api/tufty/music/sources' + ('?category=radio&station='+str((selected_media or {}).get('id','')).replace(':','%3A').replace('/','%2F') if mode=='sources' and state.get('menu_category')=='radio' else ''))
     rooms = result.get('sources') if isinstance(result, dict) else None
     room_choices = [room for room in rooms if isinstance(room, str) and room] if isinstance(rooms, list) else []
     menu_message = '' if isinstance(rooms, list) else curnt_ui.tr('Räume nicht verfügbar', 'Rooms unavailable')
@@ -1460,7 +1479,7 @@ def handle_button(key):
                     command('takeover', source=state['source'])
                     index = 0
                 else:
-                    load_media('playlists')
+                    load_media((state.get('media_categories') or ['playlists'])[0])
             return
         actions=home_actions() if state.get('raumfeld_action')=='join' else []
         if len(actions)>1:
@@ -1468,7 +1487,7 @@ def handle_button(key):
             elif key==BUTTON_DOWN:index=(index+1)%len(actions)
             elif key==BUTTON_B:
                 action=actions[min(index,len(actions)-1)][0]
-                if action=='choose':load_media('playlists')
+                if action=='choose':load_media((state.get('media_categories') or ['playlists'])[0])
                 else:command(action,source=state['source']);index=0
             return
         if home_view() and key in (BUTTON_A,BUTTON_B,BUTTON_C):
@@ -1485,7 +1504,7 @@ def handle_button(key):
             if not state.get('resume_episode'):
                 command('next')
         elif key in (BUTTON_UP, BUTTON_DOWN):
-            load_media('playlists')
+            load_media((state.get('media_categories') or ['playlists'])[0])
         return
     if key == BUTTON_A:
         if page == 'transfer':

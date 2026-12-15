@@ -159,10 +159,25 @@ class RemoteOutputMixin:
                     owner="custom_module",
                 ).command)
 
+        from curnt.services.music_display_state import project
+        states=project(target.config,states)
         entities = dict(target.config.get("entities", {}))
         entity_id = str(entities.get("spotify_entity", entities.get("spotify", "")))
         spotify_entity = states.get(entity_id)
-        if runtime_kind == "spotify" and spotify_entity is not None and str(spotify_entity.state).lower() == "playing":
+        if (runtime_kind == "spotify" and spotify_entity is not None and spotify_entity.state=="playing"
+                and spotify_entity.attributes.get('audio_source')=='radio' and kind in {'ws2812','sk6812'}):
+            try:artwork=spotify_palette(self,spotify_entity)
+            except (OSError,ValueError,RuntimeError):artwork=None
+            if artwork:
+                _,rgb=artwork
+                colour=[int(v) for v in rgb]+[0]
+                key='radio-ambient|'+str(spotify_entity.attributes.get('entity_picture') or '')+'|'+str(brightness)+'|'+','.join(map(str,colour))
+                return {'command':'solid','color':colour,'brightness':brightness,
+                        'presentation_key':key,'_sync_key':key}
+            # Temporary artwork failure is not a playback stop. Preserve the
+            # previously applied lighting until the logo or cover is ready.
+            return {'_defer':True,'_sync_key':'radio-artwork-pending'}
+        if runtime_kind == "spotify" and spotify_entity is not None and str(spotify_entity.state).lower() == "playing" and spotify_entity.attributes.get("audio_source")!="radio":
             attrs = spotify_entity.attributes
             try:
                 duration = float(attrs.get("media_duration", 0) or 0)
@@ -705,6 +720,9 @@ class RemoteOutputMixin:
                     cadence_slots[cadence_key] = cadence_slot
                 rendered_kinds[target.device_id] = runtime_kind
                 rendered_keys[target.device_id] = presentation_identity
+                if not battery_pull_mode and previous_kind != runtime_kind:
+                    wake_lighting = getattr(self, '_request_lighting_update', None)
+                    if callable(wake_lighting): wake_lighting()
                 if battery_pull_mode:
                     pull_kinds[target.device_id] = runtime_kind
                 return
@@ -740,6 +758,9 @@ class RemoteOutputMixin:
                 # merely elected/rendered candidate.
                 rendered_kinds[target.device_id] = runtime_kind
                 rendered_keys[target.device_id] = presentation_identity
+                if previous_kind != runtime_kind:
+                    wake_lighting = getattr(self, '_request_lighting_update', None)
+                    if callable(wake_lighting): wake_lighting()
                 mesh_light = self._meshcore_lighting_command_for_presentation(target.config, current_time, runtime_kind) if hasattr(self, "_meshcore_lighting_command_for_presentation") else None
                 self._arm_meshcore_lighting(target.device_id, mesh_light)
                 if mesh_light:

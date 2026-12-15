@@ -186,6 +186,14 @@ class SpotifyStateSource:
             except OSError:
                 LOG.warning('Spotify runtime snapshot could not be saved')
         self._last_reason = reason
+        if reason == 'ok' and self.private_dir == direct.PRIVATE_DIR and changed:
+            reference = state.attributes.get('entity_picture')
+            if reference and (old is None or old.attributes.get('entity_picture') != reference):
+                try:
+                    from curnt.services.tufty_cover import prefetch, configured_sizes
+                    prefetch(reference, configured_sizes(self.private_dir / 'tufty_music.json'))
+                except Exception:
+                    LOG.debug('Cover prefetch unavailable',exc_info=True)
         if changed:
             for listener in tuple(self._listeners):
                 try:
@@ -366,30 +374,65 @@ class SpotifyStateSource:
 
 class MasterStateClient:
     """Combine HA and native state without pretending Spotify is HA connectivity."""
-    def __init__(self, ha, spotify, prusa=None):
+    def __init__(self, ha, spotify, prusa=None, radio=None):
         self._ha = ha
         self._spotify = spotify
         self._prusa = prusa
+        self._radio = radio
         self._hue_ambient = None
         self._shared_artwork_cache = True
 
     def __getattr__(self, name):
         return getattr(self._ha, name)
 
+    def _room_entities(self, states=None):
+        from curnt.services.music_display_state import room_entities
+        from curnt.services import raumfeld_multiroom as multiroom, raumfeld_radio as radio
+        if states is None:
+            media=getattr(self._ha,"media_snapshot",None)
+            states=media() if callable(media) else self._ha.snapshot()
+        states=dict(states)
+        native=self.get(direct.DIRECT_ENTITY_ID)
+        if native is not None:states[direct.DIRECT_ENTITY_ID]=native
+        path=getattr(self._radio,'path',getattr(self._spotify,'private_dir',None))
+        rooms=radio.all_rooms(path) if path is not None else []
+        return room_entities(states,rooms,grouped=multiroom.enabled(path))
+
     def add_listener(self, callback):
-        self._ha.add_listener(callback)
-        self._spotify.add_listener(callback)
+        from curnt.services.music_display_state import combined
+        previous={}
+        lock=threading.Lock()
+        def publish(old,new):
+            callback(old,new)
+            if new is None or not (new.entity_id==direct.DIRECT_ENTITY_ID or new.entity_id.startswith('media_player.')):return
+            with lock:
+                current=self._room_entities()
+                before=dict(previous);previous.clear();previous.update(current)
+            for eid in set(before)|set(current):
+                left=before.get(eid);right=current.get(eid) or EntityState(eid,'unavailable')
+                if left!=right:callback(left,right)
+        self._ha.add_listener(publish)
+        if self._radio:
+            def spotify_event(old,new):
+                radios=self._radio.get();publish(combined(old,radios),combined(new,radios))
+            def radio_event(old,new):
+                spotify=self._spotify.get();before=combined(spotify,old);after=combined(spotify,new)
+                publish(before,after or EntityState(direct.DIRECT_ENTITY_ID,'unavailable'))
+            self._spotify.add_listener(spotify_event);self._radio.add_listener(radio_event)
+        else:self._spotify.add_listener(publish)
         if self._prusa: self._prusa.add_listener(callback)
 
     def start(self):
         self._ha.start()
         self._spotify.start()
+        if self._radio:self._radio.start()
         if self._prusa: self._prusa.start()
         if self._hue_ambient: self._hue_ambient.start()
 
     def stop(self):
         if self._hue_ambient: self._hue_ambient.stop()
         if self._prusa: self._prusa.stop()
+        if self._radio:self._radio.stop()
         self._spotify.stop()
         self._ha.stop()
 
@@ -397,15 +440,28 @@ class MasterStateClient:
         ids = None if entity_ids is None else set(entity_ids)
         states = self._ha.snapshot(ids)
         if ids is None or direct.DIRECT_ENTITY_ID in ids:
-            state = self._spotify.get()
+            state = self.get(direct.DIRECT_ENTITY_ID)
             if state is not None:
                 states[direct.DIRECT_ENTITY_ID] = state
         if self._prusa: states.update(self._prusa.snapshot(ids))
+        from curnt.services.music_display_state import PREFIX
+        if ids is None or any(eid.startswith(PREFIX) for eid in ids):
+            virtual=self._room_entities(states if ids is None else None)
+            states.update({k:v for k,v in virtual.items() if ids is None or k in ids})
+            if ids is not None:
+                for eid in ids:
+                    if eid.startswith(PREFIX):states.setdefault(eid,EntityState(eid,'unavailable'))
         return states
 
     def get(self, entity_id):
+        from curnt.services.music_display_state import PREFIX
+        if entity_id.startswith(PREFIX):return self._room_entities().get(entity_id,EntityState(entity_id,'unavailable'))
         if entity_id == direct.DIRECT_ENTITY_ID:
-            return self._spotify.get()
+            state=self._spotify.get()
+            if self._radio:
+                from curnt.services.music_display_state import combined
+                return combined(state,self._radio.get())
+            return state
         if self._prusa and entity_id.startswith("curnt.prusalink_"):
             return self._prusa.get(entity_id)
         return self._ha.get(entity_id)

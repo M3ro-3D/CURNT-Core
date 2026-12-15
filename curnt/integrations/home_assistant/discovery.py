@@ -366,7 +366,7 @@ def search_entities(states: Iterable[dict[str, Any]], query: str = "", *, field_
 
 
 
-def validate_entity_reference(states: Iterable[dict[str, Any]], entity_id: str, *, field_name: str = "", domain: str = "") -> dict[str, Any]:
+def validate_entity_reference(states: Iterable[dict[str, Any]], entity_id: str, *, field_name: str = "", domain: str = "", catalog_available: bool | None = None) -> dict[str, Any]:
     """Validate a manually entered HA entity against the current cache.
 
     An empty cache is reported as unchecked rather than as a false negative.
@@ -376,7 +376,7 @@ def validate_entity_reference(states: Iterable[dict[str, Any]], entity_id: str, 
     if not requested:
         return {"ok": True, "exists": False, "checked": True, "message": ""}
     state_list = [state for state in states if isinstance(state, dict) and state.get("entity_id")]
-    if not state_list:
+    if not state_list and not catalog_available:
         return {"ok": True, "exists": False, "checked": False, "message": "Home-Assistant-Daten sind momentan nicht verfügbar."}
     state = next((item for item in state_list if str(item.get("entity_id", "")) == requested), None)
     if state is None:

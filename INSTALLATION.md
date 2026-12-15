@@ -17,11 +17,11 @@ For later releases, substitute the actual filename and directory. Once a public 
 
 ## 2. Configure integrations
 
-Under **System** configure only the integrations you intend to use.
+Under **Integrations** configure only the integrations you intend to use.
 
 - **Home Assistant:** enter the local URL (for example `http://homeassistant.local:8123`) and a long-lived access token from the Home Assistant user profile → Security. Test the connection. For music using HA choose its Spotify entity on the Music Remote page, not an arbitrary speaker entity.
 - **Native Spotify:** configure a Spotify developer application and the exact redirect URI shown by CURNT, then authorize the account. Developer access and playback features are subject to Spotify's requirements. Home Assistant is an alternative, not a requirement for native Spotify.
-- **PrusaLink:** enter the printer URL and credentials in the System section. Optional camera configuration is separate. Home Assistant printer mode is read-only. Only enable direct control if desired.
+- **PrusaLink:** enter the printer URL and credentials in the Integrations section. Optional camera configuration is separate. Home Assistant printer mode is read-only. Only enable direct control if desired.
 - **Audio:** discover native Raumfeld speakers or use compatible Home Assistant media players. Select timer audio targets and sounds in the Timer settings.
 
 ## 3. Install Badgeware apps on the Tufty

@@ -93,7 +93,7 @@ class WebGetMixin:
                 self.send_json({'error': 'master_only'}, 403); return
             from curnt.services.tufty_timer import handle
             handle(self, CONFIG_PATH.parent / 'tufty_music.json', 'GET'); return
-        if print_path in {"/api/tufty/room/rooms", "/api/tufty/room/state"}:
+        if print_path in {"/api/tufty/room/rooms", "/api/tufty/room/state", "/api/tufty/room/entity"}:
             if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:
                 self.send_json({"error":"master_only"},403); return
             from curnt.services.room_control import handle
@@ -128,10 +128,13 @@ class WebGetMixin:
         if media_url.path == '/api/tufty/music/cover':
             from curnt.services.tufty_cover import handle_cover
             params = urllib.parse.parse_qs(media_url.query)
-            if set(params) - {'size'} or params.get('size', ['small']) not in (['small'], ['full'], ['presto'], ['presto_full'], ['presto_large']):
+            if set(params) - {'size','format'} or params.get('size', ['small']) not in (['small'], ['full'], ['presto'], ['presto_full'], ['presto_large']) or params.get('format',['json']) not in (['json'],['binary']) or (params.get('format')==['binary'] and not params.get('size',['small'])[0].startswith('presto')):
                 self.send_json({'error':'invalid_cover_size'}, 400)
                 return
-            handle_cover(self, read_private(), size=params.get('size', ['small'])[0])
+            if params.get('format')==['binary']:
+                handle_cover(self, read_private(), size=params['size'][0], binary=True)
+            else:
+                handle_cover(self, read_private(), size=params.get('size', ['small'])[0])
             return
         if self.path == '/api/tufty/music/playlists':
             from curnt.services.tufty_music_api import handle_playlists
@@ -153,14 +156,14 @@ class WebGetMixin:
             if 'error' in query:
                 from curnt.services.spotify_oauth_setup import PENDING
                 PENDING.pop(self.session_id(), None)
-                self.send_html('Spotify-Autorisierung abgebrochen. <a href="/?page=system">Zurück zu System</a>', 400)
+                self.send_html('Spotify-Autorisierung abgebrochen. <a href="/?page=integrations#spotify-system">Zurück zu Integrationen</a>', 400)
                 return
             try:
                 client_id = complete(self.session_id(), (query.get('state') or [''])[0], (query.get('code') or [''])[0])
             except (ValueError, PermissionError) as exc:
-                self.send_html('Spotify-Autorisierung fehlgeschlagen. <a href="/?page=system">Zurück zu System</a>', 400)
+                self.send_html('Spotify-Autorisierung fehlgeschlagen. <a href="/?page=integrations#spotify-system">Zurück zu Integrationen</a>', 400)
                 return
-            self.redirect('/?page=system')
+            self.redirect('/?page=integrations#spotify-system')
             return
         if self.path == "/health":
             self.send_html("OK")
@@ -478,8 +481,9 @@ class WebGetMixin:
             entity_id = str((params.get("entity_id") or [""])[0])[:255]
             field_name = str((params.get("field") or [""])[0])[:80]
             domain = str((params.get("domain") or [""])[0])[:40]
-            states, updated_at = load_ha_entity_cache()
-            payload = validate_entity_reference(states, entity_id, field_name=field_name, domain=domain)
+            from curnt.web_setup_cache import load_ha_entity_reference
+            row, catalog_available, updated_at = load_ha_entity_reference(entity_id)
+            payload = validate_entity_reference([row] if row else [], entity_id, field_name=field_name, domain=domain, catalog_available=catalog_available)
             payload["updated_at"] = updated_at
             self.send_json(payload, 200 if payload.get("ok") else 422)
             return

@@ -199,7 +199,7 @@ def device_body(path, key, csrf, language='de', message=''):
         options = '<option value="">'+t('Raum auswählen','Select room')+'</option>'
         options += ''.join('<option value="'+esc(rid)+'"'+(' selected' if rid==selected else '')+'>'+esc(room['name'])+'</option>' for rid,room in rooms(doc).items())
         out += '<form method="post" action="/multi/badgeware/device">'+hidden+'<input type="hidden" name="presto_room_settings" value="1"><div class="bw-group"><h4>'+t('Standardraum','Default room')+'</h4>'+row(t('Raum','Room'),'<select name="fixed_room">'+options+'</select>')
-        out += row(t('Spotify-Wiedergabeziel (exakter Gerätename)','Spotify playback target (exact device name)'),'<input name="presto_music_target" maxlength="256" value="'+esc(item.get('presto_music_target',''))+'">')
+        out += row(t('Musik-Wiedergabeziel (exakter Name)','Music playback target (exact name)'),'<input name="presto_music_target" maxlength="256" value="'+esc(item.get('presto_music_target',''))+'">')
         out += '<p class="bw-status">'+t('Weitere freigegebene Räume: optionales exaktes Spotify-Ziel pro Raum. Ohne Ziel ist dort keine Musiksteuerung möglich.','Additional allowed rooms: optional exact Spotify target per room. No target means no music control there.')+'</p>'
         mapping=item.get('presto_room_targets',{})
         out += '<input type="hidden" name="presto_room_choices_present" value="1">'
@@ -225,7 +225,7 @@ def device_body(path, key, csrf, language='de', message=''):
         out += row(t('Minimum bei Dunkelheit (%)', 'Minimum in darkness (%)'), slider('display_brightness_min', ambient['display_brightness_min'], 5, t('Minimale Helligkeit', 'Minimum brightness')))
         out += row(t('Maximum bei Helligkeit (%)', 'Maximum in bright light (%)'), slider('display_brightness_max', ambient['display_brightness_max'], 5, t('Maximale Helligkeit', 'Maximum brightness')))
         out += '</div><p class="bw-status">' + t('Misst das Umgebungslicht direkt am Gerät. Regelt sanft nach; bei ausgeschaltetem Display bleibt die Beleuchtung aus.', 'Reads ambient light on the device itself. Adjusts smoothly; stays off while the screen sleeps.') + '</p></div>'
-    out += '<div class="bw-row"><span>' + t('Rückseitige Beleuchtung', 'Rear illumination') + '</span>' + check('caselights_enabled', t('Aktiviert', 'Enabled'), led_enabled) + '</div><div class="bw-led-level">' + row(t('LED-Helligkeit (%)', 'LED brightness (%)'), slider('caselights_brightness', led_brightness, 0, t('LED-Helligkeit', 'LED brightness'))) + ('<p class="bw-status">'+t('Full-Cover: native LED-Helligkeit (0 % = aus).','Full-cover: native LED brightness (0% = off).')+'</p>' if is_presto else '') + '</div>'
+    out += '<div class="bw-row"><span>' + t('Rückseitige Beleuchtung', 'Rear illumination') + '</span>' + check('caselights_enabled', t('Aktiviert', 'Enabled'), led_enabled) + '</div><div class="bw-led-level">' + row(t('LED-Helligkeit (%)', 'LED brightness (%)'), slider('caselights_brightness', led_brightness, 0, t('LED-Helligkeit', 'LED brightness'))) + '</div>'
     out += '</div>'
     if not is_presto:
         sleep_minutes = badgeware.deep_sleep_minutes(doc, key)
@@ -265,8 +265,8 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
     provider = item.get('provider', 'home_assistant')
     entity = str(cfg.get('entity_id') or '')
     out += '<div class="bw-music-top"><div class="bw-group bw-music-source"><div class="bw-source-head"><h4>' + t('Musikquelle', 'Music source') + '</h4>'
-    out += '<span data-direct-music-source class="bw-source-status"' + (' hidden' if provider != 'spotify_direct' else '') + '>' + (t('Spotify autorisiert', 'Spotify authorized') if connected else t('Spotify nicht autorisiert', 'Spotify not authorized') + ' · <a href="/?page=system#spotify-system">' + t('Einrichten', 'Set up Spotify') + '</a>') + '</span></div>'
-    out += row(t('Datenquelle', 'Source'), select('music_provider', provider, [('spotify_direct', 'Spotify Web API', 'Spotify Web API'), ('home_assistant', 'Spotify über Home Assistant', 'Spotify via Home Assistant')], t('Datenquelle', 'Source')))
+    out += '<span data-direct-music-source class="bw-source-status"' + (' hidden' if provider != 'spotify_direct' else '') + '>' + (t('Spotify autorisiert', 'Spotify authorized') if connected else t('Spotify nicht autorisiert', 'Spotify not authorized') + ' · <a href="/?page=integrations#spotify-system">' + t('Einrichten', 'Set up Spotify') + '</a>') + '</span></div>'
+    out += row(t('Datenquelle', 'Source'), select('music_provider', provider, [('spotify_direct', 'Spotify Web API', 'Spotify Web API'), ('home_assistant', 'Spotify über Home Assistant', 'Spotify via Home Assistant'), ('radio_browser','Nur Internetradio','Internet radio only')], t('Datenquelle', 'Source')))
     out += '<div data-ha-music-source' + (' hidden' if provider != 'home_assistant' else '') + '>' + row(t('Spotify-Entität', 'Spotify entity'), '<input aria-label="' + t('Spotify-Entität', 'Spotify entity') + '" name="music_entity" list="badgeware-ha-players" value="' + esc(entity) + '" placeholder="media_player.spotify_..." autocomplete="off">') + '<datalist id="badgeware-ha-players">'
     for state in ha_states or ():
         eid = state.get('entity_id', '')

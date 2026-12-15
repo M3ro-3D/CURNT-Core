@@ -13,6 +13,10 @@ def spotify_palette(owner, entity, *, count=None):
            str(attrs.get("media_content_id") or attrs.get("media_track_id") or attrs.get("media_title") or ""),
            str(attrs.get("media_artist") or ""), str(attrs.get("media_album_name") or ""),
            str(attrs.get("entity_picture") or ""))
+    if attrs.get('audio_source') == 'radio':
+        # A station logo can serve many subtitles; a changed artwork reference
+        # must nevertheless always invalidate the palette for the live stream.
+        key = (key[0], 'radio', '', '', key[-1])
     shared = getattr(owner, 'ha', None)
     cache_owner = shared if getattr(shared, '_shared_artwork_cache', False) is True else owner
     with _LOCK:
@@ -28,10 +32,15 @@ def spotify_palette(owner, entity, *, count=None):
         ranked = tuple(cover_palette(cover, count=5, ranked=True))
         if not ranked:
             return None
-        with _LOCK:
-            if key not in cache and len(cache) >= 8:
-                cache.pop(next(iter(cache)))
-            cache[key] = ranked
+        actual = getattr(cover, 'info', {}).get('_curnt_cover_reference')
+        # If decoding the requested cover failed and the station logo was used,
+        # do not poison the primary artwork key with that fallback palette.
+        cacheable = attrs.get('audio_source') != 'radio' or not actual or actual == key[-1]
+        if cacheable:
+            with _LOCK:
+                if key not in cache and len(cache) >= 8:
+                    cache.pop(next(iter(cache)))
+                cache[key] = ranked
     with _LOCK:
         seen = getattr(cache_owner, '_spotify_palette_seen', None)
         if seen is None:

@@ -199,7 +199,71 @@ def native_state(private_dir=None):
             'ha_state':'paused' if resume else player.state, 'supported_features':0}
 
 
+def selected_room(config):
+    return config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config))
+
+
+def radio_rooms(config):
+    from curnt.services import raumfeld_radio
+    target=selected_room(config)
+    rooms=raumfeld_radio.all_rooms(Path(SETTINGS).parent)
+    # Presto has a fixed target; a mobile Tufty can choose another room.
+    return ([target] if target in rooms else []) if target else ([] if config.get('hardware')=='presto' else rooms)
+
+
+def radio_only(config):return config.get('provider')=='radio_browser'
+
+
+def radio_idle(config):
+    return {'audio_source':'radio','source':'','sources':radio_rooms(config),'playing':False,'ha_state':'idle','title':'','artist':'','album':'','track_id':'','cover_reference':'','can_volume':False,'can_shuffle':False,'can_repeat':False,'position':None,'duration':None,'resume_available':False}
+
+
+def library_scope(config):
+    import hashlib
+    scope=[config.get(k) for k in ('provider','entity_id','media_categories','media_sort','podcast_mode')]
+    from curnt.services import raumfeld_radio
+    scope.append(raumfeld_radio.enabled(Path(SETTINGS).parent))
+    from curnt.services import radio_browser
+    scope.append(radio_browser.load(Path(SETTINGS).parent))
+    scope.append(radio_browser.targets(Path(SETTINGS).parent))
+    if config.get('provider')=='spotify_direct':
+        from curnt.services import spotify_direct,spotify_extra_playlists
+        scope.extend([spotify_direct.credentials().get('authorization_id'),spotify_extra_playlists.load()])
+    return hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+
+
+def exposed_categories(config):
+    cats=[] if radio_only(config) else list(config.get('media_categories',['playlists']))
+    from curnt.services import radio_browser
+    if radio_rooms(config) or radio_browser.enabled(Path(SETTINGS).parent):cats.append('radio')
+    return cats
+
+
 def get_state(config,private):
+    music=None
+    from curnt.services import raumfeld_radio
+    target=selected_room(config)
+    radio=raumfeld_radio.state(Path(SETTINGS).parent,target) if target and target in radio_rooms(config) else None
+    if radio is not None:
+        from curnt.services.tufty_cover import remember_cover, prefetch
+        # Keep a paused radio visible for restart, unless Spotify has since
+        # begun playing at the very same room.
+        spotify_local=False
+        if not radio.get('playing') and not radio_only(config):
+            try:
+                live=native_state() if config.get('provider')=='spotify_direct' else bridge(config,private).state()
+                spotify_local=live.get('playing') and multiroom.matches(live.get('source'),target,multiroom.enabled())
+            except (OSError,ValueError,RuntimeError):pass
+        if radio.get('playing') or not spotify_local:
+            remember_cover(config,radio.get('cover_reference',''))
+            mode=config.get('display_mode','cover')
+            prefetch(radio.get('cover_reference',''),[{'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto')] if config.get('hardware')=='presto' else ['full' if mode=='full_cover' else 'small'])
+            return radio
+    if radio_only(config):
+        idle=radio_idle(config)
+        if target and target in radio_rooms(config) and not raumfeld_radio.sampled(Path(SETTINGS).parent,target):
+            idle.update(ha_state='unavailable',playing=None)
+        return idle
     if config.get('provider') == 'spotify_direct':
         state=native_state()
     else:
@@ -211,7 +275,22 @@ def get_state(config,private):
     grouped=multiroom.enabled()
     if grouped:
         state={**state,**raumfeld_live.options(Path(SETTINGS).parent,dock_key(config),state,target)}
-    return multiroom.project(state,target,grouped)
+    projected=multiroom.project(state,target,grouped)
+    from curnt.services.radio_artwork import easter_cover
+    special=easter_cover(projected.get('artist',''),projected.get('title',''))
+    if special:projected={**projected,'cover_reference':special}
+    from curnt.services.tufty_cover import remember_cover
+    remember_cover(config,projected.get('cover_reference') or '',music)
+    # Direct Spotify is prewarmed by its central runtime; HA public artwork
+    # can be warmed as soon as its scoped media entity has been observed.
+    if music is not None and projected.get('cover_reference') and projected.get('playing'):
+        from curnt.services.tufty_cover import prefetch
+        mode=config.get('display_mode','cover')
+        if config.get('hardware')=='presto':
+            if mode!='text' or config.get('caselights_enabled') is True:
+                prefetch(projected['cover_reference'],[{'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto')])
+        elif mode!='text': prefetch(projected['cover_reference'],['full' if mode=='full_cover' else 'small'])
+    return projected
 
 
 def browse_playlists(config, private):
@@ -260,7 +339,8 @@ def dock_command(config, private, payload):
     # In Spotify Multiroom, an unassigned Raumfeld room is not advertised as a
     # Connect target. Retain the configured NFC target without a Spotify write;
     # join capability is separately verified against the actual Raumfeld host.
-    if multiroom.enabled() and payload.get('scoped') is True and desired and desired not in projected['sources']:
+    from curnt.services import radio_browser
+    if payload.get('scoped') is True and desired and desired not in projected['sources'] and (multiroom.enabled() or desired in radio_browser.targets(Path(SETTINGS).parent)):
         _remember_nfc(config,desired)
         return {'action':'remember','target':desired,'selected_target':desired}
     plan = dock_action(payload['uid'], normalized, projected['sources'], projected['playing'], projected['source'])
@@ -389,6 +469,7 @@ def command(config,private,payload):
     scoped = payload.get('scoped') is True
     grouped=multiroom.enabled()
     if action in ('join','leave'):
+        if radio_only(config):raise ValueError('Radio grouping unavailable')
         if not grouped:raise ValueError('Raumfeld group control disabled')
         desired=config.get('presto_music_target') if config.get('hardware')=='presto' else _DOCK_TARGETS.get(dock_key(config))
         if not desired or payload.get('expected_source')!=desired:raise ValueError('Raumfeld target changed')
@@ -397,6 +478,52 @@ def command(config,private,payload):
         return raumfeld_live.start(Path(SETTINGS).parent,dock_key(config),bridge(config,private),source,desired,action)
     if grouped and raumfeld_live.busy() and action not in ('release_dock','undock') and not (action=='dock' and payload.get('observe_only') is True):
         raise ValueError('Raumfeld group change in progress')
+    from curnt.services import raumfeld_radio
+    radio_path=Path(SETTINGS).parent
+    target=selected_room(config)
+    if action=='play_media' and payload.get('category')=='radio':
+        if config.get('hardware')=='presto':
+            if payload.get('source')!=target:raise ValueError('Presto playback target changed')
+        else:
+            target=payload.get('source')
+            if not isinstance(target,str) or not target:raise ValueError('Radio playback target missing')
+            if payload.get('nfc_auto') is True and selected_room(config)!=target:raise ValueError('Radio dock target changed')
+        from curnt.services import radio_browser
+        if target not in raumfeld_radio.all_rooms(radio_path):raise ValueError('Radio not available for target')
+        sid=payload.get('value')
+        if isinstance(sid,str) and sid.startswith(radio_browser.PREFIX):
+            result=radio_browser.play(radio_path,target,sid,private)
+        else:result=raumfeld_radio.play(radio_path,target,sid)
+        if config.get('hardware')!='presto':
+            if payload.get('nfc_auto') is not True:_NFC_TARGETS.pop(dock_key(config),None)
+            _DOCK_TARGETS[dock_key(config)]=target
+        return result
+    if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode') and target in radio_rooms(config):
+        current_radio=raumfeld_radio.state(radio_path,target)
+        if payload.get('audio_source')=='radio':
+            if payload.get('expected_source')!=target or payload.get('source',target)!=target:raise ValueError('Radio playback target changed')
+            if current_radio and current_radio.get('radio_backend')=='radio_browser':
+                from curnt.services import radio_browser
+                return radio_browser.command(radio_path,target,action,payload.get('value'),private)
+            if current_radio is None:raise ValueError('Radio playback unavailable; refresh')
+            return raumfeld_radio.command(radio_path,target,action,payload.get('value'))
+        if current_radio is not None:
+            if current_radio.get('playing'):raise ValueError('Audio source changed; refresh playback')
+            live=native_state() if config.get('provider')=='spotify_direct' else bridge(config,private).state()
+            if not (live.get('playing') and multiroom.matches(live.get('source'),target,True)):
+                raise ValueError('Audio source changed; refresh playback')
+    elif payload.get('audio_source')=='radio':raise ValueError('Radio playback target changed')
+    if radio_only(config):
+        if config.get('hardware')=='presto':raise ValueError('Choose a radio station')
+        if action=='dock':
+            if payload.get('uid') is None:return {'action':'undocked','target':target}
+            desired=(config.get('docks') or {}).get(normalize_uid(payload['uid']))
+            if desired in raumfeld_radio.all_rooms(radio_path):_remember_nfc(config,desired);return {'action':'remember','target':desired}
+            return {'action':'ignore','target':None}
+        if action in ('undock','release_dock'):
+            if action=='release_dock':_release_nfc(config)
+            return {'action':'undocked','target':target}
+        raise ValueError('Choose a radio station')
     if config.get('hardware')=='presto':
         desired=config.get('presto_music_target','')
         if not desired: raise ValueError('Presto playback target missing')
@@ -503,6 +630,7 @@ def command(config,private,payload):
             if not isinstance(source, str) or not source:
                 raise ValueError('Playback target missing or unknown dock')
             result = music.play_media_on_source(match['id'], match.get('_ha_type',match['media_type']), source)
+            raumfeld_radio.invalidate(radio_path,source)
             if scoped:
                 if payload.get('nfc_auto') is not True: _NFC_TARGETS.pop(dock_key(config),None)
                 _DOCK_TARGETS[dock_key(config)] = source
@@ -549,7 +677,8 @@ def handle_get(handler, private):
         for name in ('display_auto_brightness','display_brightness_min','display_brightness_max'):
             data[name] = config[name]
         data['display_mode'] = config['display_mode']
-        data['media_categories'] = config['media_categories']
+        data['media_categories'] = exposed_categories(config)
+        data['library_scope'] = library_scope(config)
         data['podcast_mode'] = config['podcast_mode'] if config.get('provider') == 'spotify_direct' else 'episodes'
         data['caselights_enabled'] = config.get('caselights_enabled') is True
         value = config.get('caselights_brightness', 12)
@@ -638,6 +767,16 @@ def handle_sources(handler, private):
         handler.send_json({'error':'unauthorized'}, 401)
         return
     try:
+        from urllib.parse import parse_qs, urlsplit
+        query=parse_qs(urlsplit(handler.path).query)
+        if query.get('category')==['radio'] or radio_only(config):
+            from curnt.services import raumfeld_radio,radio_browser
+            p=Path(SETTINGS).parent;sid=(query.get('station') or [''])[0]
+            targets=radio_rooms(config)
+            if config.get('hardware')!='presto':targets=raumfeld_radio.all_rooms(p)
+            if sid.startswith(radio_browser.PREFIX):targets=[r for r in targets if r in radio_browser.targets(p)]
+            elif sid:targets=[r for r in targets if raumfeld_radio.available(p,r)]
+            return handler.send_json({'sources':targets})
         music = bridge(config, private)
         sources = music.sources() if config.get('provider') == 'spotify_direct' else music.state()['sources']
         handler.send_json({'sources':sources})
@@ -649,6 +788,18 @@ def library_items(config, music, category, show=None):
     from curnt.services import tufty_library as lib
     if config.get('provider','home_assistant') == 'home_assistant':
         from curnt.services import tufty_ha_library as lib
+    if category=='radio':
+        from curnt.services import raumfeld_radio,radio_browser
+        p=Path(SETTINGS).parent;targets=radio_rooms(config)
+        if show is not None or not (targets or radio_browser.enabled(p)):raise ValueError('Radio category unavailable')
+        if config.get('hardware')!='presto':targets=raumfeld_radio.all_rooms(p)
+        rows=radio_browser.favorites(p) if radio_browser.enabled(p) else []
+        if any(raumfeld_radio.available(p,r) for r in targets):
+            try:rows+=raumfeld_radio.favorites(p)
+            except (OSError,ValueError,RuntimeError):
+                if not rows:raise
+        return rows
+    if radio_only(config):raise ValueError('Media category disabled')
     allowed = config.get('media_categories', ['playlists'])
     if category == 'episodes':
         if 'podcasts' not in allowed or not any(row['id'] == show for row in lib.items(music, 'podcasts')):
@@ -670,7 +821,7 @@ def handle_media(handler, private, query):
     try:
         category = (query.get('category') or [''])[0]
         show = (query.get('show') or [None])[0]
-        rows = library_items(config, bridge(config, private), category, show)
+        rows = library_items(config, None if category=='radio' else bridge(config, private), category, show)
         handler.send_json({'items':[{k:v for k,v in r.items() if not k.startswith('_')} for r in rows]})
     except HTTPError as exc:
         provider = 'Spotify' if config.get('provider') == 'spotify_direct' else 'Home Assistant'

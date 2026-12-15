@@ -18,6 +18,9 @@ SPEC = {
     'tracks': ('/me/tracks', None, 'track', 'track'),
 }
 CACHE_SECONDS = 300
+EMPTY_SECONDS = 10
+STALE_SECONDS = 900
+_retry = {}
 _cache = {}
 _lock = threading.RLock()
 
@@ -88,14 +91,31 @@ def items(provider, category, show=None):
     with _lock:
         now = time.monotonic()
         for stale in list(_cache):
-            if now - _cache[stale][0] >= CACHE_SECONDS or (stale[0] == key[0] and stale[1] != auth_id):
-                del _cache[stale]
-        if key not in _cache:
-            rows = fetch(provider, category, show)
-            if direct.credentials(provider.token_path).get('authorization_id') != auth_id:
-                raise RuntimeError('Spotify authorization changed; reconnect')
-            _cache[key] = (time.monotonic(), rows)
-        return _cache[key][1]
+            if now - _cache[stale][0] >= STALE_SECONDS or (stale[0] == key[0] and stale[1] != auth_id):
+                del _cache[stale]; _retry.pop(stale, None)
+        cached = _cache.get(key)
+        due = cached is None or now-cached[0] >= (CACHE_SECONDS if cached[1] else EMPTY_SECONDS)
+        if due and (cached is None or now >= _retry.get(key, (0,False))[0]):
+            try:
+                rows = fetch(provider, category, show)
+            except (OSError, RuntimeError, ValueError):
+                if cached is None: raise
+                _retry[key] = (time.monotonic()+EMPTY_SECONDS,False)
+            else:
+                if direct.credentials(provider.token_path).get('authorization_id') != auth_id:
+                    raise RuntimeError('Spotify authorization changed; reconnect')
+                # One unexpected empty response does not erase a populated list.
+                if not rows and cached and cached[1] and not _retry.get(key,(0,False))[1]:
+                    _retry[key] = (time.monotonic()+EMPTY_SECONDS,True)
+                else:
+                    _cache[key] = (time.monotonic(), rows); _retry.pop(key,None)
+        if direct.credentials(provider.token_path).get('authorization_id') != auth_id:
+            raise RuntimeError('Spotify authorization changed; reconnect')
+        rows = _cache[key][1]
+        if category == 'playlists':
+            from curnt.services.spotify_extra_playlists import merge
+            return merge(rows, provider.token_path)
+        return rows
 
 
 # The existing playback poll is the only source of history. Account-scoped,

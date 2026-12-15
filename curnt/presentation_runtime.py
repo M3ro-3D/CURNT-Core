@@ -104,7 +104,8 @@ def module_runtime_catalog_for_config(
     """Build the one per-frame module evaluation context for a display."""
     tz = ZoneInfo(str(dict(data.get("local", {})).get("timezone", "UTC")))
     now = now or datetime.now(tz)
-    states = normalize_states(states_raw)
+    from curnt.services.music_display_state import project
+    states = project(data,normalize_states(states_raw))
     # MeshCore is suspended; retain an explicit inactive state for existing conditions.
     states = dict(states)
     mesh_state = "curnt.meshcoretastic_new_message"

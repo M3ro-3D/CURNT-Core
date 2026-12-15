@@ -76,6 +76,11 @@ def playback_status(client,cfg,private_dir=None):
         from curnt.models import EntityState
         return EntityState('curnt.hue_effect','playing',{'media_content_id':cfg['color'],'entity_picture':'hue:'+cfg['color']}),'ready'
     entity_id=cfg['entity']
+    if cfg.get('source'):
+        from curnt.services.music_display_state import radio_entity,room_id
+        native=client.get(DIRECT_ENTITY_ID)
+        radio=(native.attributes.get('_radio_rooms') or {}).get(cfg['source']) if native else None
+        if radio and radio.get('playing') is True:return radio_entity(room_id(cfg['source']),radio),'ready' 
     if entity_id!=DIRECT_ENTITY_ID and not client.is_available(): return None,'source_unavailable'
     entity=client.get(entity_id)
     if entity is None: return None,'source_unavailable'
@@ -117,6 +122,12 @@ def fetch_cover(client,entity):
     """Use original cover pixels. Do not send HA credentials to another host."""
     ref=str(entity.attributes.get('entity_picture') or '')
     headers={'User-Agent':'CURNT Room Ambient'}
+    from curnt.services.radio_artwork import easter_cover
+    special=easter_cover(entity.attributes.get('media_artist'),entity.attributes.get('media_title'))
+    if special:ref=special
+    if special or entity.attributes.get('audio_source')=='radio':
+        from curnt.services.radio_artwork import display_image
+        return display_image(ref, entity.attributes.get('station_logo'))
     if ref.startswith('/') and not ref.startswith('//'):
         parsed=urlparse(ref)
         if parsed.scheme or parsed.netloc or parsed.fragment or parsed.path!='/api/media_player_proxy/'+entity.entity_id:

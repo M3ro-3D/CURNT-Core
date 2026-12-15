@@ -1,7 +1,7 @@
-# CURNT Presto 0.7.9 — native UI and authenticated app control.
+# CURNT Presto 0.8.0 — native UI and authenticated app control.
 import time, math, gc, asyncio, os
 import curnt_ota
-VERSION="0.7.9"
+VERSION="0.8.0"
 from presto import Presto
 from pngdec import PNG
 from curnt_presto_api import read, get, settings as fetch_settings, safe_id, artwork as fetch_artwork

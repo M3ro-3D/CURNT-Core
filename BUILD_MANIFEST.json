@@ -1,7 +1,7 @@
 {
-  "version": "0.7.9",
+  "version": "0.8.0",
   "edition": "core",
-  "source_sha256": "a41dd6a8396e1845f38fc1e7a8c306b2b7a000f9152aadb28d18af92adcf9425",
+  "source_sha256": "c406489b61279aa5e0bfb353f99e84f90c14cfe1df458845ea47f264337402dd",
   "exclusions": [
     "audit",
     "curnt/app.py",

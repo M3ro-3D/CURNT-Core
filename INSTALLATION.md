@@ -56,7 +56,7 @@ Install the Bootstrap 2 files from the matching USB package once, even if an old
 
 ### Pimoroni Presto
 
-Register a separate Presto under Devices. Configure its fixed room, music target and enabled apps. For initial installation use the matching Presto ZIP and its INSTALLATION.md, with Wi-Fi and device-specific HTTPS configuration. For later app updates, use the device page's bundled or uploaded package and leave Presto powered on at the main menu. Full-Cover is the default music layout; a saved layout takes precedence. Presto does not require NFC.
+Register a separate Presto under Devices. Configure its fixed room, music target and enabled apps. For initial installation use the matching Presto ZIP and its INSTALLATION.md, with Wi-Fi and device-specific HTTPS configuration. For later app updates, update the Master and leave Presto powered on at the main menu. The device page shows version status. Full-Cover is the default music layout; a saved layout takes precedence. Presto does not require NFC.
 
 ## 4. Optional NFC reader
 

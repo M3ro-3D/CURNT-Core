@@ -287,7 +287,8 @@ class WebPostMixin:
                                                    int(_first(form,"display_brightness_min","10")),
                                                    int(_first(form,"display_brightness_max","100")),
                                                    _first(form,"nfc_reader_enabled","")=="1",
-                                                   sleep_minutes)
+                                                   sleep_minutes,
+                                                   int(_first(form,"presto_idle_seconds","")) if "presto_idle_seconds" in form else None)
                     elif "display_settings" in form and "caselights_settings" not in form:
                         badgeware.configure_display(path, key, int(_first(form, "display_brightness", "")))
                     elif "caselights_settings" in form and "display_settings" not in form:

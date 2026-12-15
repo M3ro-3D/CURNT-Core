@@ -9,14 +9,13 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.7.9
+## What's new in 0.8.0
 
-- Internet radio with Radio Browser and optional native Raumfeld/TuneIn favourites; global station list and compatible Raumfeld or HA media player output. Spotify remains the default.
-- Optional album artwork lookup with two providers, station-logo fallback and bounded retries; room-based Music entities.
-- Presto: faster radio metadata, improved playback confirmation and source-aware live label.
-- Web interface: grouped integrations with status, compact lists, neutral surface hierarchy and smaller action buttons.
+- Initial setup: enable apps before downloading device software; downloads require at least one enabled app.
+- Presto: save display standby, brightness and illumination together.
+- Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.
 
-See [release notes](PATCHNOTES_0.7.9.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.0.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 

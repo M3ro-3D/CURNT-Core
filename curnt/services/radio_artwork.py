@@ -22,7 +22,7 @@ UUID=re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
 ROOT=Path('/run/curnt-spotify/artwork/radio')
 _EASTER_REF='curnt-radio-cover:69ba4713113b93368db75f767518e5e4898b91250d078b6b8a8ec9ceb5e0fe6f'
 _EASTER_FILE=Path(__file__).with_name("last_christmas.jpg")
-UA='CURNT/0.7.9 (https://github.com/M3ro-3D/CURNT-Core)'
+UA='CURNT/0.8.0 (https://github.com/M3ro-3D/CURNT-Core)'
 _LIMIT=1024*1024
 LOG=logging.getLogger(__name__)
 _cache=OrderedDict();_pending=OrderedDict();_failures=OrderedDict();_cond=threading.Condition();_worker=None

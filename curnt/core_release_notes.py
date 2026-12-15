@@ -8,7 +8,8 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.7.9',
+HISTORY = (('0.8.0', '2026-12-15', ('Ersteinrichtung: Apps vor dem Softwaredownload aktivieren; Download ohne aktivierte Apps gesperrt.', 'Presto: Display-Standby, Helligkeit und Beleuchtung gemeinsam speichern.', 'Geräteseiten: kompakter Versionsstatus statt separatem Software-Update-Bereich; OTA-Verfahren unverändert.'), ('Initial setup: enable apps before downloading device software; downloads require at least one enabled app.', 'Presto: save display standby, brightness and illumination together.', 'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')),
+ ('0.7.9',
   '2026-12-15',
   ('Internetradio mit Radio Browser und optionalen nativen Raumfeld-/TuneIn-Favoriten; globale Senderliste und '
    'Audioausgabe über kompatible Raumfeld- oder HA-Mediaplayer. Spotify bleibt Standard.',
@@ -63,21 +64,7 @@ HISTORY = (('0.7.9',
    'Music Remote: optional Raumfeld multiroom recognition and experimental join/leave playback on Tufty and Presto.',
    'Tufty: experimental Wi-Fi application updates after a one-time USB bootstrap; first complete OTA test successful.',
    'Hue Room Ambient with cover colours and more compact configuration; numerous UI, localization and usability '
-   'improvements.')),
- ('0.7.6',
-  '2026-12-05',
-  ('Timer: fester Lautsprecher oder NFC-Lautsprecher mit optionalem Fallback für manuelle Timer und Presets.',
-   'Tiefschlaf: Druckaufträge sperren nur im Print Monitor; nach Aktivität beginnt die vollständige Inaktivitätszeit '
-   'erneut, auch nach kurzen Timern und Gong-Ausgabe.',
-   'Tufty-Apps unterscheiden fehlende Konfiguration von einem nicht erreichbaren Master.',
-   'Englische und deutsche Texte in allen Tufty-Apps korrigiert, einschließlich der Room-Control-Webvorschau und '
-   'dynamischer Statusmeldungen.'),
-  ('Timer: fixed or NFC-priority chime output with an optional fallback for manual timers and presets.',
-   'Deep sleep: print jobs block sleep only in Print Monitor; the full inactivity period restarts after activity, '
-   'including short timers and chime playback.',
-   'Tufty apps distinguish missing configuration from an unreachable master.',
-   'Corrected English and German localization across Tufty apps, including the Room Control web preview and dynamic '
-   'status messages.')))
+   'improvements.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",

@@ -20,4 +20,7 @@ def archive_for_device(path,key):
     item=badgeware.entries(badgeware.load(path)).get(key)
     if not item or badgeware.hardware_type(item)!='presto':
         raise ValueError('Presto nicht gefunden')
+    from curnt.services.tufty_download import enabled_apps
+    if not enabled_apps(badgeware.load(path),key):
+        raise ValueError('Für dieses Presto-Gerät ist noch keine Anwendung aktiviert.')
     return archive()

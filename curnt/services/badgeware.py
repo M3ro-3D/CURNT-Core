@@ -106,7 +106,7 @@ def configure_application(path, key, *, insert=None, remove=None, docks=None):
         atomic_write_json(path, doc, mode=0o600)
 
 
-def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None, deep_sleep_minutes=None):
+def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None, deep_sleep_minutes=None, presto_idle_seconds=None):
     """Validate both controls before saving their single shared form."""
     if (type(brightness) is not int or not 5<=brightness<=100 or type(enabled) is not bool
             or type(led_brightness) is not int or not 0<=led_brightness<=100
@@ -116,9 +116,14 @@ def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=Fa
         raise ValueError('Ungültige Display- oder LED-Einstellung.')
     if deep_sleep_minutes is not None and (type(deep_sleep_minutes) is not int or not 0 <= deep_sleep_minutes <= 1440):
         raise ValueError('Ungültige Tiefschlafzeit.')
+    if presto_idle_seconds is not None and (type(presto_idle_seconds) is not int or presto_idle_seconds not in (0,60,120,180,300,600,900,1800)):
+        raise ValueError('Ungültiger Displaytimer')
     with locked(path) as doc:
-        if key not in entries(doc): raise ValueError('Badgeware-Gerät nicht gefunden.')
+        item = entries(doc).get(key)
+        if item is None: raise ValueError('Badgeware-Gerät nicht gefunden.')
+        if presto_idle_seconds is not None and hardware_type(item) != 'presto': raise ValueError('Presto required')
         target=doc if key=='legacy' else doc['badgeware'][key]
+        if presto_idle_seconds is not None: target['presto_idle_seconds'] = presto_idle_seconds
         if deep_sleep_minutes is not None:
             target['deep_sleep_minutes'] = deep_sleep_minutes
         target.update(display_brightness=brightness,caselights_enabled=enabled,caselights_brightness=led_brightness,

@@ -80,7 +80,7 @@ def playback_status(client,cfg,private_dir=None):
         from curnt.services.music_display_state import radio_entity,room_id
         native=client.get(DIRECT_ENTITY_ID)
         radio=(native.attributes.get('_radio_rooms') or {}).get(cfg['source']) if native else None
-        if radio and radio.get('playing') is True:return radio_entity(room_id(cfg['source']),radio),'ready' 
+        if radio and radio.get('playing') is True:return radio_entity(room_id(cfg['source']),radio),'ready'
     if entity_id!=DIRECT_ENTITY_ID and not client.is_available(): return None,'source_unavailable'
     entity=client.get(entity_id)
     if entity is None: return None,'source_unavailable'

@@ -1,7 +1,23 @@
-# Using CURNT on the Tufty 2350
+# Using CURNT Core
 
 [Integrationsübersicht / Integration reference](INTEGRATIONS.md) · [English](INTEGRATIONS.en.md)
 
+
+## CURNT.REMOTE (browser)
+
+CURNT.REMOTE is the daily control interface for desktop, phone and tablet. It is included in the master and does not require a separate native app or dedicated hardware. To create a profile and sign in, follow [browser setup](INSTALLATION.md#3-set-up-curntremote-browser).
+
+- **Navigation:** select Music, Room, Timer or Print (only enabled apps appear). Use the room selector to switch between allowed rooms. The appearance toggle switches between light and dark.
+- **Music:** the player shows the selected room's playback state. On phones the player appears above the catalogue; on wide displays it sits alongside it. Search and library categories depend on the enabled services and account. Use bookmarks, resume listening and audio drama series with native Spotify where available. The optional sleep timer is in the music player's listening controls, not the ordinary Timer app. Radio discoveries can be searched and saved to Spotify if authorized.
+- **Room:** control the available lights, climate, blinds, switches, scenes and other configured devices. Temperature and humidity are shown when sensors are assigned. Tap only the intended control; ordinary scrolling should not toggle switches.
+- **Timer:** choose a preset or manual duration; start, extend, stop or acknowledge as available. Running timers remain on the master if the browser closes. Other shared timers depend on available permissions and configuration.
+- **Print:** check the state and progress of permitted printers. This browser view is read-only, even if a hardware remote can issue approved direct printer commands.
+- **Feedback:** an activity ring indicates a pending user action; the displayed state is confirmed by the master/provider, not assumed solely from a click. A timeout or error is not proof of success.
+- **Session:** sign out when using a shared device. Optional stay-signed-in and home-screen shortcuts do not provide offline operation.
+
+For a detailed list of Spotify features, setup and limitations, see [SILK feature guide](CURNT_0.8.1_GUIDE.md). Browser NFC pairing and system-level native app features are not included. Native Android remains unreleased.
+
+## Pimoroni Tufty 2350
 
 The five front buttons control all four applications. The diagrams are schematic line drawings, not screenshots. On a sleeping display the first button press may only wake the display. Ordinary long presses take **2 seconds**; available actions depend on the active screen and configured integration.
 
@@ -100,7 +116,7 @@ The package does not overwrite your launcher. Without this optional hook, normal
 
 For native Raumfeld, retain the existing configuration. For other speakers, add the device to Home Assistant first. In CURNT open **Integrations → Audio & music → Audio outputs & speakers** and select **Load HA media players**. This uses the shared output list for radio, ARD Sounds and existing timer audio. Assign the eligible connection to a logical speaker, then select that speaker in Rooms. Existing legacy mappings remain effective until migrated.
 
-Enable Radio Browser or ARD Sounds as required, then select the shared target on the remote. Android and Presto use the room speaker; Tufty retains its existing NFC music-target logic. Select the radio-only music source if Spotify is not used. Supported group actions appear based on the current state and capabilities. A fresh speaker scan may be necessary after an update. See [audio compatibility and known limitations](KNOWN_ISSUES.md#audio-and-multiroom-compatibility-081-release-candidate) before testing new hardware.
+Enable Radio Browser or ARD Sounds as required, then select the shared target on the remote. Web Remote, Android and Presto use the selected room speaker; Tufty retains its existing NFC music-target logic. Select the radio-only music source if Spotify is not used. Supported group actions appear based on the current state and capabilities. A fresh speaker scan may be necessary after an update. See [audio compatibility and known limitations](KNOWN_ISSUES.md#audio-and-multiroom-compatibility-081) before testing new hardware.
 
 ### Optional Music Assistant (experimental)
 

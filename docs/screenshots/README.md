@@ -1,8 +1,10 @@
-# CURNT Core — Web interface screenshots
+# CURNT Core — CURNT FLOW administration screenshots
 
 [Back to the project README](../../README.md)
 
-These screenshots show the English CURNT FLOW web interface in an example installation. Device names, configured rooms and available integrations depend on your setup.
+These earlier screenshots show the English CURNT FLOW administration interface in an example installation. They predate the full SILK redesign and are kept for reference, not as images of the current 0.8.1 layout. Device names, rooms and available integrations depend on your setup.
+
+**CURNT.REMOTE** is a distinct, responsive browser remote, included with 0.8.1. See [browser setup](../../INSTALLATION.md#3-set-up-curntremote-browser) and [browser operation](../../USER_GUIDE.md#curntremote-browser). Screenshots of the current remote will be added when verified against a running 0.8.1 installation.
 
 ## Core overview
 

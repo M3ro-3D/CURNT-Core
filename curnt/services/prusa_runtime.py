@@ -61,12 +61,15 @@ class PrusaSource:
     def add_listener(self, callback): self.listeners.append(callback)
 
     def snapshot(self, ids=None):
-        with self.lock: return {k:v for k,v in self.states.items() if ids is None or k in ids}
+        with self.lock:
+            if ids is None: return dict(self.states)
+            return {k:self.states[k] for k in ids if k in self.states}
 
-    def get(self, eid): return self.snapshot({eid}).get(eid)
+    def get(self, eid):
+        with self.lock: return self.states.get(eid)
 
-    def poll(self):
-        configs = printers(self.path)
+    def poll(self, configs=None):
+        if configs is None:configs = printers(self.path)
         previous = self.snapshot(); new = {}; samples = {}
         # No configured printers: no redundant empty snapshots or file writes.
         # The runtime still probes configuration occasionally so adding a
@@ -96,9 +99,10 @@ class PrusaSource:
         while not self.stop_event.is_set():
             active = False
             try:
-                active = bool(printers(self.path))
+                configs = printers(self.path)
+                active = bool(configs)
                 if active or self.snapshot():
-                    self.poll()
+                    self.poll(configs)
             except Exception:
                 import logging
                 logging.getLogger(__name__).exception('Prusa polling failed')

@@ -10,3 +10,6 @@ qrcode[pil]>=7.4,<9
 cryptography>=38,<47
 
 
+
+# Local service discovery (master only)
+zeroconf>=0.132,<1

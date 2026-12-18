@@ -88,6 +88,7 @@ POLL_MS = 10000
 COMMAND_POLL_MS = (1200, 4000, 7000)
 command_poll_start = None
 command_poll_index = 0
+player_feedback = None  # action, source, prior track, started (monotonic)
 state = {"title": "CURNT Music Remote", "artist": curnt_ui.tr('Warte auf CURNT', 'Waiting for CURNT'), "album": "", "source": "", "playing": False, "duration": None, "position": None, "position_updated_at": None, "sources": [], "library_items": []}
 page = "player"
 index = 0
@@ -299,7 +300,7 @@ def request(path, payload=None):
 def poll():
     global status, last_track, pulse_until, last_state_poll, connected, BRIGHTNESS, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS, end_poll_at, end_poll_track, end_poll_attempt, next_regular_poll_ms
     global page, index, selected_media, menu_message, last_draw, notice, notice_at
-    global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync
+    global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync, player_feedback
     data = request("/api/tufty/music/state")
     if not isinstance(data, dict):
         status = "DEMO" if not SERVER_URL else "CURNT offline"
@@ -329,17 +330,21 @@ def poll():
     # type(None) checking would otherwise silently discard valid progress.
     was_takeover = takeover_available()
     old_group=(state.get("raumfeld_action"),state.get("raumfeld_job"))
-    for field in ("raumfeld_action","raumfeld_job","actual_source"):
+    for field in ("raumfeld_action","raumfeld_job","actual_source","radio_job_action"):
         state[field]=data.get(field)
     if old_group!=(state.get("raumfeld_action"),state.get("raumfeld_job")):
         last_draw=None
         if state.get("raumfeld_job") in ("done","failed") and old_group[1]!=state.get("raumfeld_job"):
-            notice=curnt_ui.tr("Gruppe geändert","Group changed") if state["raumfeld_job"]=="done" else curnt_ui.tr("Gruppenwechsel fehlgeschlagen","Group change failed")
+            if state.get('radio_job_action')=='takeover':
+                notice=curnt_ui.tr('Musik übernommen','Playback transferred') if state['raumfeld_job']=='done' else curnt_ui.tr('Übernahme nicht bestätigt','Transfer not confirmed')
+            else:notice=curnt_ui.tr("Gruppe geändert","Group changed") if state["raumfeld_job"]=="done" else curnt_ui.tr("Gruppenwechsel fehlgeschlagen","Group change failed")
             notice_at=time.ticks_ms()
     scope=data.get('library_scope')
     if scope!=state.get('library_scope'):
         _last_media.clear();state['library_scope']=scope
     state['audio_source'] = data.get('audio_source')
+    state['radio_station_id'] = data.get('radio_station_id')
+    state['radio_can_takeover'] = data.get('radio_can_takeover')
     for field in ('title', 'artist', 'album', 'source'):
         if isinstance(data.get(field), str):
             state[field] = data[field]
@@ -363,14 +368,23 @@ def poll():
         page = 'player'
     state['resume_episode'] = data.get('track_id') if data.get('resume_available') is True and not state['playing'] else None
     state['ha_state'] = data.get('ha_state')
+    state['speaker_start'] = data.get('speaker_start')
     state['track_id'] = data.get('track_id')
+    if player_feedback is not None:
+        action, source, prior, started = player_feedback
+        confirmed = (state.get('source') == source and (
+            data.get('playing') is (action == 'play') if action in ('play','pause')
+            else bool(data.get('track_id') and data.get('track_id') != prior)))
+        if confirmed or state.get('source') != source:
+            player_feedback = None
+            last_draw = None
     old_sample = state.get('position_updated_at')
     for field in ('duration', 'position', 'position_updated_at'):
         value = data.get(field)
         if value is None or (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 8640000000):
             state[field] = value
     # Only the master configures which library lists are exposed.
-    state['media_categories'] = [x for x in ('playlists','podcasts','artists','albums','tracks','radio') if x in data['media_categories']] if isinstance(data.get('media_categories'), list) else []
+    state['media_categories'] = [x for x in ('playlists','podcasts','artists','albums','tracks','radio','football') if x in data['media_categories']] if isinstance(data.get('media_categories'), list) else []
     state['podcast_mode'] = 'latest' if data.get('podcast_mode') == 'latest' else 'episodes'
     if state.get('menu_category', 'playlists') not in ['playlists'] + state['media_categories']:
         state['menu_category'] = 'playlists'
@@ -502,7 +516,7 @@ def update_cover(reference, mode='cover'):
 
 
 def command(action, value=None, **target):
-    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page
+    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page, player_feedback
     if not SERVER_URL:
         status = curnt_ui.tr('Demo: kein Master', 'Demo: no master')
         return
@@ -515,17 +529,31 @@ def command(action, value=None, **target):
         payload['expected_source'] = state.get('source')
         payload['audio_source'] = state.get('audio_source')
     payload.update(target)
-    if action in ("join","leave"):
+    if state.get('audio_source')=='radio' and action in ('takeover','join','leave','select_source'):
+        payload.update(audio_source='radio',radio_station_id=state.get('radio_station_id') or state.get('track_id'),expected_source=state.get('selected_target'))
+    if action in ("join","leave") or (action=='takeover' and state.get('audio_source')=='radio'):
         payload["expected_source"]=state.get("selected_target")
         payload["source"]=state.get("actual_source") or state.get("source")
-        state["raumfeld_job"]="pending";last_draw=None;page="player"
+        state["raumfeld_job"]="pending";state['radio_job_action']=action if state.get('audio_source')=='radio' else None;last_draw=None;page="player"
+        draw()
+        try:display.update(True)
+        except Exception:pass
+    feedback_action = action in ('play','pause','next','previous') and page == 'player' and not home_view()
+    if feedback_action:
+        if player_feedback is not None:
+            return
+        player_feedback = (action,state.get('source'),state.get('track_id'),time.ticks_ms())
+        last_draw = None
         draw()
         try:display.update(True)
         except Exception:pass
     result = request("/api/tufty/music/command", payload)
-    if action in ("join","leave") and not (isinstance(result,dict) and result.get("ok") is True):state["raumfeld_job"]="failed"
+    if (action in ("join","leave") or (action=="takeover" and state.get("audio_source")=="radio")) and not (isinstance(result,dict) and result.get("ok") is True):state["raumfeld_job"]="failed"
     accepted = isinstance(result, dict) and result.get('ok') is True
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
+    if feedback_action and not accepted:
+        player_feedback = None
+        last_draw = None
     status = curnt_ui.tr('Befehl gesendet', 'Command sent') if accepted else (curnt_ui.tr('Befehl fehlgeschlagen', 'Command failed') if rejected else 'Bestätigung fehlt')
     if accepted:
         # Only an acknowledged physical dock transfer owns this transition.
@@ -968,7 +996,7 @@ def foreign_playback():
 
 
 def takeover_available():
-    return not state.get('pending_dock_transfer') and foreign_playback() and state.get('playing') is True and state.get('selected_target') in state.get('sources',[])
+    return (state.get('audio_source')!='radio' or state.get('radio_can_takeover') is True) and not state.get('pending_dock_transfer') and foreign_playback() and state.get('playing') is True and state.get('selected_target') in state.get('sources',[])
 
 
 def home_actions():
@@ -978,6 +1006,7 @@ def home_actions():
     return a
 
 def home_view():
+    if state.get('speaker_start')=='pending':return True
     if state.get('raumfeld_job')=='pending':return True
     if state.get('pending_dock_transfer') or foreign_playback():
         return True
@@ -1062,8 +1091,11 @@ def draw_idle_controls():
 
 
 def draw_home(now):
+    if state.get('speaker_start')=='pending':
+        draw_key_hint(curnt_ui.tr('Lautsprecher startet …','Starting speaker …'),160,102,35,18,slot_width=300)
+        return
     if state.get('raumfeld_job')=='pending':
-        draw_key_hint(curnt_ui.tr('Gruppe wird geändert …','Changing group …'),160,102,35,18,slot_width=300)
+        draw_key_hint(curnt_ui.tr('Musik wird übernommen …','Transferring playback …') if state.get('radio_job_action')=='takeover' else curnt_ui.tr('Gruppe wird geändert …','Changing group …'),160,102,35,18,slot_width=300)
         return
     pending = state.get('pending_dock_transfer')
     if pending:
@@ -1144,6 +1176,15 @@ def draw_cover_metadata(now):
 
 
 
+def player_hourglass(x,y,ink):
+    # Same filled silhouette as Presto, sized to the Tufty 34px disc.
+    pts=((-7,-9),(7,-9),(7,-7),(6,-7),(5,-4),(1,0),
+         (5,4),(6,7),(7,7),(7,9),(-7,9),(-7,7),
+         (-6,7),(-5,4),(-1,0),(-5,-4),(-6,-7),(-7,-7))
+    screen.pen=ink
+    screen.shape(shape.custom([vec2(x+px,y+py) for px,py in pts]))
+
+
 def draw_player_controls(full_background=False):
     """Draw bottom controls after progress, including the part in its refresh strip.
 
@@ -1160,8 +1201,11 @@ def draw_player_controls(full_background=False):
         disc(CONTROL_B_X, 217, 19, BLACK)
     fill(CONTROL_A_X-10, 208, 3, 18, WHITE)
     triangle(CONTROL_A_X-6, 208, 16, 18, True)
+    feedback_action = player_feedback[0] if player_feedback else None
     disc(CONTROL_B_X, 217, 17, WHITE)
-    if state['playing'] and state.get('audio_source')=='radio':
+    if feedback_action in ('play','pause'):
+        player_hourglass(CONTROL_B_X,217,BG)
+    elif state['playing'] and state.get('audio_source')=='radio':
         fill(CONTROL_B_X-7,210,14,14,BG)
     elif state['playing']:
         rounded(CONTROL_B_X-6, 208, 4, 18, 1, BG)
@@ -1170,6 +1214,10 @@ def draw_player_controls(full_background=False):
         triangle(CONTROL_B_X-5, 208, 13, 18, False, BG)
     triangle(CONTROL_C_X-10, 208, 16, 18)
     fill(CONTROL_C_X+7, 208, 3, 18, WHITE)
+    if feedback_action == 'previous':
+        fill(CONTROL_A_X-9,232,18,2,GREEN)
+    elif feedback_action == 'next':
+        fill(CONTROL_C_X-9,232,18,2,GREEN)
 
 
 def draw():
@@ -1224,7 +1272,7 @@ def draw():
     else:
         items = room_choices if page in ('sources', 'transfer') else state.get('episodes', []) if page == 'episodes' else state['library_items']
         category = state.get('menu_category', 'playlists')
-        label(curnt_ui.tr('Raum wechseln', 'Switch room') if page == 'transfer' else curnt_ui.tr('Raum auswählen', 'Choose room') if page == 'sources' else curnt_ui.tr('Podcastfolgen', 'Episodes') if page == 'episodes' else media_label(category), 10, 27, 246, 24, 17)
+        label(curnt_ui.tr('Player wechseln', 'Switch player') if page == 'transfer' and state.get('audio_source')=='music_assistant' else curnt_ui.tr('Raum wechseln', 'Switch room') if page == 'transfer' else curnt_ui.tr('Raum auswählen', 'Choose room') if page == 'sources' else curnt_ui.tr('Podcastfolgen', 'Episodes') if page == 'episodes' else media_label(category), 10, 27, 246, 24, 17)
         if items:
             label('%d/%d' % (index+1, len(items)), 258, 30, 52, 20, 13, MUTED)
         if menu_message:
@@ -1274,7 +1322,7 @@ def _full_cover_key(now):
             connected, state.get('ha_state'), state.get('resume_episode'),
             state.get('playing'), state.get('title'), state.get('artist'),
             state.get('album'), state.get('source'), state.get('duration'),
-            state.get('shuffle'), state.get('repeat'),
+            state.get('shuffle'), state.get('repeat'), player_feedback,
             notice if show_notice else None, status if not connected else None,
             battery_state(now))
 
@@ -1363,7 +1411,7 @@ def draw_menu_footer(room_selection, cycle, transfer=False):
 
 
 def media_label(category):
-    return {'playlists':'Playlists', 'podcasts':'Podcasts', 'artists':curnt_ui.tr('Künstler', 'Artists'), 'albums':curnt_ui.tr('Alben', 'Albums'), 'tracks':curnt_ui.tr('Lieblingssongs', 'Liked songs'), 'radio':curnt_ui.tr('Radiosender','Radio stations')}.get(category, 'Playlists')
+    return {'playlists':'Playlists', 'podcasts':'Podcasts', 'artists':curnt_ui.tr('Künstler', 'Artists'), 'albums':curnt_ui.tr('Alben', 'Albums'), 'tracks':curnt_ui.tr('Lieblingssongs', 'Liked songs'), 'radio':curnt_ui.tr('Radiosender','Radio stations'),'football':curnt_ui.tr('Fußball live','Live football')}.get(category, 'Playlists')
 
 
 def media_error_label(result, title):
@@ -1407,7 +1455,7 @@ def load_media(category, show=None):
     key=(category,show)
     previous=_last_media.get(key)
     rows=[x for x in items if isinstance(x, dict) and x.get('id')] if isinstance(items, list) else None
-    if rows is None or (not rows and previous and previous[0] and not previous[1]):
+    if category!='football' and (rows is None or (not rows and previous and previous[0] and not previous[1])):
         if previous and time.ticks_diff(time.ticks_ms(),previous[2])<900000:
             rows=previous[0];_last_media[key]=(rows,True,previous[2])
     elif rows is not None:
@@ -1445,7 +1493,7 @@ def load_rooms(mode):
         display.update(True)
     except (NameError, AttributeError, TypeError):
         pass
-    result = request('/api/tufty/music/sources' + ('?category=radio&station='+str((selected_media or {}).get('id','')).replace(':','%3A').replace('/','%2F') if mode=='sources' and state.get('menu_category')=='radio' else ''))
+    result = request('/api/tufty/music/sources' + ('?category='+state.get('menu_category')+'&station='+str((selected_media or {}).get('id','')).replace(':','%3A').replace('/','%2F') if mode=='sources' and state.get('menu_category') in ('radio','football') else ('?category=radio' if mode=='transfer' and state.get('audio_source')=='radio' else '')))
     rooms = result.get('sources') if isinstance(result, dict) else None
     room_choices = [room for room in rooms if isinstance(room, str) and room] if isinstance(rooms, list) else []
     menu_message = '' if isinstance(rooms, list) else curnt_ui.tr('Räume nicht verfügbar', 'Rooms unavailable')
@@ -1550,6 +1598,8 @@ def handle_button(key):
                 menu_message = curnt_ui.tr('Wechsel nicht bestätigt', 'Switch not confirmed') if notice == 'Bestätigung fehlt' else curnt_ui.tr('Wechsel fehlgeschlagen', 'Switch failed')
         elif page != 'sources':
             selected_media = items[index]
+            if state.get('menu_category')=='football' and selected_media.get('available') is not True:
+                load_media('football');menu_message=curnt_ui.tr('Reportage noch nicht live','Report not live yet');return
             if selected_media.get('media_type') == 'show' and state.get('podcast_mode') != 'latest':
                 state['show_index'] = index
                 load_media('podcasts', selected_media['id'])
@@ -1810,7 +1860,7 @@ def sync_retained_music(now, ready):
 
 def update(startup=False):
     global startup_problem, startup_attempts
-    global last_action, last_poll, screen_off, page, index, command_poll_start, command_poll_index, dock_uid, dock_room, menu_message, last_playing_at, end_poll_attempt, last_light_level, last_draw
+    global last_action, last_poll, screen_off, page, index, command_poll_start, command_poll_index, dock_uid, dock_room, menu_message, last_playing_at, end_poll_attempt, last_light_level, last_draw, player_feedback, notice, notice_at
     global link_was_ready, startup_problem, startup_attempts, connected
     global nfc_pending_uid, nfc_active_uid, nfc_sync_only, player_started, player_key, input_blocked
     if screen_off or sync_retained_music(time.ticks_ms(),connected and not screen_off):
@@ -1865,6 +1915,11 @@ def update(startup=False):
             command_poll_index += 1
             if command_poll_index >= len(COMMAND_POLL_MS):
                 command_poll_start = None
+    if player_feedback is not None and time.ticks_diff(time.ticks_ms(),player_feedback[3]) >= 25000:
+        player_feedback = None
+        notice = curnt_ui.tr('Befehl nicht bestätigt','Command not confirmed')
+        notice_at = time.ticks_ms()
+        last_draw = None
     # NFC reporting must not depend on Spotify state being connected: even an
     # unknown tag is recorded globally by the master before any dock action.
     poll_nfc(now, link_ready)

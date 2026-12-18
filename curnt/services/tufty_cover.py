@@ -25,10 +25,11 @@ _GRANTS = OrderedDict()
 _PATCHES = OrderedDict()
 
 def _scope(config):
-    return (hashlib.sha256(str(config.get('token','')).encode()).digest(), config.get('provider','home_assistant'), config.get('entity_id'), config.get('presto_music_target'))
+    from curnt.services.spotify_profiles import scope
+    return (hashlib.sha256(str(config.get('token','')).encode()).digest(), scope(config), config.get('presto_music_target'))
 
 def remember_cover(config, reference, music=None):
-    if config.get('hardware')!='presto': return
+    if config.get('hardware') not in ('presto','android'): return
     raw = getattr(music,'sample_cover_source',None) if music is not None else None
     if not isinstance(reference,str) or not reference: raw=None
     # Only a successfully read state can authorize a cover; scope includes
@@ -146,7 +147,7 @@ def configured_sizes(path):
     for key,item in badgeware.entries(doc).items():
         if item.get('application')!='curnt_music' or item.get('provider')!='spotify_direct': continue
         mode=badgeware.display_mode(doc,key)
-        if badgeware.hardware_type(item)=='presto':
+        if badgeware.hardware_type(item) in ('presto','android'):
             if mode!='text' or item.get('caselights_enabled') is True:
                 sizes.add({'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto'))
         elif mode!='text': sizes.add('full' if mode=='full_cover' else 'small')
@@ -285,12 +286,13 @@ def binary_artwork(data):
 
 def handle_cover(handler, private, size="small", binary=False):
     from curnt.services.tufty_music_api import authenticated_config, settings, get_state
-    config = authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''))
+    from curnt.services.tufty_music_api import _android_uid
+    config = authenticated_config(handler.headers.get('Authorization'), settings(), handler.headers.get('X-CURNT-Room',''), _android_uid(handler))
     if config is None:
         handler.send_json({'error':'unauthorized'}, 401)
         return
     try:
-        if binary and config.get('hardware')!='presto':
+        if binary and config.get('hardware') not in ('presto','android'):
             return handler.send_json({'error':'invalid_device'},403)
         cached=remembered_cover(config) if binary else None
         if cached is None:

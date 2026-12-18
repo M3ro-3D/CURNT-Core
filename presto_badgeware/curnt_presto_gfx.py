@@ -71,8 +71,7 @@ def contains(rect,x,y):
 
 
 def control_text_y(y,size):
-    # rc24 photo: rendered labels were still ~8 logical pixels too high at
-    # 24px. Use one shared optical correction; verify on physical firmware.
+    # Shared control baseline compensation; preserve non-control text layout.
     return y+round(size*.55)
 
 

@@ -107,13 +107,13 @@ def source_names(a):
 
 def room_section(private,csrf,language='de',*,ha_states=(),device='',collapse=False):
     t=lambda de,en: esc(en if language=='en' else de)
-    hidden=fields(csrf,'integrations')
-    out=['<div id="hue-room-ambient"><h3>Spotify · Room Ambient · Philips Hue</h3>']
+    hidden=fields(csrf,'rooms')
+    out=['<div id="hue-room-ambient"><h3>'+t('Ambient-Beleuchtung · Philips Hue','Ambient lighting · Philips Hue')+'</h3>']
     try: doc=hue.load(private)
     except (OSError,ValueError): return ''.join(out)+'<p class="hint">'+t('Hue-Konfiguration ungültig.','Invalid Hue configuration.')+'</p></div>'
     if not doc['connection']:
         return ''.join(out)+'<p class="hint">'+t('Albumcover-Farben im Raum. Zuerst ','Album artwork colours in the room. First ')+f'<a href="/?page=integrations#hue-system">{t("Philips Hue koppeln","pair Philips Hue")}</a>.</p></div>'
-    out.append('<p class="hint">'+t('Coverfarben pro Raum, unabhängig von Displays und Tufty.','Artwork colours per room, independently of displays and Tufty.')+' · <a href="/?page=integrations#hue-system">'+t('Bridge verwalten','Manage bridge')+'</a></p>')
+    out.append('<p class="hint">'+t('Coverfarben für die Räume und Zonen der Hue-Bridge, unabhängig von Displays und Fernbedienungen.','Artwork colours for Hue bridge rooms and zones, independently of displays and remotes.')+' · <a href="/?page=integrations#hue-system">'+t('Bridge verwalten','Manage bridge')+'</a></p>')
     try:
         info=json.loads((runtime_dir(private)/'hue_ambient_status.json').read_text())
         statuses=info['rooms'] if info.get('bridge_id')==doc['connection']['id'] else {}
@@ -209,7 +209,7 @@ def handle(handler,private,form):
         hue.configure(private,first('hue_room'),enabled=enabled,entity=entity,source=source,lights=form.get('hue_light',[]),brightness=int(first('hue_brightness')),speed=int(first('hue_speed')),only_on=first('hue_only_on')=='1',restore=first('hue_restore')=='1')
         message='Room Ambient gespeichert.'
     else: raise ValueError('Unknown Hue action')
-    handler.action_redirect(message,page="integrations")
+    handler.action_redirect(message,page="rooms" if path in {'/system/hue/room','/music/hue/room'} else "integrations")
 
 
 def module_section(private,device,module,csrf,language='de',*,config=None):

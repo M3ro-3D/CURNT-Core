@@ -24,6 +24,7 @@ _LOCK = threading.RLock()
 _WRITE = threading.Lock()
 _SERVERS = {}
 _RENDERERS = {}
+_RENDERER_MEMBERS = {}
 _FAVS = {}
 _STATES = {}
 _BUSY = set()
@@ -55,15 +56,42 @@ def artwork_enabled(path):
     try:return json.loads(path_for(path).read_text()).get('radio_album_art') is True
     except (OSError,ValueError,AttributeError):return False
 
+def _room_name(row):
+    name=row['name']
+    return name[8:] if name.startswith('Speaker ') else name
+
+
 def known_rooms(path):
-    names = {s['name'][8:] if s['name'].startswith('Speaker ') else s['name']
-             for s in audio.cached_speakers(path)}
-    return sorted(n for n in names if n and ',' not in n)
+    # Native room aliases, not HA/DLNA device names. Ambiguous physical
+    # endpoints are not selectable; the live zone lookup still validates writes.
+    rows=audio.cached_speakers(path);rooms={}
+    for r in rows:
+        name=_room_name(r)
+        if name and ',' not in name:rooms.setdefault(name,[]).append(r)
+    result=[]
+    for name,matches in rooms.items():
+        physical={r['location'] for r in matches if r['name'].startswith('Speaker ')}
+        if len(physical)==1 or not physical and len({r['location'] for r in matches})==1:result.append(name)
+    return sorted(result)
+
+
+def native_room_for_endpoint(path,location):
+    if not location:return ''
+    rows=audio.cached_speakers(path)
+    matches=[r for r in rows if r['location']==location]
+    if len(matches)!=1:return ''
+    name=_room_name(matches[0])
+    if name not in known_rooms(path):return ''
+    from curnt.services.silk_discovery import read
+    snapshot=read(path);remembered=(snapshot.get('audio_identity') or {}).get(location,'')
+    actual={d.get('id','').casefold() for d in snapshot.get('devices',[]) if d.get('url')==location and d.get('kind')=='raumfeld'}-{''}
+    if len(actual)>1 or remembered and actual and actual!={remembered.casefold()}:return ''
+    return name
 
 
 def all_rooms(path):
-    from curnt.services import radio_browser
-    return sorted(set(known_rooms(path) if enabled(path) else []) | set(radio_browser.targets(path)))
+    from curnt.services import radio_browser, ard_sounds
+    return sorted(set(known_rooms(path) if enabled(path) else []) | set(radio_browser.targets(path)) | set(ard_sounds.targets(path)))
 
 
 def available(path, target):
@@ -71,8 +99,8 @@ def available(path, target):
 
 
 def native_available(path,target):
-    from curnt.services import radio_browser
-    return available(path,target) or target in radio_browser.native_rooms(path)
+    from curnt.services import radio_browser, ard_sounds
+    return available(path,target) or target in radio_browser.native_rooms(path) or target in ard_sounds.native_rooms(path)
 
 
 def xml(raw):
@@ -179,10 +207,19 @@ def renderer_for(path,target,fresh=False):
         if not found:raise RuntimeError('Raumfeld discovery unavailable')
         hosts={urlsplit(s['location']).hostname for s in audio.cached_speakers(path)}
         stamp=time.monotonic()
+        rooms=known_rooms(path)
         with _LOCK:
-            for room in known_rooms(path):
-                matches={s['location'] for s in found if s['name']==room and urlsplit(s['location']).hostname in hosts}
-                _RENDERERS[(str(path),room)]=(stamp,next(iter(matches)) if len(matches)==1 else None)
+            for room in rooms:
+                # Logical multi-room renderers advertise their member names.
+                # Never map physical "Speaker ..." endpoints or ambiguous names.
+                groups={s['location']:tuple(part.strip() for part in s['name'].split(','))
+                        for s in found if urlsplit(s['location']).hostname in hosts
+                        and room in tuple(part.strip() for part in s['name'].split(','))
+                        and all(part.strip() in rooms for part in s['name'].split(','))
+                        and len(set(part.strip() for part in s['name'].split(',')))==len(s['name'].split(','))}
+                loc=next(iter(groups)) if len(groups)==1 else None
+                _RENDERERS[(str(path),room)]=(stamp,loc)
+                _RENDERER_MEMBERS[(str(path),room)]=groups[loc] if loc else ()
             _LAST_SCAN[str(path)]=stamp
             return _RENDERERS.get(key,(stamp,None))[1]
 
@@ -229,6 +266,20 @@ def _native_stream_state(path, location, target, call, media):
     except ValueError:item=None
     sid=item.get('id','') if item is not None else ''
     uri=media.get('CurrentURI') or ''
+    from curnt.services import ard_sounds as ard
+    if ard.valid_id(sid):
+        if not ard.safe_url(uri):return None
+        row=ard.row_for(path,sid)
+        if row and row['url']!=uri:return None
+        title=(row or {}).get('name') or (item.findtext('{*}description') or '').strip()[:180] or 'Sportschau'
+        status=call('GetTransportInfo').get('CurrentTransportState')
+        states={'PLAYING':'playing','STOPPED':'paused','PAUSED_PLAYBACK':'paused','TRANSITIONING':'buffering'}
+        if status not in states:return None
+        try:volume=_volume(location)
+        except (OSError,ValueError,RuntimeError,KeyError):volume=None
+        state=rb.project_station(target,{'state':states[status],'attributes':{'volume_level':volume/100 if volume is not None else None,'supported_features':4}}, {'id':sid,'name':title,'logo':''},artwork=False)
+        if state:state.update(radio_backend='ard_sounds_native',album='ARD Sounds',artist=(row or {}).get('league','Sportschau'))
+        return state
     if rb.valid_id(sid) and urlsplit(uri).scheme in ('http','https'):
         row=rb.observed_station(path,sid)
         if not row:
@@ -271,7 +322,8 @@ def read_state(location,target,path=None):
     if path is not None:
         from curnt.services import radio_browser as rb
         oid=item.get('id','')
-        if rb.valid_id(oid):return None
+        from curnt.services import ard_sounds
+        if rb.valid_id(oid) or ard_sounds.valid_id(oid):return None
         # Observe explicit TuneIn identities even if starting TuneIn is disabled.
         if not enabled(path) and not (FAV_ID.fullmatch(oid) or STATION.fullmatch(oid) or item.findtext('{*}section')=='RadioTime'):return None
     status=call('GetTransportInfo').get('CurrentTransportState')
@@ -304,6 +356,10 @@ def _refresh(path,target,key,generation):
                 loc=renderer_for(path,target,True)
                 if loc:state=read_state(loc,target,path)
                 else:return
+        if state:
+            with _LOCK: members=_RENDERER_MEMBERS.get(key,())
+            if len(members)>1:
+                state={**state,'radio_members':list(members),'actual_source':','.join(members)}
         success=True
     except (OSError,ValueError,RuntimeError,ET.ParseError,KeyError):pass
     finally:
@@ -317,6 +373,25 @@ def snapshot_path(path):
     return runtime_dir(path) / 'raumfeld_radio_state.json'
 
 
+def _request_path(path):return snapshot_path(path).with_name('raumfeld_radio_refresh.json')
+
+
+def refresh_requests(path):
+    try:
+        raw=json.loads(_request_path(path).read_text());now=time.monotonic()
+        return {k:v for k,v in raw.items() if isinstance(k,str) and type(v) in (float,int) and 0<=now-v<15}
+    except (OSError,ValueError,TypeError,AttributeError):return {}
+
+
+def request_refresh(path,target):
+    from curnt.atomic_io import atomic_write_json
+    try:
+        with _LOCK:
+            requests=refresh_requests(path);requests[target]=time.monotonic()
+            atomic_write_json(_request_path(path),requests,mode=0o600)
+    except OSError:LOG.warning('Could not notify native radio poller')
+
+
 def shared_samples(path):
     try:
         data=json.loads(snapshot_path(path).read_text())
@@ -327,15 +402,20 @@ def shared_samples(path):
     except (OSError,ValueError,TypeError):return {}
 
 
+def states(path):
+    """One read of the shared snapshot for all configured rooms."""
+    hits=shared_samples(path)
+    now=time.monotonic()
+    rooms=all_rooms(path)
+    with _LOCK:
+        for room in rooms:
+            local=_STATES.get((str(path),room))
+            if local and (room not in hits or local[0]>hits[room][0]):hits[room]=local
+    return {room:hits[room][1] for room in rooms if room in hits and 0<=now-hits[room][0]<20}
+
+
 def state(path,target):
-    # The running Master is the sole periodic reader; web requests reuse its
-    # runtime snapshot. A freshly acknowledged write may have a newer sample.
-    if target not in all_rooms(path):return None
-    key=(str(path),target)
-    hit=shared_samples(path).get(target)
-    with _LOCK:local=_STATES.get(key)
-    if local and (hit is None or local[0]>hit[0]):hit=local
-    return hit[1] if hit and 0<=time.monotonic()-hit[0]<20 else None
+    return states(path).get(target)
 
 
 def sampled(path,target):
@@ -351,7 +431,7 @@ class RadioStateSource:
     def __init__(self,path,ha=None):
         self.ha=ha
         self.path=Path(path);self._stop=threading.Event();self._thread=None
-        self._states={};self._listeners=[];self._lock=threading.Lock()
+        self._states={};self._listeners=[];self._lock=threading.Lock();self._topology_stamp=None;self._published_samples=None;self._handled_requests={}
 
     def get(self):
         with self._lock:return self._states.copy()
@@ -365,34 +445,58 @@ class RadioStateSource:
     def poll_once(self):
         from curnt.atomic_io import atomic_write_json
         from curnt.services import radio_browser
-        rooms=known_rooms(self.path) if enabled(self.path) or radio_browser.enabled(self.path) else []
-        samples={}
+        stamp=topology_stamp(self.path)
+        if stamp!=self._topology_stamp:
+            self._topology_stamp=stamp
+            _reset_topology(self.path)
+        from curnt.services import ard_sounds
+        ard_sounds.refresh_if_due(self.path)
+        rooms=known_rooms(self.path) if enabled(self.path) or radio_browser.enabled(self.path) or ard_sounds.enabled(self.path) else []
+        samples={};requests=refresh_requests(self.path);now=time.monotonic()
         for room in rooms:
             key=(str(self.path),room)
             with _LOCK:
-                hit=_STATES.get(key)
-                if (not hit or time.monotonic()-hit[0]>=5) and key not in _BUSY:
+                hit=_STATES.get(key);requested=requests.get(room);handled=self._handled_requests.get(room)
+                urgent=requested is not None and (handled is None or handled[0]!=requested or handled[1]==1 and now-handled[2]>=2)
+                if urgent and (handled is None or handled[0]!=requested):
+                    # Reject any still-running pre-command refresh. Do not start a parallel worker.
+                    _GENERATION[key]=_GENERATION.get(key,0)+1
+                    self._handled_requests[room]=(requested,0,now)
+                if requested is not None and self._handled_requests.get(room,(None,))[0]==requested and self._handled_requests[room][1]==0:urgent=True
+                if (urgent or not hit or now-hit[0]>=5) and key not in _BUSY:
+                    if urgent:
+                        count=self._handled_requests[room][1];self._handled_requests[room]=(requested,count+1,now)
                     _BUSY.add(key);threading.Thread(target=_refresh,args=(self.path,room,key,_GENERATION.get(key,0)),daemon=True).start()
-                if hit and 0<=time.monotonic()-hit[0]<20:samples[room]=hit
+                if hit and 0<=now-hit[0]<20:samples[room]=hit
+        self._handled_requests={k:v for k,v in self._handled_requests.items() if k in requests}
         from curnt.services import radio_browser
         # HA is already subscribed by the Master; no new periodic HA reads.
         for room,hit in radio_browser.samples(self.path,self.ha).items():
-            if (samples.get(room,(None,None))[1] or {}).get("radio_backend")=="radio_browser_native":continue
+            if (samples.get(room,(None,None))[1] or {}).get("radio_backend")in ("radio_browser_native","ard_sounds_native"):continue
             if room not in samples or (hit[1] is not None and (hit[1].get("playing") or not (samples[room][1] or {}).get("playing"))):samples[room]=hit
+        from curnt.services import dlna_radio
+        for room,hit in dlna_radio.samples(self.path).items():
+            if room not in samples:samples[room]=hit
         from curnt.services.radio_artwork import request, split, easter_cover, clear_pending, search_parts, set_active
         external_art=bool((rooms or radio_browser.configured(self.path)) and artwork_enabled(self.path))
         if external_art:
             set_active(value.get('artist','') for _,value in samples.values()
-                       if value and value.get('playing') and search_parts(value.get('artist',''),value.get('title')))
+                       if value and value.get('playing') and value.get('radio_backend') not in ('ard_sounds_native','ard_sounds_ha','ard_sounds_dlna') and search_parts(value.get('artist',''),value.get('title')))
         else:clear_pending()
         for room,(stamp,value) in list(samples.items()):
-            if value and value.get('playing'):
+            if value and value.get('playing') and value.get('radio_backend') not in ('ard_sounds_native','ard_sounds_ha','ard_sounds_dlna'):
                 text=value.get('artist',''); pair=split(text)
                 ref=easter_cover(*pair) if pair else None
                 if not ref and external_art and search_parts(text,value.get('title')):ref=request(text)
                 if ref:samples[room]=(stamp,{**value,'cover_reference':ref})
         try:
-            path=snapshot_path(self.path);atomic_write_json(path,samples,mode=0o600)
+            # Readers check the individual sample timestamp, not file mtime.
+            # Retain exact timestamps, but do not republish an identical snapshot.
+            path=snapshot_path(self.path)
+            if samples!=self._published_samples or not path.exists():
+                from copy import deepcopy
+                atomic_write_json(path,samples,mode=0o600)
+                self._published_samples=deepcopy(samples)
         except OSError:LOG.debug('Radio runtime snapshot unavailable',exc_info=True)
         states={room:hit[1] for room,hit in samples.items() if hit[1] is not None}
         with self._lock:old=self._states;self._states=states
@@ -400,11 +504,12 @@ class RadioStateSource:
             for listener in tuple(self._listeners):
                 try:listener(old,states)
                 except Exception:LOG.exception('Radio state listener failed')
-        return 2 if rooms or radio_browser.configured(self.path) else 15
+        return 2 if rooms or radio_browser.configured(self.path) or ard_sounds.targets(self.path) else 15
 
     def start(self):
         if self._thread and self._thread.is_alive():return
         self._stop.clear()
+        self._published_samples=None
         try:snapshot_path(self.path).unlink(missing_ok=True)
         except OSError:pass
         def run():
@@ -433,6 +538,8 @@ def _remember(path,target,loc):
     except (OSError,ValueError,RuntimeError):return
     key=(str(path),target)
     with _LOCK:
+        members=_RENDERER_MEMBERS.get(key,())
+        if result and len(members)>1:result={**result,'radio_members':list(members),'actual_source':','.join(members)}
         _GENERATION[key]=_GENERATION.get(key,0)+1;_STATES[key]=(time.monotonic(),result)
 
 
@@ -472,6 +579,7 @@ def _start(path,target,oid):
     call('SetAVTransportURI',(('CurrentURI',uri),('CurrentURIMetaData',metadata)))
     call('Play',(('Speed',1),))
     _remember(path,target,loc)
+    request_refresh(path,target)
     return {'accepted':True,'confirmed':False}
 
 
@@ -484,6 +592,22 @@ def _start_stream(path,target,sid):
     from curnt.services import radio_browser as rb
     row=next((x for x in rb.rows(path) if x.get('id')==sid),None)
     if not row or target not in rb.native_rooms(path):raise ValueError('Radio station or room not configured')
+    return _start_direct(path,target,row)
+
+
+def _start_ard(path,target,sid):
+    from curnt.services import ard_sounds as ard
+    if target not in ard.native_rooms(path):raise ValueError('ARD Sounds output unavailable')
+    return _start_direct(path,target,ard.row_for(path,sid,play=True))
+
+
+def play_ard(path,target,sid):
+    with _WRITE:return _start_ard(path,target,sid)
+
+
+def _start_direct(path,target,row):
+    from curnt.services import radio_browser as rb
+    sid=row['id']
     rb._public(row['url'])
     # Standard UPnP radio DIDL, no TuneIn object or service required.
     didl=ET.Element('DIDL-Lite',{'xmlns':'urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/','xmlns:dc':'http://purl.org/dc/elements/1.1/','xmlns:upnp':'urn:schemas-upnp-org:metadata-1-0/upnp/'})
@@ -500,6 +624,7 @@ def _start_stream(path,target,sid):
     # The master poller confirms actual playback; no synchronous SOAP readback
     # in the HTTP command path (the write may already have succeeded).
     invalidate(path,target)
+    request_refresh(path,target)
     return {'accepted':True,'confirmed':False}
 
 
@@ -517,9 +642,14 @@ def command(path,target,action,value=None):
         call=_transport(loc)
         if action=='toggle':action='pause' if current['playing'] else 'play'
         if action=='pause':call('Stop')
-        elif action=='play':call('Play',(('Speed',1),))
+        elif action=='play':
+            if current.get('radio_backend')=='ard_sounds_native':
+                from curnt.services import ard_sounds as ard
+                ard.row_for(path,current['radio_station_id'],play=True)
+            call('Play',(('Speed',1),))
         elif action=='volume':_volume(loc,value)
         elif action in ('previous','next'):
+            if current.get('radio_backend')=='ard_sounds_native':raise ValueError('Choose a live report from the football list')
             if current.get('radio_backend')=='radio_browser_native':
                 from curnt.services import radio_browser as rb
                 ids=[r['id'] for r in rb.rows(path)]
@@ -536,4 +666,31 @@ def command(path,target,action,value=None):
             return _start(path,target,rows[(matches[0]+(1 if action=='next' else -1))%len(rows)]['id'])
         else:raise ValueError('Command not supported for radio')
         _remember(path,target,loc)
+        request_refresh(path,target)
         return {'accepted':True,'confirmed':False}
+
+
+def _topology_marker(path):
+    return snapshot_path(path).with_name('raumfeld_radio_topology.json')
+
+
+def topology_stamp(path):
+    try:return _topology_marker(path).stat().st_mtime_ns
+    except OSError:return None
+
+
+def topology_changed(path):
+    _reset_topology(path)
+    from curnt.atomic_io import atomic_write_json
+    try:atomic_write_json(_topology_marker(path),{'changed':time.monotonic()},mode=0o600)
+    except OSError:LOG.warning('Could not notify radio poller of topology change')
+
+
+def _reset_topology(path):
+    with _LOCK:
+        _LAST_SCAN.pop(str(path),None)
+        for room in known_rooms(path):
+            key=(str(path),room)
+            _RENDERERS.pop(key,None);_RENDERER_MEMBERS.pop(key,None)
+            _GENERATION[key]=_GENERATION.get(key,0)+1
+            _STATES.pop(key,None)

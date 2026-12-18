@@ -51,7 +51,7 @@ def event_changes_module(
     entities = dict(config.get("entities", {}))
     modules = dict(config.get("modules", {}))
     transition = transition or StateTransition.from_after(old, new, after)
-    from curnt.services.music_display_state import project
+    from curnt.services.music_display_state import display_project as project
     before = project(config,transition.before)
     after = project(config,transition.after)
 

@@ -20,8 +20,8 @@ ROOT_FILES = {
     "cluster.json",
     "node.json",
     "ha_light_state.json",
-    "tufty_music.json", "radio_browser.json",
-    "spotify_direct_tokens.json",
+    "agenda.json", "tufty_music.json", "radio_browser.json", "ard_sounds.json", "music_assistant.json", "ha_audio_group_domains.json", "dlna_audio_outputs.json",
+    "spotify_direct_tokens.json", "spotify_bookmarks.json", "spotify_radio_finds.json", "spotify_series.json", "spotify_series_settings.json",
     "hue_ambient.json",
     "tufty_raumfeld_speakers.json",
     "tufty_ha_audio_speakers.json",
@@ -32,9 +32,16 @@ ROOT_FILES = {
 DIRECTORIES = {"modules", "displays", "archived_displays", "timer_sounds"}
 # Core never needs display artwork, hardware states, MeshCore or module directories.
 CORE_ROOT_FILES = {"config.toml", "web_auth.toml", "cluster.json", "node.json",
-                   "tufty_music.json", "radio_browser.json", "spotify_direct_tokens.json", "hue_ambient.json", "tufty_raumfeld_speakers.json",
+                   "agenda.json", "tufty_music.json", "radio_browser.json", "ard_sounds.json", "music_assistant.json", "ha_audio_group_domains.json", "dlna_audio_outputs.json", "spotify_direct_tokens.json", "spotify_bookmarks.json", "spotify_radio_finds.json", "spotify_series.json", "spotify_series_settings.json", "hue_ambient.json", "tufty_raumfeld_speakers.json",
                    "tufty_ha_audio_speakers.json"}
 CORE_DIRECTORIES = {"timer_sounds"}
+# Explicit second account files only, not runtime caches or token locks.
+SPOTIFY_SLOT_FILES = {
+    "spotify-accounts/second/spotify_direct_tokens.json",
+    "spotify-accounts/second/spotify_bookmarks.json",
+    "spotify-accounts/second/spotify_radio_finds.json",
+    "spotify-accounts/second/spotify_series.json", "spotify-accounts/second/spotify_series_settings.json",
+}
 
 
 class BackupError(ValueError):
@@ -48,7 +55,7 @@ def _safe_member(name: str) -> bool:
         and not path.is_absolute()
         and ".." not in path.parts
         and "\\" not in name
-        and (name == TLS_IDENTITY or path.parts[0] in ROOT_FILES or path.parts[0] in DIRECTORIES or path.parts[0] == "backup.json")
+        and (name == TLS_IDENTITY or name in SPOTIFY_SLOT_FILES or path.parts[0] in ROOT_FILES or path.parts[0] in DIRECTORIES or path.parts[0] == "backup.json")
     )
 
 
@@ -64,7 +71,7 @@ def create_backup(private_dir: Path, version: str) -> bytes:
     }
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("backup.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        for name in sorted(CORE_ROOT_FILES if is_core() else ROOT_FILES):
+        for name in sorted((CORE_ROOT_FILES if is_core() else ROOT_FILES) | SPOTIFY_SLOT_FILES):
             path = private_dir / name
             if path.is_file():
                 archive.write(path, name)
@@ -168,12 +175,13 @@ def restore_backup(payload: bytes, private_dir: Path, *, replace_local_identity:
         # installs may still restore a complete master backup.
         initialized_identity = (private_dir / "node.json").is_file() or (private_dir / "cluster.json").is_file()
         protected_identity = {"node.json", "cluster.json"} if initialized_identity and not replace_local_identity else set()
-        for name in (CORE_ROOT_FILES if is_core() else ROOT_FILES):
+        for name in ((CORE_ROOT_FILES if is_core() else ROOT_FILES) | SPOTIFY_SLOT_FILES):
             if name in protected_identity:
                 continue
             staged = staging / name
             target = private_dir / name
             if staged.is_file():
+                target.parent.mkdir(parents=True,exist_ok=True)
                 os.replace(staged, target)
                 os.chmod(target, 0o600)
 

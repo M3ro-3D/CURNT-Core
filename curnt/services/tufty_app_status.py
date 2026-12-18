@@ -12,9 +12,15 @@ def check(path, header, app):
     cfg = doc if key == 'legacy' else item
     if app == 'music':
         if item.get('application','curnt_music') != 'curnt_music': return True
+        if cfg.get('provider')=='alexa':
+            from curnt.services import alexa
+            return not alexa.enabled(path.parent)
+        if cfg.get('provider')=='music_assistant':
+            from curnt.services import music_assistant as ma
+            return not ma.enabled(path.parent)
         if cfg.get('provider')=='radio_browser':
-            from curnt.services import radio_browser
-            return not radio_browser.configured(path.parent)
+            from curnt.services import radio_browser, ard_sounds
+            return not (radio_browser.configured(path.parent) or ard_sounds.targets(path.parent))
         if cfg.get('provider','home_assistant') == 'home_assistant': return not bool(cfg.get('entity_id'))
         if cfg.get('provider') == 'spotify_direct':
             from curnt.services.spotify_direct import authorized_client_id

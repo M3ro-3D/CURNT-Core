@@ -1,5 +1,5 @@
 """Master-only Room Control. No polling workers; only allow-listed HA entities/services."""
-import hmac, json, math, re, uuid
+import hmac, json, math, re, uuid, hashlib
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.parse import urlsplit, parse_qs
@@ -64,6 +64,52 @@ def ordered_room_ids(registry, saved_order):
         saved_order = []
     result = list(dict.fromkeys(r for r in saved_order if isinstance(r, str) and r in registry))
     return result + [rid for rid in registry if rid not in result]
+
+def control_pairs(room):
+    """The central room's effective controls, in the centrally defined order."""
+    direct = navigation_items(room)
+    pairs = direct if direct is not None else [
+        (cat['kind'], eid) for cat in room.get('categories', []) for eid in cat['entities']]
+    return list(dict.fromkeys((kind, eid) for kind, eid in pairs if valid_entity(kind, eid)))
+
+
+def control_revision(room):
+    return hashlib.sha256(json.dumps(control_pairs(room), separators=(',', ':')).encode()).hexdigest()
+
+
+def allowed_room_ids(doc, key):
+    item = doc if key == 'legacy' else badgeware.entries(doc).get(key, {})
+    if badgeware.hardware_type(item) in ('presto', 'android'):
+        return list(badgeware.presto_room_choices(doc, key))
+    return item.get('room_access', [])
+
+
+def effective_room(room, target, rid):
+    """Apply a device-specific allowlist, without mutating shared room data.
+    
+    Missing override inherits; an explicitly empty list hides all controls.
+    New global controls are automatically inherited only in inheritance mode.
+    Read-only room sensors remain global and independent of control visibility.
+    """
+    overrides = target.get('room_control_overrides', {})
+    if not isinstance(overrides, dict) or rid not in overrides:
+        return room
+    raw = overrides[rid]
+    selected = set(x for x in raw if isinstance(x, str)) if isinstance(raw, list) else set()
+    allowed = {(kind, eid) for kind, eid in control_pairs(room)
+               if kind + '|' + eid in selected}
+    cats = []
+    for cat in room.get('categories', []):
+        ids = [eid for eid in cat['entities'] if (cat['kind'], eid) in allowed]
+        if ids:
+            new = {**cat, 'entities': ids, 'main': cat['main'] if cat['main'] in ids else ids[0]}
+            if isinstance(cat.get('colors'), dict):
+                new['colors'] = {eid: color for eid, color in cat['colors'].items() if eid in ids}
+            cats.append(new)
+    tiles = [x for x in room.get('navigation_items', [])
+             if isinstance(x, dict) and (x.get('kind'), x.get('entity')) in allowed]
+    return {**room, 'categories': cats, 'navigation_items': tiles}
+
 
 def temperature_sensor(eid, state):
     """Optional independent HA temperature sensor (read-only)."""
@@ -140,6 +186,23 @@ def room_readings(room, states):
             'humidity':humid,'humidity_unit':hu,'humidity_enabled':bool(hid)}
 
 
+def configure_room_identity(path, name, rid=''):
+    """Global room creation/rename independent of a device, HA or NFC tag."""
+    name=name.strip()
+    if not name or len(name)>64 or any(ord(c)<32 for c in name):raise ValueError('Raumname erforderlich (max. 64 Zeichen)')
+    with badgeware.locked(path) as doc:
+        registry=doc.setdefault('room_control_rooms',{})
+        if any(k!=rid and r['name'].casefold()==name.casefold() for k,r in registry.items()):raise ValueError('Raumname bereits vorhanden')
+        if rid:
+            if rid not in registry:raise ValueError('Unbekannter Raum')
+            registry[rid]['name']=name
+        else:
+            rid=uuid.uuid4().hex
+            registry[rid]={'name':name,'area':'','categories':[],'docks':[]}
+        atomic_write_json(path,doc,mode=0o600)
+        return rid
+
+
 def configure(path,key,form,ha_states=(),ha_areas=None):
     def v(k,d=''): return (form.get(k) or [d])[0]
     # Reordering and membership changes are purely local configuration writes:
@@ -153,8 +216,12 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
     if editing_entities:
         known_areas.update(ha_areas or {})
     with badgeware.locked(path) as doc:
-        if key not in badgeware.entries(doc): raise ValueError('Unbekanntes Gerät')
-        target=doc if key=='legacy' else doc['badgeware'][key]
+        if key is None:
+            if v('room_settings') not in ('add','save','remove') or 'room_assignment_present' in form: raise ValueError('Ungültige globale Raumeinstellung')
+            target=None
+        else:
+            if key not in badgeware.entries(doc): raise ValueError('Unbekanntes Gerät')
+            target=doc if key=='legacy' else doc['badgeware'][key]
         registry=doc.setdefault('room_control_rooms',{})
         action=v('room_settings'); rid=v('room_id'); known=catalog(ha_states) if editing_entities else {}
         if action in ('access','settings'):
@@ -162,20 +229,60 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
                 requested=form.get('room_access',[])
                 if any(r not in registry for r in requested): raise ValueError('Unbekannter Raum')
                 target['room_access']=list(dict.fromkeys(requested))
+                if 'room_order' in form:
+                    order=form['room_order']
+                    if len(order)!=len(registry) or set(order)!=set(registry):
+                        raise ValueError('Ungültige Raumreihenfolge')
+                    target['room_order']=list(order)
             # Historical access requests may include settings fields. Update
             # those only when explicitly supplied, never reset an unrelated
             # option during a room-assignment request.
             if action=='settings' or 'room_enabled' in form:
                 target['room_enabled']=v('room_enabled')=='1'
-            if (action=='settings' and badgeware.hardware_type(target)!='presto') or 'room_idle_seconds' in form:
+            if (action=='settings' and badgeware.hardware_type(target) not in ('presto','android')) or 'room_idle_seconds' in form:
                 idle=int(v('room_idle_seconds','180'))
                 if idle not in (0,60,120,180,300,600,900): raise ValueError('Ungültiger Displaytimer')
                 target['room_idle_seconds']=idle
-            if (action=='settings' and badgeware.hardware_type(target)!='presto') or 'room_keep_awake_charging' in form:
+            if (action=='settings' and badgeware.hardware_type(target) not in ('presto','android')) or 'room_keep_awake_charging' in form:
                 target['room_keep_awake_charging']=v('room_keep_awake_charging')=='1'
-            if action=='settings' and badgeware.hardware_type(target)!='presto':
+            if action=='settings' and badgeware.hardware_type(target) not in ('presto','android'):
                 # Optional per-Tufty passive NFC search; defaults off.
                 target['room_passive_docks']=v('room_passive_docks')=='1'
+        elif action=='move_room':
+            if badgeware.hardware_type(target) != 'tufty' or rid not in registry or v('direction') not in ('up','down'):
+                raise ValueError('Ungültige Raumreihenfolge')
+            ordered=ordered_room_ids(registry,target.get('room_order',[]))
+            i=ordered.index(rid); j=i+(-1 if v('direction')=='up' else 1)
+            if 0<=j<len(ordered):
+                ordered[i],ordered[j]=ordered[j],ordered[i]
+                target['room_order']=ordered
+        elif action=='room_scope':
+            if rid not in registry:
+                raise ValueError('Unbekannter Raum')
+            if v('room_access_present')=='1' and badgeware.hardware_type(target)=='tufty':
+                access=list(target.get('room_access',[]))
+                if v('room_assigned')=='1':
+                    if rid not in access: access.append(rid)
+                else:
+                    access=[r for r in access if r!=rid]
+                target['room_access']=access
+            elif rid not in allowed_room_ids(doc,key):
+                raise ValueError('Raum nicht für dieses Gerät freigegeben')
+            room=registry[rid]
+            if v('room_revision') != control_revision(room):
+                raise ValueError('Raumfunktionen wurden geändert – bitte Seite neu laden')
+            mode=v('room_scope')
+            if mode not in ('inherit','custom'): raise ValueError('Ungültiger Bedienumfang')
+            overrides=target.setdefault('room_control_overrides',{})
+            if mode=='inherit':
+                overrides.pop(rid,None)
+            else:
+                valid=[kind+'|'+eid for kind,eid in control_pairs(room)]
+                requested=form.get('room_visible',[])
+                if not isinstance(requested,list) or any(x not in valid for x in requested):
+                    raise ValueError('Gerät gehört nicht zur Raumkonfiguration')
+                overrides[rid]=[x for x in valid if x in requested]
+            if not overrides: target.pop('room_control_overrides',None)
         elif action=='tag_assignment':
             if isinstance(doc.get('nfc_room_assignments'),dict):
                 raise ValueError('NFC-Zuordnungen werden jetzt zentral unter Master → System verwaltet')
@@ -309,7 +416,7 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
                     if provided not in LIGHT_COLOR_VALUES: raise ValueError('Ungültige Kachelfarbe')
                     tile['color']=provided
                 tile_defs.append(tile)
-            registry[rid]={'name':name,'area':area,'categories':ordered_cats,'docks':docks,
+            registry[rid]={**old,'name':name,'area':area,'categories':ordered_cats,'docks':docks,
                            'temperature_sensor':temp,'humidity_sensor':humidity,
                            'navigation_mode':navigation_mode,'navigation_items':tile_defs}
             if v('room_assignment_present')=='1':
@@ -320,6 +427,8 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
         elif action=='remove':
             if rid not in registry: raise ValueError('Unbekannter Raum')
             del registry[rid]
+            for field in ('room_music_targets','room_music_priority','presto_timer_room_targets','room_speaker_ids'):
+                if isinstance(doc.get(field),dict):doc[field].pop(rid,None)
             # Clean up global NFC references to a deleted room, not just
             # historical per-device maps. This is the single source of truth.
             if isinstance(doc.get('nfc_room_assignments'),dict):
@@ -332,8 +441,12 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
             for item in [doc]+list(doc.get('badgeware',{}).values()):
                 if 'room_access' in item: item['room_access']=[r for r in item['room_access'] if r!=rid]
                 if 'room_order' in item: item['room_order']=[r for r in item['room_order'] if r!=rid]
+                if isinstance(item.get('room_control_overrides'),dict): item['room_control_overrides'].pop(rid,None)
                 if 'room_tag_assignments' in item: item['room_tag_assignments']={k:v for k,v in item['room_tag_assignments'].items() if v!=rid}
         else: raise ValueError('Ungültige Einstellung')
+        if key is None and action=='save' and v('room_speaker_present')=='1':
+            from curnt.services.unified_audio import update_room_mapping
+            update_room_mapping(doc,path,rid,v('room_speaker_id'),ha_states=ha_states)
         atomic_write_json(path,doc,mode=0o600)
 
 def authenticate(path,header):
@@ -342,12 +455,10 @@ def authenticate(path,header):
         if hmac.compare_digest(str(header or ''),'Bearer '+item['token']):
             target=doc if key=='legacy' else item
             if target.get('room_enabled') is not True: break
-            allowed=target.get('room_access',[])
-            if badgeware.hardware_type(item)=='presto':
-                allowed=list(badgeware.presto_room_choices(doc,key))
+            allowed=allowed_room_ids(doc,key)
             registry=rooms(doc)
             ordered=ordered_room_ids(registry,target.get('room_order',[]))
-            return {rid:registry[rid] for rid in ordered if rid in allowed},badgeware.display_brightness(doc,key)
+            return {rid:effective_room(registry[rid],target,rid) for rid in ordered if rid in allowed},badgeware.display_brightness(doc,key)
     raise PermissionError('disabled')
 
 class HA:
@@ -443,14 +554,14 @@ def handle(handler,path,method,private):
             if not isinstance(data,dict): raise ValueError('Invalid body')
         if endpoint=='rooms' and method=='GET':
             doc=badgeware.load(path)
-            item=next((x for x in badgeware.entries(doc).values() if hmac.compare_digest('Bearer '+x['token'],handler.headers.get('Authorization') or '')),None)
+            device_key,item=next(((k,x) for k,x in badgeware.entries(doc).items() if hmac.compare_digest('Bearer '+x['token'],handler.headers.get('Authorization') or '')),('legacy',None))
             idle=(item or {}).get('room_idle_seconds',180)
             if idle not in (0,60,120,180,300,600,900): idle=180
             return handler.send_json({'rooms':[{'id':k,'name':r['name']} for k,r in registry.items()],'brightness':brightness,
-                                      **badgeware.display_ambient_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
-                                      **badgeware.caselight_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
-                                      **badgeware.nfc_settings(doc, next((k for k,v in badgeware.entries(doc).items() if v.get('token') == (item or {}).get('token')), 'legacy')),
-                                      **({'fixed_room': next(iter(registry),'')} if badgeware.hardware_type(item or {})=='presto' else {}),
+                                      **badgeware.display_ambient_settings(doc, device_key),
+                                      **badgeware.caselight_settings(doc, device_key),
+                                      **badgeware.nfc_settings(doc, device_key),
+                                      **({'fixed_room': next(iter(registry),'')} if badgeware.hardware_type(item or {}) in ('presto','android') else {}),
                                       'idle_seconds':idle,'keep_awake_charging':(item or {}).get('room_keep_awake_charging',True),
                                       'passive_docks':(item or {}).get('room_passive_docks',False) is True})
         if endpoint=='dock' and method=='POST':

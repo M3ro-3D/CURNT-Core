@@ -17,7 +17,7 @@ async def get(path, payload=None, binary=False):
         raise OSError('WLAN nicht erreichbar')
     if time.localtime()[0] < 2025:
         raise OSError("Device clock not synchronized")
-    headers={'Authorization':'Bearer '+cfg.API_TOKEN,'Content-Type':'application/json'}
+    headers={'Authorization':'Bearer '+cfg.API_TOKEN,'Content-Type':'application/json','X-CURNT-Presto':'1'}
     if requested_room:headers['X-CURNT-Room']=safe_id(requested_room)
     r = await request(cfg.SERVER_URL, '/api/tufty/'+path, payload,headers,cfg.TLS_CA_DER_B64)
     try:
@@ -58,7 +58,7 @@ async def artwork(path):
         return await get(path)  # mixed-version master
 
 async def settings(page,revision=''):
-    path='presto/settings?app='+('menu' if page<0 else ('music','room','print','timer')[page]+'&return_home=1')
+    path='presto/settings?app='+('menu' if page<0 else ('music','room','print','timer','agenda')[page]+'&return_home=1')
     if revision:path+='&revision='+safe_id(revision)
     return await get(path)
 
@@ -75,4 +75,5 @@ async def read(page, room_id='', printer_index=0, printers=None):
         pid=safe_id(printers[printer_index%len(printers)]['id'])
         data=await get('print/state?printer='+pid);data['_printer_id']=pid;data['_printers']=printers
         return data
+    if page==4:return await get('agenda/state')
     return await get('timer/state')

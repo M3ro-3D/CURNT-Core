@@ -26,7 +26,9 @@ def validate_settings(client_id, redirect_uri):
     return client_id, redirect_uri.strip()
 
 
-def begin(session_id, client_id, redirect_uri, now=None):
+def begin(session_id, client_id, redirect_uri, now=None, account="default"):
+    from curnt.services.spotify_profiles import slot
+    account=slot(account)
     client_id, redirect_uri = validate_settings(client_id, redirect_uri)
     if not session_id:
         raise PermissionError('Anmeldung erforderlich')
@@ -37,8 +39,8 @@ def begin(session_id, client_id, redirect_uri, now=None):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     PENDING[session_id] = dict(state=state, verifier=verifier, client_id=client_id,
-                               redirect_uri=redirect_uri, created=now)
-    return spotify_direct.authorization_url(client_id, redirect_uri, state, verifier)
+                               redirect_uri=redirect_uri, created=now, account=account)
+    return spotify_direct.authorization_url(client_id, redirect_uri, state, verifier) + ("&show_dialog=true" if account=="second" else "")
 
 
 def pending_settings(session_id, now=None):
@@ -47,38 +49,83 @@ def pending_settings(session_id, now=None):
     p = PENDING.get(session_id)
     if not p or not 0 <= now - p['created'] <= TTL:
         return {}
-    return {key:p[key] for key in ('client_id','redirect_uri')}
+    return {**{key:p[key] for key in ('client_id','redirect_uri')}, **({'account':'second'} if p.get('account')=='second' else {})}
 
 
-def complete(session_id, state, code, token_path=None, now=None, exchange=None):
+def identity(response):
+    if not isinstance(response,dict):return {}
+    result={k:str(response[k])[:256] for k in ('account_id','id','display_name') if isinstance(response.get(k),str) and response[k].strip()}
+    return result if result.get('account_id') or result.get('id') else {}
+
+
+def same_identity(a,b):
+    # Compare like identifiers only. No display-name matching.
+    for key in ('account_id','id'):
+        if a.get(key) and b.get(key):return a[key]==b[key]
+    return None
+
+
+def verified_identity(path, request=None):
+    """Reuse a recorded, authenticated identity, or verify a legacy grant."""
+    current=spotify_direct.credentials(path)
+    cached=identity(current.get('spotify_identity'))
+    if cached:return cached
+    if not current.get('refresh_token'):return {}
+    return identity(spotify_direct.SpotifyDirect(token_path=path,request=request or spotify_direct._json_request)._api('/me'))
+
+
+def complete(session_id, state, code, token_path=None, now=None, exchange=None, request=None):
     now = time.time() if now is None else now
-    pending = PENDING.pop(session_id, None)  # consume before network call, including on error
+    pending = PENDING.pop(session_id, None)
     if not pending or now - pending['created'] > TTL or now < pending['created']:
         raise PermissionError('Spotify-Autorisierung abgelaufen oder nicht gestartet')
     if not isinstance(state, str) or not hmac.compare_digest(pending['state'], state):
         raise PermissionError('Ungültiger Spotify OAuth-State')
     if not isinstance(code, str) or not code or len(code) > 4096:
         raise ValueError('Spotify-Autorisierungscode fehlt')
-    exchange = exchange or spotify_direct.exchange_code
-    result = exchange(pending['client_id'], pending['redirect_uri'], code, pending['verifier'])
-    if not isinstance(result, dict) or not result.get('access_token') or not result.get('refresh_token'):
-        raise ValueError('Spotify lieferte keine vollständigen Zugangsdaten')
-    try:
-        lifetime = int(result.get('expires_in', 0))
-    except (ValueError, TypeError):
-        lifetime = 0
-    if lifetime <= 0:
-        raise ValueError('Ungültige Spotify-Tokenlaufzeit')
-    spotify_direct.save_authorization({'client_id': pending['client_id'],
-                                       'redirect_uri': pending['redirect_uri'],
-                                       'access_token': result['access_token'],
-                                       'refresh_token': result['refresh_token'],
-                                       'expires_at': now + lifetime}, token_path)
+    from curnt.services.spotify_profiles import token_path as profile_path
+    account=pending.get('account','default')
+    canonical=token_path is None
+    token_path=Path(profile_path(account) if canonical else token_path)
+    root=Path(spotify_direct.PRIVATE_DIR) if canonical else token_path.parent
+    counterpart=profile_path('second' if account=='default' else 'default',root) if canonical else None
+    request=request or spotify_direct._json_request
+    exchange=exchange or spotify_direct.exchange_code
+    # Serialize account grants across sessions/processes. The lock is distinct
+    # from token refresh locks, so comparison and installation are one action.
+    with spotify_direct.token_lock(root/'spotify-account-registration'):
+        previous=spotify_direct.credentials(token_path)
+        previous_auth=previous.get('authorization_id')
+        old_user={}
+        if previous.get('refresh_token'):
+            try:old_user=verified_identity(token_path,request)
+            except Exception:raise ValueError('Das bisherige Spotify-Konto konnte nicht geprüft werden. Verbindung prüfen oder das Konto bewusst trennen.') from None
+        other_user={}
+        if counterpart and spotify_direct.authorized_client_id(counterpart):
+            try:other_user=verified_identity(counterpart,request)
+            except Exception:raise ValueError('Das andere Spotify-Konto konnte nicht geprüft werden. Bitte zuerst dessen Verbindung prüfen.') from None
+            if not other_user:raise ValueError('Das andere Spotify-Konto konnte nicht eindeutig erkannt werden.')
+        result=exchange(pending['client_id'],pending['redirect_uri'],code,pending['verifier'])
+        if not isinstance(result,dict) or not result.get('access_token') or not result.get('refresh_token'):
+            raise ValueError('Spotify lieferte keine vollständigen Zugangsdaten')
+        try:lifetime=int(result.get('expires_in',0))
+        except (ValueError,TypeError):lifetime=0
+        if lifetime<=0:raise ValueError('Ungültige Spotify-Tokenlaufzeit')
+        try:new_user=identity(request(spotify_direct.API+'/me',token=result['access_token']))
+        except Exception:raise ValueError('Spotify-Konto konnte nach der Anmeldung nicht geprüft werden.') from None
+        if not new_user:raise ValueError('Spotify-Konto konnte nicht eindeutig erkannt werden.')
+        if other_user and same_identity(other_user,new_user) is not False:
+            raise ValueError('Dieses Spotify-Konto ist bereits verbunden oder nicht eindeutig unterscheidbar. Bei Spotify das andere Konto auswählen und erneut anmelden.')
+        same_user=same_identity(old_user,new_user) is True
+        if previous.get('refresh_token') and not same_user:
+            raise ValueError('Es wurde ein anderes Konto ausgewählt. Das bisherige Konto bleibt unverändert. Für einen bewussten Wechsel zuerst trennen.')
+        spotify_direct.save_authorization({'client_id':pending['client_id'],'redirect_uri':pending['redirect_uri'],
+            'access_token':result['access_token'],'refresh_token':result['refresh_token'],'expires_at':now+lifetime,
+            'scope':result.get('scope',''),'spotify_identity':new_user},token_path,previous_auth=previous_auth,preserve_bookmarks=same_user)
     return pending['client_id']
 
 
-
-def complete_from_redirect(session_id, callback_url, token_path=None, now=None, exchange=None):
+def complete_from_redirect(session_id, callback_url, token_path=None, now=None, exchange=None, request=None, expected_account=None):
     """Finish PKCE from a loopback redirect URL pasted into authenticated CURNT.
 
     The browser's loopback address belongs to the user's computer, not the Pi.
@@ -89,6 +136,8 @@ def complete_from_redirect(session_id, callback_url, token_path=None, now=None, 
     pending = PENDING.get(session_id)
     if not pending:
         raise PermissionError('Spotify-Autorisierung nicht gestartet oder abgelaufen')
+    if expected_account is not None and pending.get('account','default') != expected_account:
+        raise PermissionError('Anmeldung gehört zu einem anderen Spotify-Konto')
     parsed = urlsplit(callback_url.strip())
     expected = urlsplit(pending['redirect_uri'])
     if (parsed.scheme, parsed.netloc, parsed.path, parsed.fragment) != (
@@ -101,15 +150,21 @@ def complete_from_redirect(session_id, callback_url, token_path=None, now=None, 
         raise PermissionError('Spotify-Autorisierung wurde abgelehnt')
     if len(query.get('state', [])) != 1 or len(query.get('code', [])) != 1:
         raise ValueError('Spotify-Code oder State fehlt beziehungsweise ist mehrfach vorhanden')
-    return complete(session_id, query['state'][0], query['code'][0], token_path, now, exchange)
+    return complete(session_id, query['state'][0], query['code'][0], token_path, now, exchange, request)
 
 def status(client_id, token_path=None, request=None):
-    path = Path(spotify_direct.TOKEN_PATH if token_path is None else token_path)
-    if not path.is_file():
-        return {'connected': False, 'reason': 'not_authorized'}
+    path=Path(spotify_direct.TOKEN_PATH if token_path is None else token_path)
+    if not path.is_file():return {'connected':False,'reason':'not_authorized'}
     try:
-        provider = spotify_direct.SpotifyDirect(client_id, path, request=request or spotify_direct._json_request)
-        response = provider._api('/me')
-        return {'connected': bool(response and response.get('id')), 'reason': 'ok' if response and response.get('id') else 'invalid_response'}
-    except Exception:
-        return {'connected': False, 'reason': 'connection_failed'}
+        provider=spotify_direct.SpotifyDirect(client_id,path,request=request or spotify_direct._json_request)
+        response=identity(provider._api('/me'))
+        if not response:return {'connected':False,'reason':'invalid_response'}
+        with spotify_direct.token_lock(path):
+            current=spotify_direct.credentials(path)
+            if provider.authorization_id!=current.get('authorization_id'):return {'connected':False,'reason':'authorization_changed'}
+            old=identity(current.get('spotify_identity'))
+            if old and same_identity(old,response) is not True:return {'connected':False,'reason':'identity_changed'}
+            current['spotify_identity']=response
+            spotify_direct.save_tokens(current,path)
+        return {'connected':True,'reason':'ok'}
+    except Exception:return {'connected':False,'reason':'connection_failed'}

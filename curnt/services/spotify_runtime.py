@@ -49,7 +49,9 @@ def runtime_dir(private_dir=None):
     base = Path(private_dir or direct.TOKEN_PATH.parent)
     # Custom config paths also isolate test fixtures. Production never writes
     # playback samples onto the SD card.
-    return RUNTIME_DIR if base == direct.PRIVATE_DIR else base
+    if base == direct.PRIVATE_DIR: return RUNTIME_DIR
+    if base == direct.PRIVATE_DIR/'spotify-accounts'/'second': return RUNTIME_DIR/'second'
+    return base
 
 
 def cache_path(private_dir=None):
@@ -87,7 +89,7 @@ def state_entity(payload):
         'media_position': payload['position'], 'media_position_updated_at': stamp,
         'entity_picture': payload['cover_reference'], 'spotify_content_url': payload['content_url'],
         'spotify_release_year': payload['release_year'],
-        **{key:payload.get(key) for key in ('shuffle','repeat','volume','can_shuffle','can_repeat','can_volume','device_id')},
+        **{key:payload.get(key) for key in ('shuffle','repeat','volume','can_shuffle','can_repeat','can_volume','device_id','spotify_context_uri','spotify_album_uri','can_pause')},
         'friendly_name': 'Spotify Web API',
     }, last_changed=stamp, last_updated=stamp)
 
@@ -248,6 +250,22 @@ class SpotifyStateSource:
             # Disconnect or reauthorization may race a network response.
             if direct.credentials(self.token_path).get('authorization_id') != auth_id:
                 return 0.1
+            # Only a marked album is tracked; never create a new entry from a poll.
+            if payload.get('bookmark_sample') and (self.private_dir/'spotify_bookmarks.json').exists():
+                try:
+                    from curnt.services.spotify_bookmarks import observe
+                    from curnt.services.tufty_music_api import TuftySpotifyProvider
+                    bookmark_provider=TuftySpotifyProvider(token_path=self.token_path)
+                    if bookmark_provider.authorization_id==auth_id:observe(bookmark_provider,payload['bookmark_sample'])
+                except (OSError,ValueError,RuntimeError):
+                    LOG.warning('Spotify automatic bookmark not saved')
+            listening_wait = None
+            try:
+                from curnt.services.spotify_listening import observe as observe_listening
+                if isinstance(self._provider, direct.SpotifyDirect):
+                    listening_wait = observe_listening(self._provider, payload)
+            except (OSError,ValueError,RuntimeError):
+                LOG.warning('Spotify listening job could not be processed')
             state = state_entity(payload)
             # Separate from the live media entity: never keep an idle E-Paper
             # screen playing. The runtime-only snapshot survives badge resets,
@@ -286,6 +304,7 @@ class SpotifyStateSource:
                 if self._idle_since is None:
                     self._idle_since = now
                 wait = LONG_IDLE_INTERVAL if now - self._idle_since >= IDLE_AFTER else IDLE_INTERVAL
+            if listening_wait is not None:wait=min(wait,listening_wait)
             reason = 'ok'
             self._limit_streak = 0
         except HTTPError as exc:
@@ -312,6 +331,11 @@ class SpotifyStateSource:
             reason = 'connection_failed'
         if direct.credentials(self.token_path).get('authorization_id') != auth_id:
             return 0.1
+        if reason!='ok' and isinstance(self._provider,direct.SpotifyDirect):
+            try:
+                from curnt.services.spotify_listening import unavailable
+                unavailable(self._provider,reason)
+            except (OSError,ValueError,RuntimeError):LOG.warning('Spotify listening cancellation unavailable')
         if not self._stop.is_set():
             self._publish(state, reason, auth_id, now, retry_delay=wait, episode_resume=episode_resume)
             self._inspection.publish(auth_id, state, reason, wait)
@@ -365,6 +389,17 @@ class SpotifyStateSource:
                 self.wait_for_poll(wait)
         self._thread = threading.Thread(target=run, name='spotify-state-source', daemon=True)
         self._thread.start()
+        if self.private_dir == direct.PRIVATE_DIR:
+            def secondary_listening():
+                from curnt.services import spotify_listening, spotify_profiles
+                secondary = self.private_dir / 'spotify-accounts' / 'second'
+                while not self._stop.is_set():
+                    if spotify_listening.active(secondary):
+                        try:spotify_profiles.sample(secondary)
+                        except (OSError, ValueError, RuntimeError):LOG.warning('Secondary Spotify listening state unavailable')
+                    self._stop.wait(1)
+            self._secondary_listening_thread = threading.Thread(target=secondary_listening,name='spotify-secondary-listening',daemon=True)
+            self._secondary_listening_thread.start()
 
     def stop(self):
         self._stop.set()

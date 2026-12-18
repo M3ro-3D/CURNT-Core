@@ -121,7 +121,7 @@ class WebHTTPMixin:
         elif return_page == "module_builder":
             path = "/modules"
         else:
-            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music", "integrations"}
+            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music", "integrations", "rooms", "speakers"}
             if return_page not in allowed:
                 return_page = "start"
             path = "/?" + urllib.parse.urlencode({"page": return_page})
@@ -130,7 +130,7 @@ class WebHTTPMixin:
             path += separator + urllib.parse.urlencode({"device": return_device})
         if return_page == "integrations":
             action = getattr(self, "path", "")
-            anchor = ("radio-browser" if action == "/system/radio-browser" and getattr(self,"_curnt_integration_panel","") != "audio" else
+            anchor = ("music-assistant" if action == "/system/music-assistant" else "ard-sounds" if action == "/system/ard-sounds" else "radio-browser" if action == "/system/radio-browser" and getattr(self,"_curnt_integration_panel","") != "audio" else
                       "raumfeld-system" if action in {"/system/presto-timer-rooms","/system/radio-browser"} else
                       "raumfeld-radio" if action == "/system/raumfeld-radio" else
                       "raumfeld-radio" if action == "/system/raumfeld-multiroom" else
@@ -138,8 +138,25 @@ class WebHTTPMixin:
                       "hue-system" if action.startswith("/system/hue/") else
                       "hue-room-ambient" if action.startswith("/music/hue/") else
                       "prusalink-system" if action == "/system/prusalink" else "ha-integration")
+            if action == "/system/rooms": anchor = "logical-speakers"
             if getattr(self,"_curnt_integration_panel","") == "artwork": anchor = "radio-artwork"
             path += "#"+anchor
+        if return_page == "speakers":
+            sid=str(getattr(self,"_curnt_speaker_id",""))
+            if sid and len(sid)<=128 and all(c.isascii() and (c.isalnum() or c in "_-") for c in sid):
+                path += "#speaker-"+sid
+            elif getattr(self,"_curnt_speaker_add",False):path += "#speaker-add"
+            elif getattr(self,"path","")=="/system/raumfeld-multiroom":path += "#speaker-groups"
+            else:path += "#logical-speakers"
+        if return_page == "rooms":
+            action = getattr(self, "path", "")
+            if action in {"/system/hue/room", "/music/hue/room"}:path += "#hue-room-ambient"
+            elif action.startswith("/system/nfc"):path += "#nfc-tags"
+            elif action in {"/system/rooms","/system/presto-timer-rooms"}:
+                rid=str(getattr(self,"_curnt_room_id", ""))
+                part=getattr(self,"_curnt_room_part", "controls")
+                if rid and len(rid)<=128 and all(c.isascii() and (c.isalnum() or c in "_-") for c in rid) and part in {"controls","music","chime"}:
+                    path += "#room-"+rid+"/"+part
         # A failed Save returns to the same editor, not a successful close.
         editor = str(getattr(self, "_curnt_edit_module", ""))
         if kind == "error" and return_page == "modules" and editor and len(editor) <= 128 and all(c.isascii() and (c.isalnum() or c in "_-") for c in editor):

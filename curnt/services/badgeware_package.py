@@ -62,7 +62,10 @@ def bundled():
     root=presto_download.ROOT
     names=tuple(n for n in presto_download.FILES if allowed(n))+tuple('curnt_presto_assets/'+a for a in presto_download.ASSETS)
     payload={n:(root/n).read_bytes() for n in names}
-    return version(payload['curnt_presto_app.py']),payload
+    from curnt.version import VERSION
+    target=version(payload['curnt_presto_app.py'])
+    if target!=VERSION:raise ValueError('Presto release mismatch')
+    return target,payload
 
 
 def selected(path,source=None):

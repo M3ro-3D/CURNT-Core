@@ -48,6 +48,9 @@ def fetch(provider, category, show=None):
         endpoint, wrapper, item_key, kind = SPEC[category]
     path = endpoint + '?limit=50' + ('&type=artist' if category == 'artists' else '')
     seen, ids, result = set(), set(), []
+    # Keep only the bounded newest saved-track pages for bookmark reconciliation.
+    # The existing library request remains the sole source of this data.
+    saved_pages=[] if category=='tracks' and getattr(provider,'authorization_id',None) else None
     while path:
         if path in seen:
             raise RuntimeError('Spotify library pagination loop')
@@ -57,6 +60,7 @@ def fetch(provider, category, show=None):
             page = page.get(wrapper)
         if not isinstance(page, dict) or not isinstance(page.get('items'), list):
             raise RuntimeError('Invalid Spotify library response')
+        if saved_pages is not None and len(saved_pages)<10:saved_pages.append(page)
         for raw in page['items']:
             item = raw.get(item_key) if item_key and isinstance(raw, dict) else raw
             if not isinstance(item, dict):
@@ -75,10 +79,13 @@ def fetch(provider, category, show=None):
             result.append(row)
         next_url = page.get('next')
         if next_url is None:
-            return result
+            break
         if not isinstance(next_url, str) or not next_url.startswith(direct.API + endpoint + '?'):
             raise RuntimeError('Invalid Spotify library pagination URL')
         path = next_url[len(direct.API):]
+    if saved_pages:
+        from curnt.services import spotify_bookmarks
+        spotify_bookmarks.sync_best_effort(provider,saved_pages=saved_pages)
     return result
 
 

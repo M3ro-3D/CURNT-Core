@@ -296,17 +296,6 @@ def _football_matches(
     return matches[:2]
 
 
-def _football_focus(states: dict[str, EntityState], entities: dict[str, Any], now: datetime, *, pre_hours: float = 6.0, post_hours: float = 2.0, timezone_name: str = "UTC"):
-    matches = _football_matches(states, entities, now, pre_hours=pre_hours, post_hours=post_hours, timezone_name=timezone_name)
-    if not matches:
-        return None
-    match = matches[0]
-    when = match["when"]
-    if match["state"] == "PRE" and when is not None:
-        weekdays = ("Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So.")
-        middle = f"{weekdays[when.weekday()]} · {when:%H:%M}"
-        return match["team"], middle, match["opponent"], False
-    return match["team"], f'{match["team_score"]} : {match["opponent_score"]}', match["opponent"], True
 
 
 def _draw_logo_or_abbr(canvas: Canvas, logo_loader: Callable[[str], Any] | None, url: str, abbr: str, center_x: int, center_y: int, max_size: int = 118) -> None:

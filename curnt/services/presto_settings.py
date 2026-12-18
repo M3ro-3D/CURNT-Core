@@ -8,8 +8,8 @@ def snapshot(doc,key,item,requested=''):
     choices=badgeware.presto_room_choices(doc,key)
     rid=requested if requested in choices else default
     return {'room_id':rid,'room_name':doc.get('room_control_rooms',{}).get(rid,{}).get('name',''),
-            'music_target':item.get('presto_music_target','') if rid==default else choices[rid]['music_target'], 'default_room_id':default,'rooms':list(choices.values()),
-            'timer_rooms':list(badgeware.presto_timer_choices(doc,key).values()),
+            'music_target':choices.get(rid,{}).get('music_target',item.get('presto_music_target','')), 'default_room_id':default,'rooms':list(choices.values()),
+            'timer_rooms':list(badgeware.presto_timer_choices(doc,key,room_choices=choices).values()),
             'brightness':badgeware.display_brightness(doc,key)/100,
             'display_mode':badgeware.display_mode(doc,key),
             'idle_seconds':badgeware.presto_idle_seconds(doc,key),
@@ -19,13 +19,39 @@ def snapshot(doc,key,item,requested=''):
 
 def handle(h,path,private):
     doc=badgeware.load(path); header=h.headers.get('Authorization'); key,item=tufty_power.authorized(doc,header)
-    if key is None or badgeware.hardware_type(item)!='presto': return h.send_json({'error':'unauthorized'},403)
+    if key is None or badgeware.hardware_type(item) not in ('presto','android'): return h.send_json({'error':'unauthorized'},403)
+    if badgeware.hardware_type(item)=='android' and h.headers.get('X-CURNT-Android')!='1': return h.send_json({'error':'android_client_required'},403)
+    query=parse_qs(urlsplit(h.path).query)
+    if query.get('app')==['weather']:
+        if h.headers.get('X-CURNT-Android')!='1':return h.send_json({'error':'android_client_required'},403)
+        from curnt.services.weather_header import snapshot as weather_snapshot
+        return h.send_json(weather_snapshot(doc,item,private,path))
     data=snapshot(doc,key,item,h.headers.get('X-CURNT-Room',''))
+    uid=''
+    if h.headers.get('X-CURNT-Android')=='1':
+        from curnt.services import android_nfc, nfc_tags
+        data['display_name']=item.get('display_name','')
+        from curnt.services.weather_header import snapshot as weather_snapshot
+        data['header_weather_enabled']=item.get('header_weather_enabled') is True
+        if item.get('web_remote') is not True:data['header_weather']=weather_snapshot(doc,item,private,path)
+        from curnt.services.spotify_profiles import scope
+        data['account_scope']=scope(item)
+        data['catalogue_search']=item.get('provider','home_assistant') not in ('radio_browser','alexa')
+        data['web_remote']=item.get('web_remote') is True
+        data['nfc_supported']=not data['web_remote']
+        data['room_reminders_supported']=not data['web_remote'] and badgeware.hardware_type(item)=='android' and item.get('room_enabled') is True
+        data['nfc_retention_minutes']=nfc_tags.retention_minutes(doc)
+        uid=android_nfc.header_uid(h.headers)
+        if uid:
+            try: dock=android_nfc.resolve(doc,key,uid,h.headers.get('X-CURNT-Room',''))
+            except (ValueError,PermissionError):dock=None
+            if dock is None:return h.send_json({'error':'NFC room changed'},409)
+            data.update(music_target=dock['music_target'],nfc_dock=dock)
+
     if data['apps'][2]:
         from curnt.services.tufty_print_api import printer_registry
         data['printers']=[{'id':k,'name':v['name']} for k,v in printer_registry(doc,key,item).items()]
     data['language']='en' if private.get('local',{}).get('language')=='en' else 'de'
-    query=parse_qs(urlsplit(h.path).query)
     app=(query.get('app') or ['menu'])[0]
     check_home=app in ('music','room','print','timer') and query.get('return_home')==['1']
     if check_home:data['home_idle']=False
@@ -33,17 +59,37 @@ def handle(h,path,private):
         marker=tufty_power.timer_activity_marker(path,key)
         idle=tufty_power.timer_idle(path,key)
         home_music_idle=True
-        if data['apps'][0]:
+        if data['apps'][0] and (not uid or data['music_target']):
             from curnt.services.tufty_music_api import authenticated_config,get_state,exposed_categories,library_scope
-            cfg=authenticated_config(header,doc,data['room_id'])
+            cfg=authenticated_config(header,doc,data['room_id'],uid)
+            from curnt.services.spotify_profiles import scope
+            data['account_scope']=scope(cfg)
             data['library_scope']=library_scope(cfg)
+            if h.headers.get('X-CURNT-Android')=='1':
+                from curnt.services.android_search import available_sources
+                data['queue_tracks_supported']=True
+                data['music_shortcuts_supported']=True
+                data['search_sources']=available_sources(cfg,__import__('curnt.services.tufty_music_api',fromlist=['selected_room']))
+                if cfg.get('provider')=='spotify_direct' and cfg.get('combined_music',True):
+                    data['search_configured_sources']=['spotify_direct','music_assistant']
+                elif cfg.get('provider')=='alexa':data['search_configured_sources']=[]
+                else:data['search_configured_sources']=[cfg.get('provider','home_assistant')]
+                data['search_missing_sources']=[v for v in data['search_configured_sources'] if v not in data['search_sources']]
+            if item.get('web_remote') is True and query.get('metadata')==['1']:return h.send_json(data)
             music=get_state(cfg,private)
+            if h.headers.get('X-CURNT-Android')=='1':
+                from curnt.services.tufty_music_api import add_bookmark_state
+                add_bookmark_state(cfg,private,music,h.headers.get('X-CURNT-Bookmark-Sync')=='1')
+                from curnt.services import music_shortcuts,tufty_music_api
+                music_shortcuts.state(cfg,music,tufty_music_api)
             data['music_state']=music
+            music['account_scope']=data['account_scope']
             data['music_state']['media_categories']=exposed_categories(cfg)
             data['music_state']['podcast_mode']=badgeware.podcast_mode(doc,key) if cfg.get('provider')=='spotify_direct' else 'episodes'
             from curnt.services.raumfeld_radio import sampled
-            from curnt.services.tufty_music_api import radio_rooms
-            if data['music_target'] in radio_rooms(cfg) and not sampled(path.parent,data['music_target']):idle=False
+            from curnt.services.tufty_music_api import radio_rooms,radio_target
+            rt=radio_target(cfg)
+            if rt in radio_rooms(cfg) and not sampled(path.parent,rt):idle=False
             home_music_idle=(music.get('playing') is False and music.get('ha_state') in ('idle','off','standby','paused') and music.get('raumfeld_job')!='pending')
             if music.get('playing') is True and (not data['music_target'] or music.get('source')==data['music_target']): idle=False
             elif music.get('playing') is not False and music.get('playing') is not True: idle=False
@@ -61,7 +107,7 @@ def handle(h,path,private):
                 data['home_idle']=False
     except Exception:
         data['idle']=False
-    dynamic = {'idle','home_idle','music_state'}
+    dynamic = {'idle','home_idle','music_state','header_weather'}
     static = {k:v for k,v in data.items() if k not in dynamic}
     revision = hashlib.sha256(json.dumps(static,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     if query.get('revision') == [revision]:

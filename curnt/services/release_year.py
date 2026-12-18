@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import threading
 import urllib.parse
@@ -15,9 +16,10 @@ MUSICBRAINZ = "https://musicbrainz.org/ws/2/recording/"
 MUSICBRAINZ_RELEASE = "https://musicbrainz.org/ws/2/release/"
 NEGATIVE_TTL_SECONDS = 7 * 24 * 60 * 60
 _MEMORY_CACHE: dict[str, object] | None = None
-_PENDING_LOOKUPS: set[str] = set()
+_PENDING_LOOKUPS: dict[str, tuple[str, str, str, str]] = {}
 _PENDING_LOCK = threading.Lock()
-_LOOKUP_LOCK = threading.Lock()
+_WORKER: threading.Thread | None = None
+_LOG = logging.getLogger(__name__)
 
 
 def _load_cache() -> dict[str, object]:
@@ -123,24 +125,42 @@ def get_release_year_nonblocking(artist: str, title: str, token: str = "", album
         if time.time() - checked_at < NEGATIVE_TTL_SECONDS:
             return "na"
 
+    global _WORKER
     with _PENDING_LOCK:
         if key in _PENDING_LOOKUPS:
             return "na"
-        _PENDING_LOOKUPS.add(key)
+        _PENDING_LOOKUPS[key] = (artist, title, token, album)
+        if _WORKER is None:
+            _WORKER = threading.Thread(target=_warm_pending, name="curnt-release-year", daemon=True)
+            try:
+                _WORKER.start()
+            except RuntimeError:
+                _WORKER = None
+                _PENDING_LOOKUPS.pop(key, None)
+                _LOG.warning("Release-year worker could not start")
+    return "na"
 
-    def warm() -> None:
+
+def _warm_pending() -> None:
+    """Drain the existing serialized lookups with just one transient worker."""
+    global _WORKER
+    while True:
+        with _PENDING_LOCK:
+            if not _PENDING_LOOKUPS:
+                _WORKER = None
+                return
+            key = next(iter(_PENDING_LOOKUPS))
+            args = _PENDING_LOOKUPS[key]
         try:
-            # Serialize external lookups so concurrent new albums cannot race
-            # the shared in-memory/file cache. Rendering itself never waits on
-            # this lock because it has already returned "na" to the caller.
-            with _LOOKUP_LOCK:
-                get_release_year(artist, title, token, album)
+            get_release_year(*args)
+        except Exception:
+            # Keep draining if a malformed cache entry or unexpected error
+            # affects a single lookup. Do not log lookup credentials.
+            _LOG.warning("Release-year lookup failed")
         finally:
             with _PENDING_LOCK:
-                _PENDING_LOOKUPS.discard(key)
+                _PENDING_LOOKUPS.pop(key, None)
 
-    threading.Thread(target=warm, name="curnt-release-year", daemon=True).start()
-    return "na"
 
 def get_release_year(artist: str, title: str, token: str = "", album: str = "") -> str:
     artist, title, album, key = _lookup_key(artist, title, album)

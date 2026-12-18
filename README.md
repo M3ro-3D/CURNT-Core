@@ -1,5 +1,8 @@
 # CURNT. — Core Edition
 
+[Integrationsübersicht / Integration reference](INTEGRATIONS.md) · [English](INTEGRATIONS.en.md)
+
+
 A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Control music, your smart home, 3D printers and timers from a five-button Tufty remote or a stationary Presto touchscreen. Use one remote or several.
 
 > **Trusted local network only.** CURNT uses a local HTTP web interface and a separate verified HTTPS device API. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
@@ -9,13 +12,14 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.8.0
+## What's new in 0.8.1 · SILK
 
-- Initial setup: enable apps before downloading device software; downloads require at least one enabled app.
-- Presto: save display standby, brightness and illumination together.
-- Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.
+- Central My Home setup for rooms, logical speakers, integrations and remotes.
+- Local browser remote for desktop and mobile, with visual action feedback.
+- Spotify comfort features: bookmarks, audio drama series, sleep timer and radio discoveries.
+- Native Android 0.1.0 is not publicly released; smartphone setup remains available in the master.
 
-See [release notes](PATCHNOTES_0.8.0.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.1.md), [feature and setup guide](CURNT_0.8.1_GUIDE.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 
@@ -64,7 +68,7 @@ The Tufty apps follow the master web interface language automatically, using Eng
 3. Configure the integrations you need under **Integrations**. Add your Tufty under **Devices**, enable the required apps in its Content pages, and download the app package and separate device configuration.
 4. Copy the files to the Tufty USB drive, configure Wi-Fi in Badgeware, and start an app or CURNT Hub. For Presto, register a Presto device and follow the installation guide in the Presto ZIP.
 
-See the [illustrated Tufty user guide](USER_GUIDE.md) for all buttons, NFC docks and the four applications. For upgrades and backups, see [Installation](INSTALLATION.md).
+See the [illustrated Tufty user guide](USER_GUIDE.md) for all buttons, NFC docks and the four applications. For upgrades and backups, see [Installation](INSTALLATION.md). For audio output and multiroom compatibility, see [Known limitations](KNOWN_ISSUES.md).
 
 ## Project status
 

@@ -1,4 +1,5 @@
 """Compact per-Tufty TIMER settings. No synchronous Home Assistant reads."""
+from curnt.web_loading import render_flash_message
 from pathlib import Path
 import json
 from curnt.services.tufty_audio_outputs import cached_outputs
@@ -178,19 +179,30 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     def t(de, eng): return esc(eng if en else de)
     doc = badgeware.load(path)
     cfg = tufty_timer.config(doc, key)
-    is_presto = badgeware.hardware_type(badgeware.entries(doc)[key])=='presto'
+    hardware = badgeware.hardware_type(badgeware.entries(doc)[key])
+    is_presto = hardware in ('presto','android')
     tones = available(Path(path).parent)
     speakers_json = json.dumps(cached_outputs(Path(path).parent), ensure_ascii=False).replace('<', r'\u003c')
-    out = compact_head('CURNT TIMER', ('presto-timer' if is_presto else 'tufty-timer'), language) + CSS
+    out = compact_head('CURNT TIMER', ('web' if badgeware.entries(doc)[key].get('web_remote') else hardware)+'-timer', language) + CSS
     out += '<div class="timer-configuration">'
     if is_presto: out += '<style>.timer-configuration label:has([data-gong-output]),.timer-configuration [data-nfc-gong-hint]{display:none!important}</style>'
+    if is_presto: out += '<p class="timer-hint">'+t('Gongziele pro Raum zentral einrichten:','Configure room chime outputs centrally:')+' <a href="/?page=rooms">'+t('Mein Zuhause → Räume','My home → Rooms')+'</a></p>'
     if message:
-        # Redirect feedback may include a severity tuple; display its message only.
-        out += '<p role="status">'+esc(message[0] if isinstance(message, tuple) else message)+'</p>' 
+        out += render_flash_message(message) 
 
     out += '<form method="post" action="/multi/badgeware/application" id="timer-settings-form">'
     out += '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="badgeware_id" value="'+esc(key)+'"><input type="hidden" name="timer_settings" value="save">'
-    out += '<label class="timer-enable"><input type="checkbox" name="timer_enabled" value="1"'+(' checked' if cfg['enabled'] else '')+'>'+t('Timer aktivieren','Enable timer')+'</label>'
+    from curnt.web_badgeware import selection_item
+    out += '<div class="silk-access-list">'+selection_item('timer_enabled',t('Timer aktivieren','Enable timer'),cfg['enabled'],extra_class='timer-enable')+'<input type="hidden" name="timer_shared_present" value="1">'+selection_item('timer_shared',t('Timer im Haushalt teilen','Share timers in household'),cfg['shared'],extra_class='timer-enable')+'</div>'
+    external_html=''
+    if hardware=='android':
+        from curnt.services.external_timers import choices
+        sources=choices(ha_states or ()); selected=cfg['external_sources']
+        for eid in selected:sources.setdefault(eid,eid)
+        external_html+='<details class="timer-section"><summary>'+t('Externe Restlaufzeiten','External countdowns')+'</summary><p class="timer-hint">'+t('Home-Assistant-Timer und Sensoren mit Endzeitpunkt; nur Anzeige, keine Steuerung.','Home Assistant timers and end-time sensors; display only.')+'</p><input type="hidden" name="timer_external_present" value="1">'
+        if not sources:external_html+='<p class="timer-hint">'+t('Keine passenden Entitäten gefunden.','No compatible entities found.')+'</p>'
+        for eid,name in sources.items():external_html+='<label><input type="checkbox" name="timer_external_source" value="'+esc(eid)+'"'+(' checked' if eid in selected else '')+'> '+esc(name)+'</label>'
+        external_html+='</details>'
     out += '<section class="timer-section timer-manual-section"><div class="timer-section-head"><h4>'+t('Manueller Timer','Manual timer')+'</h4><span class="timer-muted">'+t('Standard beim Öffnen','Default when opened')+'</span></div><div class="timer-manual-editor">'
     manual_h, manual_m = duration_parts(cfg['manual_seconds'])
     out += '<div class="timer-default-duration"><span>'+t('Startwert','Default duration')+'</span>'
@@ -203,6 +215,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     for preset in cfg['presets']:
         out += _preset_row(preset, en, tones, is_presto)
     out += '</div><div class="timer-actions"><button class="secondary" type="button" id="timer-add">+ '+t('Vorlage hinzufügen','Add preset')+'</button></div></section>'
+    out+=external_html
     out += '<datalist id="timer-ha-entities">'
     for record in ha_states or ():
         eid = str(record.get('entity_id',''))
@@ -213,7 +226,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=()):
     out += '<datalist id="timer-light-entities">' + ''.join('<option value="'+esc(str(r.get('entity_id','')))+'">'+esc(str((r.get('attributes') or {}).get('friendly_name') or r.get('entity_id','')) )+'</option>' for r in (ha_states or ()) if str(r.get('entity_id','')).startswith('light.')) + '</datalist>'
     out += '<div class="timer-actions"><button type="submit">'+t('Alle Änderungen speichern','Save all changes')+'</button></div></form>'
     out += '<section class="timer-section"><details class="timer-card"><summary><strong>'+t('Klangdateien','Sound files')+'</strong><span>'+t('Eigene MP3 hochladen','Upload your MP3')+'</span></summary><div class="timer-card-content">'
-    out += '<p class="timer-hint">'+t('Optional: Einen eigenen kurzen MP3-Ton für Alarmaktionen hochladen. Audioausgaben werden unter Master → System gesucht und stehen allen Timern zur Verfügung.', 'Optional: Upload a short MP3 sound for alarms. Discover audio outputs under Master → System; they will be available to all timers.')+'</p>'
+    out += '<p class="timer-hint">'+t('Optional: Einen eigenen kurzen MP3-Ton für Alarmaktionen hochladen. Audioausgaben werden unter Mein Zuhause → Integrationen gesucht und stehen allen Timern zur Verfügung.', 'Optional: Upload a short MP3 sound for alarms. Discover audio outputs under My home → Integrations; they will be available to all timers.')+'</p>'
     out += '<form method="post" action="/multi/badgeware/timer-audio-upload" enctype="multipart/form-data" class="timer-audio-upload">'
     out += '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="badgeware_id" value="'+esc(key)+'">'
     out += '<label>'+t('MP3 auswählen (max. 128 KiB)','Choose MP3 (max. 128 KiB)')+'<input type="file" name="timer_audio_upload" accept="audio/mpeg,.mp3" required></label>'

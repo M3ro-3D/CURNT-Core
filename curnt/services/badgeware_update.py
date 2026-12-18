@@ -1,11 +1,12 @@
 """Explicit, authenticated application-file updates; never firmware or credentials."""
-import hashlib,json,re,secrets,threading,time
+import hashlib,json,re,secrets,threading,time,logging
 from urllib.parse import urlsplit,parse_qs
 from curnt.atomic_io import atomic_write_json
 from curnt.services import badgeware,badgeware_package as packages,tufty_update_package as tufty_packages
 from curnt.services.tufty_power import authorized,timer_idle
 from curnt.version import VERSION
 LOCK=threading.RLock()
+LOG=logging.getLogger(__name__)
 
 
 def files():
@@ -14,7 +15,9 @@ def files():
 def _hardware(path,key):
     item=badgeware.entries(badgeware.load(path)).get(key)
     if not item: raise ValueError('Badgeware device required')
-    return badgeware.hardware_type(item)
+    hardware=badgeware.hardware_type(item)
+    if hardware=="android": raise ValueError("Android uses APK updates")
+    return hardware
 
 def _selected(path,key,source=None):
     if _hardware(path,key)=='tufty':
@@ -26,10 +29,6 @@ def available(path,key=None):
     with LOCK:
         source,version,_=packages.selected(path) if key is None else _selected(path,key)
         return {'source':source,'version':version}
-
-def _presto(path,key):
-    item=badgeware.entries(badgeware.load(path)).get(key)
-    if not item or badgeware.hardware_type(item)!='presto': raise ValueError('Presto required')
 
 def _ensure_idle(path,hardware=None):
     entries=badgeware.entries(badgeware.load(path))
@@ -87,6 +86,7 @@ def overview(path):
             try:
                 # Avoid hashing/compiling every file on each Overview render.
                 hardware=badgeware.hardware_type(item)
+                if hardware=='android': continue
                 if hardware=='tufty' and not tufty_packages.package_path(path).is_file():
                     if not tufty_packages.tufty_download.enabled_apps(badgeware.load(path),key):continue
                     target=VERSION
@@ -116,6 +116,7 @@ def handle(h,path):
     key,item=authorized(badgeware.load(path),h.headers.get('Authorization'))
     if key is None: return h.send_json({'error':'unauthorized'},403)
     hardware=badgeware.hardware_type(item)
+    if hardware=='android':return h.send_json({'error':'android_apk_required'},403)
     u=urlsplit(h.path); q=parse_qs(u.query)
     def val(k):
         v=q.get(k,['']); return v[0] if len(v)==1 else ''
@@ -134,6 +135,7 @@ def handle(h,path):
                     _,target,payload=_selected(path,key,s.get('source','bundled'))
                     if s.get('target')!=target or s.get('files')!=packages.manifest(payload): s['state']='failed'
                 except (ValueError,OSError): s['state']='failed'
+            package_error=False
             if s.get('state') not in ('queued','downloading'):
                 try:
                     # No forced downgrade, no automatic retry after a failed or
@@ -145,8 +147,11 @@ def handle(h,path):
                         blocked=s.get('state') in ('failed','cancelled') and s.get('target')==target and s.get('source')==source
                         if not blocked and (is_newer(version,target) or version=='unknown') and timer_idle(path,key):
                             s=doc[key]=_job(s,source,target,payload)
-                except (ValueError,OSError):pass
+                except (ValueError,OSError) as exc:
+                    package_error=True
+                    LOG.warning('Badgeware OTA package unavailable (%s): %s',hardware,str(exc))
             _save(path,doc)
+            if package_error:return h.send_json({'available':False,'reason':'package_unavailable'})
             if s.get('state') not in ('queued','downloading') or not timer_idle(path,key): return h.send_json({'available':False})
             return h.send_json({'available':True,'job':s['job'],'version':s['target'],'files':s['files']})
         if u.path.endswith('/file'):

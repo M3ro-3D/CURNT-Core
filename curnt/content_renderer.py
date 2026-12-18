@@ -393,7 +393,8 @@ def _overview_external_renderer(
             attrs = entity.attributes or {}
             canvas.section("Musik", compact=True)
             canvas.text(str(attrs.get("media_title", "")).strip() or "–", size=20, bold=True, spacing=4, max_lines=1)
-            canvas.text(str(attrs.get("media_artist", "")).strip() or "–", size=18, bold=False, spacing=5, max_lines=1)
+            if not (attrs.get("audio_source")=="radio" and (data.get("spotify") or {}).get("radio_subline",True) is False):
+                canvas.text(str(attrs.get("media_artist", "")).strip() or "–", size=18, bold=False, spacing=5, max_lines=1)
             return
         if module_id == "printer":
             info = context.payloads.printer(states, entities, context.timezone, context.printer_provider, context.printer_material_entities)
@@ -435,48 +436,6 @@ def _overview_external_renderer(
         render_declarative_module(canvas, manifest, cfg, states, "overview", timezone_name=timezone_name, language=language)
     return draw
 
-def _render_overview_extras(
-    canvas: Canvas, data: dict[str, Any], states: Mapping[str, EntityState],
-    context: RenderContext, services: RenderServices, now: datetime,
-) -> None:
-    """Render selected non-legacy Overview slots after the built-in view content."""
-    entities = context.entities
-    spotify_rendered = False
-    if context.enabled("spotify", False):
-        entity = states.get(str(entities.get("spotify_entity", "")))
-        if entity is not None and str(entity.state).strip().lower() == "playing":
-            attrs = entity.attributes or {}
-            title = str(attrs.get("media_title", "")).strip() or "–"
-            artist = str(attrs.get("media_artist", "")).strip() or "–"
-            canvas.section("Musik", compact=True)
-            canvas.text(title, size=20, bold=True, spacing=4, max_lines=1)
-            canvas.text(artist, size=18, bold=False, spacing=5, max_lines=1)
-            spotify_rendered = True
-
-    manifests = services.custom_manifests or {}
-    configs = services.custom_configs or {}
-    selected_ids = list(context.overview_selected_ids)
-    # Outer module boundaries belong to CURNT, not to an individual built-in
-    # or community module. Built-ins already enter through Canvas.section()/
-    # centered_section(); custom/API-2 modules need the same single boundary
-    # before their own layout starts. Never draw one before the first module.
-    previous_module_rendered = any(
-        mid in {"warnings", "weather", "football", "printer", "public_transport"}
-        for mid in selected_ids
-    )
-    previous_module_rendered = previous_module_rendered or spotify_rendered
-    for module_id in context.overview_custom_ids:
-        manifest = manifests.get(module_id)
-        if manifest is None:
-            continue
-        if previous_module_rendered:
-            canvas.y += 12
-            if canvas.y + 18 <= CONTENT_BOTTOM:
-                canvas.rule()
-                canvas.y += 14
-        cfg = dict(configs.get(module_id, {}))
-        render_declarative_module(canvas, manifest, cfg, states, "overview", timezone_name=context.timezone, language=context.language)
-        previous_module_rendered = True
 
 
 def render_content(

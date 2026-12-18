@@ -169,6 +169,8 @@ def config(doc, key):
     p = target.get('timer_presets')
     presets = [v for v in p if isinstance(v, dict)] if isinstance(p, list) else []
     return {'enabled': target.get('timer_enabled', False) is True,
+            'shared': target.get('timer_shared', False) is True,
+            'external_sources':target.get('timer_external_sources',[]),
             'manual_seconds': target.get('timer_manual_seconds', MANUAL_SECONDS_DEFAULT),
             'manual_action': target.get('timer_manual_action') or {'type': 'none', 'entity': ''},
             'manual_alarm': _alarm(target.get('timer_manual_alarm') or {}),
@@ -233,6 +235,14 @@ def configure(path, key, form):
                       timer_manual_seconds=manual, timer_manual_action=manual_action,
                       timer_manual_alarm=manual_alarm,
                       timer_presets=presets)
+        if 'timer_shared_present' in form:
+            target['timer_shared'] = first('timer_shared') == '1'
+        if 'timer_external_present' in form:
+            from curnt.services.external_timers import choices
+            from curnt.web_setup_cache import load_ha_entity_cache
+            known=choices(load_ha_entity_cache()[0]);selected=form.get('timer_external_source',[])
+            if len(selected)>12 or any(eid not in known and eid not in target.get('timer_external_sources',[]) for eid in selected):raise ValueError('Ungültige Restlaufzeitquelle')
+            target['timer_external_sources']=list(dict.fromkeys(selected))
         atomic_write_json(path, doc, mode=0o600)
 
 
@@ -292,8 +302,29 @@ def state(config_path, key, setup):
         return _snapshot(run, setup)
 
 
-def command(config_path, key, setup, payload):
-    if not isinstance(payload, dict) or payload.get('command') not in ('start', 'stop', 'ack', 'reset'):
+def shared_runs(config_path, key, setup):
+    if not setup.get('shared'): return []
+    with _FILE_LOCK:
+        doc=badgeware.load(config_path); rows=[]
+        for owner,run in _read(_runtime_path(config_path)).items():
+            if owner==key or owner not in badgeware.entries(doc) or not isinstance(run,dict): continue
+            other=config(doc,owner)
+            if not other['enabled'] or not other['shared'] or run.get('status') not in ('running','firing','alarm'): continue
+            state=_snapshot(run,other)
+            rows.append({**{k:state[k] for k in ('run_id','name','status','seconds','remaining','needs_ack','alarm_mode')},
+                         'device':badgeware.entries(doc)[owner]['name']})
+        return sorted(rows,key=lambda x:(x['status']!='alarm',x['remaining'],x['device']))
+
+
+def shared_command(config_path, key, payload, *, android_client=False):
+    if not android_client or payload.get('command') not in ('stop','extend','ack') or not isinstance(payload.get('expected_run_id'),str):
+        raise ValueError('Invalid shared timer command')
+    command(config_path,key,None,{'command':payload['command'],'expected_run_id':payload['expected_run_id']},android_client=True,shared_authorized=True)
+    return {'ok':True}
+
+
+def command(config_path, key, setup, payload, *, android_dock=None, android_client=False, shared_authorized=False):
+    if not isinstance(payload, dict) or payload.get('command') not in ('start', 'stop', 'ack', 'reset', 'extend'):
         raise ValueError('Ungültiger Timer-Befehl')
     path = _runtime_path(config_path)
     stop_job = None
@@ -301,9 +332,30 @@ def command(config_path, key, setup, payload):
     # Serialize acknowledgement with an in-flight HA light transition.
     with LIGHT_LOCK, _FILE_LOCK:
         all_runs = _read(path)
+        if shared_authorized:
+            # Resolve the original owner inside the mutation lock, then release
+            # locks before any HA/audio I/O (same ordering as local commands).
+            doc=badgeware.load(config_path)
+            if key not in badgeware.entries(doc) or not config(doc,key)['enabled'] or not config(doc,key)['shared']:
+                raise PermissionError('Shared timers disabled')
+            rid=payload.get('expected_run_id')
+            owners=[k for k,v in all_runs.items() if isinstance(v,dict) and v.get('run_id')==rid]
+            if len(owners)!=1 or owners[0]==key or owners[0] not in badgeware.entries(doc):raise ValueError('Timer changed')
+            key=owners[0]; setup=config(doc,key)
+            if not setup['enabled'] or not setup['shared']:raise PermissionError('Shared timers disabled')
         current = all_runs.get(key) or {}
         op = payload['command']
-        if op == 'reset':
+        expected=payload.get('expected_run_id')
+        if expected is not None or op=='extend':
+            if not shared_authorized and (not android_client or badgeware.hardware_type(badgeware.entries(badgeware.load(config_path)).get(key,{})) not in ('presto','android')):
+                raise PermissionError('Android Presto required')
+            if not isinstance(expected,str) or not expected or expected!=current.get('run_id') or op not in ('extend','stop','ack'):
+                raise ValueError('Timer changed')
+        if op == 'extend':
+            if current.get('status')!='running' or current['deadline']<=time.time():raise ValueError('Kein laufender Timer')
+            if current['seconds']+60>MAX_SECONDS:raise ValueError('Maximal 12 Stunden')
+            all_runs[key]={**current,'seconds':current['seconds']+60,'deadline':current['deadline']+60}
+        elif op == 'reset':
             if current.get('status') in ('running', 'firing', 'alarm'):
                 raise ValueError('Timer oder Alarm ist noch aktiv')
             if current.get('light_phase') in ('start', 'on', 'off') or current.get('restore_status') in ('pending', 'reserved'):
@@ -341,7 +393,7 @@ def command(config_path, key, setup, payload):
                 raise ValueError('Unbekannte Timer-Vorlage')
             if index == 0:
                 item=badgeware.entries(badgeware.load(config_path)).get(key,{})
-                seconds = _valid_seconds(payload.get('seconds'), precise=badgeware.hardware_type(item)=='presto')
+                seconds = _valid_seconds(payload.get('seconds'), precise=badgeware.hardware_type(item) in ('presto','android'))
                 name, action, alarm = 'Manuell', setup['manual_action'], setup['manual_alarm']
             else:
                 selection = setup['presets'][index-1]
@@ -349,7 +401,7 @@ def command(config_path, key, setup, payload):
             timer_room=payload.get('timer_room')
             if timer_room is not None:
                 doc=badgeware.load(config_path)
-                if badgeware.hardware_type(badgeware.entries(doc).get(key,{}))!='presto':
+                if badgeware.hardware_type(badgeware.entries(doc).get(key,{})) not in ('presto','android'):
                     raise PermissionError('Presto required')
                 if not isinstance(timer_room,str) or timer_room not in badgeware.presto_timer_choices(doc,key):
                     raise ValueError('Timer room not allowed or no chime output')
@@ -362,11 +414,16 @@ def command(config_path, key, setup, payload):
                 doc = badgeware.load(config_path)
                 if (device(doc,key).get('nfc_reader_enabled') is True and
                         (payload.get('retained_dock') is not True or badgeware.nfc_settings(doc,key)['nfc_retention_minutes'])):
-                    target = (doc.get('nfc_tag_audio_targets') or {}).get(normalize_uid(uid))
+                    from curnt.services.unified_audio import nfc_chime
+                    target = nfc_chime(doc,normalize_uid(uid))
                     # Legacy installations only routed an already enabled speaker.
                     # Explicit NFC mode also supports NFC-only chimes.
                     if target and (alarm['output']=='nfc' or alarm.get('speaker')) and alarm.get('tone') != 'none':
                         alarm = dict(alarm, speaker=validate_target(target))
+            if android_dock is not None and timer_room is None and alarm['output'] != 'fixed' and (alarm['output']=='nfc' or alarm.get('speaker')) and alarm.get('tone')!='none':
+                from curnt.services.android_nfc import gong_target
+                target=gong_target(badgeware.load(config_path),key,*android_dock)
+                if target:alarm=dict(alarm,speaker=target)
             light_entity = (alarm.get('light') or {}).get('entity')
             if light_entity and any(other_key != key and isinstance(other, dict)
                     and (other.get('alarm') or {}).get('light',{}).get('entity') == light_entity
@@ -867,11 +924,18 @@ def handle(handler, config_path, method):
         key, setup = _auth(config_path, handler.headers.get('Authorization'))
         route = urlsplit(handler.path).path.rsplit('/',1)[-1]
         if route == 'state' and method == 'GET':
-            return handler.send_json(state(config_path,key,setup))
+            data=state(config_path,key,setup)
+            if handler.headers.get('X-CURNT-Android')=='1' and badgeware.hardware_type(device(badgeware.load(config_path),key))=='android':
+                data['shared_runs']=shared_runs(config_path,key,setup)
+                from curnt.services.external_timers import snapshot as external_snapshot
+                data['external_timers']=external_snapshot(setup.get('external_sources',[]))
+            return handler.send_json(data)
         if route == 'command' and method == 'POST':
             size = int(handler.headers.get('Content-Length','0'))
             if not 0 < size <= 1024:raise ValueError('Ungültige Datenlänge')
             body = json.loads(handler.rfile.read(size))
+            if isinstance(body,dict) and body.get('shared') is True:
+                return handler.send_json(shared_command(config_path,key,body,android_client=handler.headers.get('X-CURNT-Android')=='1' and badgeware.hardware_type(device(badgeware.load(config_path),key))=='android'))
             if isinstance(body,dict) and body.get('command') == 'scan':
                 if device(badgeware.load(config_path),key).get('nfc_reader_enabled') is not True:
                     raise PermissionError('NFC-Leser deaktiviert')
@@ -883,7 +947,14 @@ def handle(handler, config_path, method):
                     and device(badgeware.load(config_path),key).get('nfc_reader_enabled') is True):
                 from curnt.services.nfc_tags import observe
                 observe(config_path,handler.headers.get('Authorization'),body['dock_uid'])
-            return handler.send_json(command(config_path,key,setup,body))
+            android_dock=None
+            if (isinstance(body,dict) and body.get('command')=='start' and body.get('prefer_nfc') is True
+                    and handler.headers.get('X-CURNT-Android')=='1'):
+                from curnt.services.android_nfc import header_uid
+                uid=header_uid(handler.headers)
+                if uid:android_dock=(uid,handler.headers.get('X-CURNT-Room',''))
+            return handler.send_json(command(config_path,key,setup,body,android_dock=android_dock,android_client=handler.headers.get('X-CURNT-Android')=='1'))
+
         return handler.send_json({'error':'not_found'},404)
     except PermissionError:
         return handler.send_json({'error':'unauthorized'},403)

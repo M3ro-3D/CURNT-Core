@@ -60,7 +60,13 @@ def _get_camera_frame(config):
             CAMERA_ATTEMPTS[key]=now
             thread=threading.Thread(target=_camera_snapshot,args=(key,config['camera'],CAMERA_GENERATION),daemon=True,name='curnt-prusa-camera')
             CAMERA_WORKERS[key]=thread
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                # Failed startup must not permanently consume the decoder slot.
+                CAMERA_WORKERS.pop(key,None)
+                CAMERA_SLOTS.release()
+                logger.warning('Prusa-Kamera: Worker konnte nicht gestartet werden')
         return existing[1] if existing is not None and now-existing[0] < 120 else None
 
 

@@ -62,13 +62,14 @@ def _browser_display_preview(mode: str, data: dict | None = None, states_raw: li
     preview_data.setdefault("_private_dir", str(CONFIG_PATH.parent))
     preview_states = states_raw if states_raw is not None else load_ha_entity_cache()[0]
     from curnt.services.spotify_runtime import read_snapshot
-    native = read_snapshot(CONFIG_PATH.parent).get("entity")
+    spotify_snapshot = read_snapshot(CONFIG_PATH.parent)
+    native = spotify_snapshot.get("entity")
     if native:
         preview_states = [item for item in preview_states if item.get("entity_id") != native["entity_id"]] + [native]
     from curnt.services.prusa_runtime import read_snapshot as prusa_snapshot
     preview_states = list(preview_states) + prusa_snapshot(CONFIG_PATH.parent)
     from curnt.services.music_display_state import web_states
-    preview_states = web_states(CONFIG_PATH.parent, preview_states, preview_data)
+    preview_states = web_states(CONFIG_PATH.parent, preview_states, preview_data, spotify_snapshot=spotify_snapshot)
     manifests = {item.id: item for item in ModuleRegistry(MODULE_REGISTRY_PATH).list()}
     custom_configs = load_module_configs(preview_data)
     return render_browser_preview(mode, preview_data, preview_states, view, force_module, custom_manifests=manifests, custom_configs=custom_configs, battery_percent=battery_percent)
@@ -812,6 +813,8 @@ def create_configuration(
             ha_music_entity = str(dict(old.get("spotify", {})).get("ha_entity", ""))
         music_entity = DIRECT_ENTITY_ID if music_provider == "spotify_direct" else ha_music_entity
         lines += ["", "[spotify]", f"provider = {quote(music_provider)}", f"entity = {quote(music_entity)}", f"source = {quote(music_source)}"]
+        subline = checked(_first(form, "spotify_radio_subline", "")) if "spotify_radio_subline_present" in form else bool(dict(old.get("spotify", {})).get("radio_subline", True))
+        lines.append(f"radio_subline = {str(subline).lower()}")
         drift = checked(_first(form, "spotify_ambient_drift", "on" if dict(old.get("spotify", {})).get("ambient_drift") is True else ""))
         lines.append(f"ambient_drift = {str(drift).lower()}")
         if ha_music_entity:
@@ -922,6 +925,8 @@ def main() -> None:
     from curnt.web_context import store_for
     start_worker(CONFIG_PATH.parent / 'tufty_music.json',
                  lambda: store_for(CONFIG_PATH).local_role() in {'active', 'standalone'})
+    from curnt.services.silk_discovery import start_worker as start_discovery
+    start_discovery(CONFIG_PATH.parent,lambda: store_for(CONFIG_PATH).local_role() in {'active','standalone'})
     print(f"CURNT Websetup: http://{socket.gethostname()}.local:{PORT}")
     import threading
     from curnt.tufty_tls import TuftyHTTPSServer, context, PORT as TLS_PORT

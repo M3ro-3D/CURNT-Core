@@ -28,6 +28,11 @@ def music_idle(doc, header, private):
     cfg = authenticated_config(header, doc)
     if cfg is None:
         return True  # Music Remote is not enabled for this device.
+    if cfg.get('provider')=='music_assistant':
+        from curnt.services.tufty_music_api import get_state
+        if not selected_room(cfg):return False
+        s=get_state(cfg,private)
+        return s.get('playing') is False and s.get('ha_state') in ('idle','paused')
     target=selected_room(cfg)
     if target and target in radio_rooms(cfg):
         from pathlib import Path

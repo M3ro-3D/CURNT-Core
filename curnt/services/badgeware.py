@@ -8,11 +8,11 @@ from pathlib import Path
 from curnt.atomic_io import atomic_write_json
 from curnt.services.spotify_direct import authorized_client_id
 
-HARDWARE_TYPES = ("tufty", "presto")
+HARDWARE_TYPES = ("tufty", "presto", "android")
 
 def hardware_type(item):
     value = item.get("hardware", "tufty") if isinstance(item, dict) else "tufty"
-    return value if value in HARDWARE_TYPES else "tufty"
+    return "android" if value == "web" else value if value in HARDWARE_TYPES else "tufty"
 
 def load(path):
     try:
@@ -35,20 +35,23 @@ def locked(path):
 def entries(doc):
     result = {}
     if isinstance(doc.get('token'), str) and len(doc['token']) >= 32:
-        result['legacy'] = {'name': 'Tufty (bestehend)', 'token': doc['token'], 'provider': doc.get('provider', 'home_assistant'), 'application': 'curnt_music', 'hardware': 'tufty'}
+        result['legacy'] = {'name': 'Tufty (bestehend)', 'token': doc['token'], 'provider': doc.get('provider', 'home_assistant'), 'application': 'curnt_music', 'hardware': 'tufty', 'spotify_profile': doc.get('spotify_profile','default'), 'display_name': doc.get('display_name','')}
     devices = doc.get('badgeware', {})
     if not isinstance(devices, dict):
         return result
     for key, item in devices.items():
         if key != 'legacy' and isinstance(item, dict) and isinstance(item.get('name'), str) and isinstance(item.get('token'), str) and len(item['token']) >= 32:
             entry = dict(item)
-            entry['hardware'] = hardware_type(item)
+            entry['hardware'] = hardware_type(item)  # shared Android-compatible service contract
+            if item.get('web_remote') is True or item.get('hardware') == 'web':
+                entry.update(device_class='web', web_remote=True)
             result[key] = entry
     return result
 
 
 def add(path, name, *, application=None, hardware="tufty"):
-    hardware = hardware_type({"hardware": hardware})
+    web_remote = hardware == "web"
+    hardware = "web" if web_remote else hardware_type({"hardware": hardware})
     path = Path(path)
     name = name.strip()
     if not 1 <= len(name) <= 64 or any(ord(c) < 32 for c in name):
@@ -62,6 +65,8 @@ def add(path, name, *, application=None, hardware="tufty"):
             raise ValueError('Gerätename bereits vorhanden.')
         key = uuid.uuid4().hex
         doc.setdefault('badgeware', {})[key] = {'name': name, 'application': application or '', 'provider': 'spotify_direct', 'token': secrets.token_urlsafe(32), 'hardware': hardware}
+        if web_remote:
+            doc['badgeware'][key].update(web_remote=True, device_class="web", nfc_reader_enabled=False)
         atomic_write_json(path, doc, mode=0o600)
     return key
 
@@ -285,25 +290,29 @@ def fixed_room(doc, key):
     return value.strip() if isinstance(value, str) else ''
 
 
-def resolved_fixed_room(doc, key):
+def resolved_fixed_room(doc, key, *, device_entries=None):
     registry = doc.get('room_control_rooms', {})
     value = fixed_room(doc, key)
     if value in registry: return value
     matches = [rid for rid, room in registry.items() if value and room.get('name','').casefold() == value.casefold()]
     if len(matches)==1: return matches[0]
     if not value:
-        allowed=[rid for rid in entries(doc).get(key,{}).get('room_access',[]) if rid in registry]
+        device_entries = entries(doc) if device_entries is None else device_entries
+        if device_entries.get(key, {}).get('fixed_room_explicit') is True: return ''
+        allowed=[rid for rid in device_entries.get(key,{}).get('room_access',[]) if rid in registry]
         if len(allowed)==1: return allowed[0]
     return ''
 
 
 def presto_room_choices(doc,key):
-    item=entries(doc).get(key,{})
-    default=resolved_fixed_room(doc,key)
+    device_entries=entries(doc)
+    item=device_entries.get(key,{})
+    default=resolved_fixed_room(doc,key,device_entries=device_entries)
     mapping=item.get('presto_room_targets',{})
     if not isinstance(mapping,dict):mapping={}
     registry=doc.get('room_control_rooms',{})
-    return {rid:{'id':rid,'name':room.get('name',''),'music_target':item.get('presto_music_target','') if rid==default else mapping[rid]}
+    from curnt.services.room_targets import target
+    return {rid:{'id':rid,'name':room.get('name',''),'music_target':target(doc,rid,item.get('provider','home_assistant'),item.get('presto_music_target','') if rid==default else mapping[rid])}
             for rid,room in registry.items() if rid==default or (rid in mapping and isinstance(mapping[rid],str))}
 
 
@@ -328,32 +337,35 @@ def presto_timer_targets(doc):
     result={}
     for rid in doc.get('room_control_rooms',{}):
         options=candidates.get(rid,set())
-        target=configured.get(rid,next(iter(options)) if len(options)==1 else '')
+        from curnt.services.unified_audio import chime
+        unified=chime(doc,rid)
+        target=unified if unified is not None else configured.get(rid,next(iter(options)) if len(options)==1 else '')
         if not isinstance(target,str) or not target:continue
         try:result[rid]=validate_target(target)
         except (ValueError,TypeError,OSError):continue
     return result
 
 
-def presto_timer_choices(doc,key):
-    if hardware_type(entries(doc).get(key,{}))!='presto':return {}
+def presto_timer_choices(doc,key,*,room_choices=None):
+    if hardware_type(entries(doc).get(key,{})) not in ('presto','android'):return {}
     targets=presto_timer_targets(doc)
-    return {rid:{'id':rid,'name':room['name']} for rid,room in presto_room_choices(doc,key).items() if rid in targets}
+    if room_choices is None:room_choices=presto_room_choices(doc,key)
+    return {rid:{'id':rid,'name':room['name']} for rid,room in room_choices.items() if rid in targets}
 
 
-def configure_presto_timer_targets(path, mapping):
+def configure_presto_timer_targets(path, mapping, *, partial=False):
     from curnt.services.tufty_audio_outputs import cached_outputs,validate_target
     if not isinstance(mapping,dict):raise ValueError('Invalid chime room settings')
     with locked(path) as doc:
         registry=doc.get('room_control_rooms',{})
-        if set(mapping)!=set(registry):raise ValueError('Room list changed; reload settings')
+        if (partial and (len(mapping)!=1 or not set(mapping)<=set(registry))) or (not partial and set(mapping)!=set(registry)):raise ValueError('Room list changed; reload settings')
         available={item['location'] for item in cached_outputs(Path(path).parent)}
         previous=presto_timer_targets(doc)
         for rid,value in mapping.items():
             if not isinstance(value,str) or (value and value not in available and previous.get(rid)!=value):
                 raise ValueError('Unknown chime output')
             if value:validate_target(value)
-        doc['presto_timer_room_targets']=dict(mapping)
+        doc['presto_timer_room_targets']={**(doc.get('presto_timer_room_targets') or {}),**mapping} if partial else dict(mapping)
         atomic_write_json(path,doc,mode=0o600)
 
 
@@ -373,7 +385,7 @@ def configure_presto_standby(path,key,seconds):
 def configure_presto_room(path, key, room_id, music_target, room_targets=None):
     with locked(path) as doc:
         item = entries(doc).get(key)
-        if not item or hardware_type(item) != 'presto': raise ValueError('Presto required')
+        if not item or hardware_type(item) not in ('presto','android'): raise ValueError('Presto required')
         if room_id and room_id not in doc.get('room_control_rooms', {}): raise ValueError('Unbekannter Raum')
         if len(music_target)>256 or any(ord(c)<32 for c in music_target): raise ValueError('Ungültiges Musikziel')
         target=doc['badgeware'][key]
@@ -381,6 +393,49 @@ def configure_presto_room(path, key, room_id, music_target, room_targets=None):
             if not isinstance(room_targets,dict) or any(r not in doc.get('room_control_rooms',{}) or not isinstance(t,str) or len(t)>256 or any(ord(c)<32 for c in t) for r,t in room_targets.items()):raise ValueError('Ungültige Raumfreigabe')
             target['presto_room_targets']={r:t.strip() for r,t in room_targets.items()}
         target.update(fixed_room=room_id, presto_music_target=music_target.strip())
+        atomic_write_json(path,doc,mode=0o600)
+
+
+# The old per-device target fields remain a compatibility fallback, not an
+# editable second source of room configuration. Room access is saved alone.
+KEEP_UNRESOLVED_ROOM = '__keep_unresolved_room__'
+
+def configure_presto_room_access(path, key, room_id, allowed_rooms):
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if not item or hardware_type(item) not in ('presto','android'):
+            raise ValueError('Presto / Android required')
+        registry = doc.get('room_control_rooms', {})
+        if not isinstance(allowed_rooms, (list, tuple)) or any(not isinstance(r,str) or r not in registry for r in allowed_rooms):
+            raise ValueError('Ungültige Raumfreigabe')
+        old_default = resolved_fixed_room(doc,key)
+        old_target = item.get('presto_music_target','')
+        old_mapping = item.get('presto_room_targets',{})
+        if not isinstance(old_mapping,dict): old_mapping={}
+        old_mapping={r:v for r,v in old_mapping.items() if isinstance(v,str)}
+        if not isinstance(old_target,str):old_target=''
+        if room_id == KEEP_UNRESOLVED_ROOM:
+            if old_default or not (fixed_room(doc,key) or old_target):
+                raise ValueError('Keine bisherige Raumzuordnung vorhanden')
+            new_room = fixed_room(doc,key)
+            new_target = old_target
+            explicit_default = item.get('fixed_room_explicit',False) is True
+        else:
+            if not isinstance(room_id,str) or (room_id and room_id not in registry):
+                raise ValueError('Unbekannter Raum')
+            new_room = room_id
+            # Never move the previous room's speaker to another room.
+            new_target = old_target if room_id and room_id == old_default else old_mapping.get(room_id,'') if room_id else ''
+            explicit_default = not bool(room_id)
+        mapping = {rid:old_mapping.get(rid,'') for rid in dict.fromkeys(allowed_rooms)}
+        # If the previous standard room is now an additional room, retain its
+        # previously effective legacy fallback even when its old mapping differs.
+        if old_default in mapping and old_default != new_room:
+            mapping[old_default] = old_target
+        target = doc['badgeware'][key]
+        target.update(fixed_room=new_room,presto_music_target=new_target,presto_room_targets=mapping)
+        if explicit_default: target['fixed_room_explicit']=True
+        else: target.pop('fixed_room_explicit',None)
         atomic_write_json(path,doc,mode=0o600)
 
 
@@ -399,7 +454,13 @@ def configure_fixed_room(path, key, room_name):
 def configure_provider(path, key, provider, entity_id, private):
     """Select a source per badge; no cross-device or module mutation."""
     import re
-    if provider not in ('spotify_direct','home_assistant','radio_browser'):
+    combined = provider == 'all'
+    if combined:
+        from curnt.services import music_assistant as ma
+        if hardware_type(entries(load(path)).get(key,{})) != 'android':raise ValueError('Kombinierte Musikquellen benötigen Android.')
+        if not ma.enabled(Path(path).parent):raise ValueError('Music Assistant zuerst unter Integrationen einrichten.')
+        provider = 'spotify_direct'
+    if provider not in ('spotify_direct','home_assistant','radio_browser','music_assistant','alexa'):
         raise ValueError('Ungültige Musikquelle.')
     if provider == 'home_assistant':
         ha = private.get('home_assistant') or {}
@@ -407,36 +468,50 @@ def configure_provider(path, key, provider, entity_id, private):
             raise ValueError('Home Assistant zuerst am Master einrichten.')
         if not re.fullmatch(r'media_player\.[a-z0-9_]+',entity_id or ''):
             raise ValueError('Home Assistant Media-Player auswählen.')
+    elif provider=='alexa':
+        from curnt.services import alexa
+        if hardware_type(entries(load(path)).get(key,{})) not in ('android','presto') or not alexa.enabled(Path(path).parent):raise ValueError('Alexa zuerst unter Integrationen einrichten; nur Android und Presto unterstützt.')
+    elif provider=='music_assistant':
+        from curnt.services import music_assistant as ma
+        if not ma.enabled(Path(path).parent):raise ValueError('Music Assistant zuerst unter Integrationen einrichten.')
     elif provider=='radio_browser':
-        from curnt.services import radio_browser
-        if not radio_browser.configured(Path(path).parent):raise ValueError('Radio Browser zuerst unter Integrationen einrichten.')
-    elif not authorized_client_id(Path(path).parent / 'spotify_direct_tokens.json'):
+        from curnt.services import radio_browser, ard_sounds
+        if not (radio_browser.configured(Path(path).parent) or ard_sounds.targets(Path(path).parent)):raise ValueError('Radio Browser oder ARD Sounds zuerst unter Integrationen einrichten.')
+    elif not __import__('curnt.services.spotify_profiles',fromlist=['configured']).configured(entries(load(path)).get(key,{}).get('spotify_profile','default'),Path(path).parent):
         raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
     with locked(path) as doc:
         item = entries(doc).get(key)
         if item is None:
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
-        target.update(provider=provider, application='curnt_music')
+        target.update(provider=provider, application='curnt_music', combined_music=combined)
         if provider == 'home_assistant': target['entity_id']=entity_id
         atomic_write_json(path,doc,mode=0o600)
 
 
 def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
                          categories=None, sorting=None, podcast=None,
-                         insert=None, remove=None, docks=None):
+                         insert=None, remove=None, docks=None, spotify_profile=None):
     """Save the combined MUSIC REMOTE form as a single validated transaction.
 
     Legacy single-section writers remain available for older callers.  With
-    ``mode=None`` only an unconfigured app is activated; previously saved
-    display/media/dock fields are preserved.
+    ``mode=None`` preserves display settings. Media fields are independently
+    validated when provided; omitted media fields preserve stored settings.
     """
     import re
     from curnt.services.tufty_library import CATEGORIES, SORT_MODES, PODCAST_MODES
     from curnt.services.tufty_dock import normalize_uid
 
     path = Path(path)
-    if provider not in ('spotify_direct', 'home_assistant','radio_browser'):
+    from curnt.services import spotify_profiles as profiles
+    if spotify_profile is not None:profiles.slot(spotify_profile)
+    combined = provider == 'all'
+    if combined:
+        from curnt.services import music_assistant as ma
+        if hardware_type(entries(load(path)).get(key,{})) != 'android':raise ValueError('Kombinierte Musikquellen benötigen Android.')
+        if not ma.enabled(Path(path).parent):raise ValueError('Music Assistant zuerst unter Integrationen einrichten.')
+        provider = 'spotify_direct'
+    if provider not in ('spotify_direct', 'home_assistant','radio_browser','music_assistant','alexa'):
         raise ValueError('Ungültige Musikquelle.')
     if provider == 'home_assistant':
         ha = private.get('home_assistant') or {}
@@ -444,15 +519,22 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
             raise ValueError('Home Assistant zuerst am Master einrichten.')
         if not re.fullmatch(r'media_player\.[a-z0-9_]+', entity_id or ''):
             raise ValueError('Home Assistant Media-Player auswählen.')
+    elif provider=='alexa':
+        from curnt.services import alexa
+        if hardware_type(entries(load(path)).get(key,{})) not in ('android','presto') or not alexa.enabled(Path(path).parent):raise ValueError('Alexa zuerst unter Integrationen einrichten; nur Android und Presto unterstützt.')
+    elif provider=='music_assistant':
+        from curnt.services import music_assistant as ma
+        if not ma.enabled(Path(path).parent):raise ValueError('Music Assistant zuerst unter Integrationen einrichten.')
     elif provider=='radio_browser':
-        from curnt.services import radio_browser
-        if not radio_browser.configured(path.parent):raise ValueError('Radio Browser zuerst unter Integrationen einrichten.')
-    elif not authorized_client_id(path.parent / 'spotify_direct_tokens.json'):
+        from curnt.services import radio_browser, ard_sounds
+        if not (radio_browser.configured(path.parent) or ard_sounds.targets(path.parent)):raise ValueError('Radio Browser oder ARD Sounds zuerst unter Integrationen einrichten.')
+    elif not profiles.configured(spotify_profile if spotify_profile is not None else entries(load(path)).get(key,{}).get('spotify_profile','default'),path.parent):
         raise ValueError('Spotify zuerst unter Integrationen autorisieren.')
 
-    if mode is not None:
-        if mode not in PRESTO_DISPLAY_MODES:
-            raise ValueError('Ungültiger Displaymodus.')
+    if mode is not None and mode not in PRESTO_DISPLAY_MODES:
+        raise ValueError('Ungültiger Displaymodus.')
+    has_media = mode is not None or categories is not None or sorting is not None or podcast is not None
+    if has_media:
         if not isinstance(categories, list) or any(x not in CATEGORIES for x in categories):
             raise ValueError('Ungültige Medienkategorie.')
         if not isinstance(sorting,dict) or any(x not in CATEGORIES or v not in SORT_MODES for x,v in sorting.items()):
@@ -481,12 +563,16 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
         if mode is not None and mode not in supported_display_modes(item):raise ValueError('Ungültiger Displaymodus.')
-        previous_sorts = media_sort(doc,key) if mode is not None else None
-        target.update(provider=provider, application='curnt_music')
+        previous_sorts = media_sort(doc,key) if has_media else None
+        if provider=='spotify_direct' and spotify_profile is not None:
+            if not profiles.configured(spotify_profile,path.parent):raise ValueError('Spotify-Konto zuerst verbinden.')
+            target['spotify_profile']=spotify_profile
+        target.update(provider=provider, application='curnt_music', combined_music=combined)
         if provider == 'home_assistant':
             target['entity_id'] = entity_id
         if mode is not None:
             target['display_mode'] = mode
+        if has_media:
             if provider!='radio_browser':
                 target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
                 target['media_sort'] = {**previous_sorts, **sorting}
@@ -495,3 +581,36 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
         if has_docks:
             target.update(dock_insert_action=insert, dock_remove_action=remove, docks=normalized)
         atomic_write_json(path, doc, mode=0o600)
+
+
+def configure_personalization(path, key, *, display_name, spotify_profile):
+    from curnt.services import spotify_profiles as profiles
+    path=Path(path); name=None if display_name is None else str(display_name).strip()
+    if name is not None and (len(name)>64 or any(ord(c)<32 for c in name)): raise ValueError('Ungültiger Anzeigename.')
+    profile=profiles.slot(spotify_profile) if spotify_profile is not None else None
+    with locked(path) as doc:
+        item=entries(doc).get(key)
+        if item is None: raise ValueError('Badgeware-Gerät nicht gefunden.')
+        if profile not in (None,'default') and not profiles.configured(profile,path.parent): raise ValueError('Spotify-Profil zuerst autorisieren.')
+        target=doc if key=='legacy' else doc['badgeware'][key]
+        if name is not None: target['display_name']=name
+        if profile is not None:target['spotify_profile']=profile
+        atomic_write_json(path,doc,mode=0o600)
+
+
+def convert_to_android(path, key):
+    """Explicit in-place conversion of a previously paired phone profile."""
+    with locked(path) as doc:
+        item = entries(doc).get(key)
+        if not item or key == 'legacy' or hardware_type(item) != 'presto':
+            raise ValueError('Nur ein bestehendes Presto-Profil kann umgewandelt werden.')
+        doc['badgeware'][key]['hardware'] = 'android'
+        atomic_write_json(Path(path), doc, mode=0o600)
+
+
+def configure_header_weather(path,key,enabled):
+    with locked(path) as doc:
+        item=entries(doc).get(key)
+        if not item or hardware_type(item)!='android':raise ValueError('Nur Android-Geräte unterstützen diese Anzeige.')
+        doc['badgeware'][key]['header_weather_enabled']=bool(enabled)
+        atomic_write_json(Path(path),doc,mode=0o600)

@@ -275,12 +275,21 @@ def _refresh(path):
             _refreshing.discard(path)
 
 
+def _expire_results(now):
+    # Called under _lock; keep the active command, discard only invisible results.
+    for key, result in list(_results.items()):
+        if key != _job and now-result[0]>=120:
+            _results.pop(key,None)
+
+
 def options(path,key,state,target):
     path=str(path)
     with _lock:
+        now=time.monotonic()
+        _expire_results(now)
         result=_results.get(key)
         if result and result[1]!=target:result=None
-        info={'raumfeld_action':None,'raumfeld_job':result[2] if result and time.monotonic()-result[0]<120 else None}
+        info={'raumfeld_action':None,'raumfeld_job':result[2] if result and now-result[0]<120 else None}
         if _job is not None:return info
         cached=_cache.get(path)
         if (cached is None or time.monotonic()-cached[0]>8) and path not in _refreshing:
@@ -301,6 +310,7 @@ def start(path,key,music,source,target,action):
     path=str(path)
     with _lock:
         if _job is not None:raise ValueError('Raumfeld command already running')
+        _expire_results(time.monotonic())
         cached=_cache.get(path)
         if not cached or time.monotonic()-cached[0]>30:raise ValueError('Raumfeld state unavailable')
         matches=[(c,p) for c,s in cached[1] if (p:=candidate(s,source,target,action))]

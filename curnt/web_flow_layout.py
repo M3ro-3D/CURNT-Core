@@ -9,7 +9,7 @@ FLOW_LAYOUT_CSS = r'''
 .top-actions{justify-self:end}
 .device-tabs{display:flex;align-items:center;justify-content:safe center;gap:8px;min-width:0;overflow-x:auto;margin:0;scrollbar-width:thin;flex:1 1 auto}
 .device-tab,.device-tab:link,.device-tab:visited{position:relative;flex:0 0 auto;min-width:130px;max-width:240px;padding:8px 16px;border:1px solid var(--line);text-align:center;font-size:.76rem;font-weight:500;white-space:nowrap;overflow:visible;background:transparent;color:var(--ink);text-decoration:none}
-.device-tab:not(:last-child)::after{content:"";position:absolute;z-index:0;left:100%;top:50%;width:9px;height:1px;background:var(--ink);transform:translateY(-.5px);pointer-events:none}
+.device-tab:not(:last-child)::after{content:"";position:absolute;z-index:0;left:100%;top:50%;width:9px;height:1px;background:var(--muted);transform:translateY(-.5px);pointer-events:none}
 .device-tab.master,.device-tab.master:link,.device-tab.master:visited{font-weight:800}
 .device-tab:hover{border-color:var(--ink)}
 .device-tab:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -34,6 +34,7 @@ html.curnt-flow-ui .curnt-workspace>main{min-width:0;overflow-anchor:none;scroll
  .device-tabs{justify-content:center}
  .primary-nav{height:auto;flex-wrap:nowrap;gap:2px;min-height:40px;padding:2px 0;margin:17px 0 0;overflow:visible;scrollbar-width:none}
  .primary-nav a{font-size:.72rem;padding:6px 5px;min-height:30px;height:30px;margin:0}
+ .primary-nav[data-silk-global="1"]{flex-wrap:wrap;justify-content:center;gap:3px}
  .primary-nav::-webkit-scrollbar{display:none}
  .curnt-workspace{display:block;flex:0 0 auto;height:auto;overflow:visible;margin-bottom:20px}
  html.curnt-flow-ui .curnt-workspace>main{height:auto;overflow:visible;flex:none;width:calc(100% - 24px)}

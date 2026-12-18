@@ -140,6 +140,8 @@ def room_assignments(doc,key,*,allowed=None):
     """Shared room mapping after migration; historical per-device maps before it."""
     if isinstance(doc.get('nfc_room_assignments'),dict):
         mapping=global_room_assignments(doc)
+        # The global mapping already validates and normalizes every UID.
+        return mapping if allowed is None else {uid:rid for uid,rid in mapping.items() if rid in allowed}
     else:
         item=doc if key=='legacy' else badgeware.entries(doc)[key]
         mapping=item.get('room_tag_assignments')
@@ -153,7 +155,7 @@ def room_assignments(doc,key,*,allowed=None):
     return result
 
 
-def global_music_targets(doc):
+def global_music_targets(doc, *, mapping=None):
     """Historical rc149/rc152 room sources, used only for one-time migration.
 
     Active music routing uses tag_music_targets() and never reads this room
@@ -161,7 +163,7 @@ def global_music_targets(doc):
     """
     stored=doc.get('nfc_room_music_targets')
     if not isinstance(stored,dict):
-        mapping=global_room_assignments(doc)
+        if mapping is None: mapping=global_room_assignments(doc)
         candidates={}
         for item in [doc]+list(badgeware.entries(doc).values()):
             for raw,target in (item.get('docks') or {}).items():
@@ -175,25 +177,27 @@ def global_music_targets(doc):
     return {rid:target for rid,target in stored.items() if rid in rooms and isinstance(target,str) and target.strip()}
 
 
-def tag_music_targets(doc):
+def tag_music_targets(doc, *, rooms=None):
     """Master-wide optional UID -> Spotify device; never infer a device from a room.
 
     Before the first per-tag save, migrate the previous room-wide choices as
     defaults for the *currently assigned* tags. An explicit empty dict is
     authoritative: an NFC tag without a Spotify device must remain silent.
     """
-    rooms = global_room_assignments(doc)
+    if rooms is None: rooms = global_room_assignments(doc)
     stored = doc.get('nfc_tag_music_targets')
     if not isinstance(stored, dict):
-        by_room = global_music_targets(doc)
+        by_room = global_music_targets(doc, mapping=rooms)
         stored = {uid:by_room[rid] for uid,rid in rooms.items() if rid in by_room}
     return {uid:target.strip() for uid,target in stored.items()
             if uid in rooms and isinstance(target,str) and target.strip()}
 
 
-def music_docks(doc):
+def music_docks(doc,provider='spotify_direct'):
     """Only tags with explicit Spotify devices trigger Music Remote actions."""
-    return tag_music_targets(doc)
+    from curnt.services.room_targets import target
+    rooms = global_room_assignments(doc)
+    return {uid:chosen for uid,old in tag_music_targets(doc, rooms=rooms).items() if (chosen:=target(doc,rooms.get(uid),provider,old))}
 
 
 def configure_global(path,assignments,targets):
@@ -307,12 +311,24 @@ def configure_catalogue(path, visible_uids, names, assignments, targets, *, new_
         speaker_map = dict(doc.get('nfc_tag_audio_targets') or {})
         if speakers is not None:
             from curnt.services.tufty_audio_outputs import cached_outputs, validate_target
+            from curnt.services import unified_audio as ua
+            speaker_inventory=ua.inventory(Path(path).parent,doc=doc)
+            speaker_groups=ua.groups(doc,speaker_inventory)
             available = {item['location'] for item in cached_outputs(Path(path).parent)}
             def set_speaker(uid, target):
                 if not isinstance(target, str):
                     raise ValueError('Ungültiger Lautsprecher')
                 if not target:
                     speaker_map.pop(uid, None)
+                elif target==ua.ROOM_SPEAKER:
+                    speaker_map[uid]=target
+                elif target.startswith(ua.SPEAKER_PREFIX):
+                    sid=target[len(ua.SPEAKER_PREFIX):]
+                    if sid not in speaker_groups:raise ValueError('Lautsprecher nicht verfügbar')
+                    group=speaker_groups[sid]
+                    if not ua.chime_eligible(group,speaker_inventory) and target!=speaker_map.get(uid):raise ValueError('Lautsprecher unterstützt keinen Gong oder ist nicht bestätigt')
+                    doc.setdefault('logical_speakers',{})[sid]=group
+                    speaker_map[uid]=target
                 elif target == speaker_map.get(uid) or target in available:
                     speaker_map[uid] = validate_target(target)
                 else:

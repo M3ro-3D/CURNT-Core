@@ -65,6 +65,14 @@ def renderer(location):
     if len(raw) > MAX_DESCRIPTION:
         raise ValueError('Raumfeld-Gerätebeschreibung zu groß')
     root = ET.fromstring(raw)
+    # Refuse to control a different speaker that has inherited a known address.
+    from curnt.services.silk_discovery import read
+    import os
+    private=Path(os.environ.get('CURNT_PRIVATE_CONFIG','/opt/curnt/private/config.toml')).parent
+    expected=read(private).get('audio_identity',{}).get(location)
+    if expected:
+        identities={(d.findtext('{*}UDN') or '').strip().casefold() for d in root.iter() if d.tag.rsplit('}',1)[-1]=='device' and any((v.text or '').startswith('urn:schemas-upnp-org:service:AVTransport:') for v in d.findall('./{*}serviceList/{*}service/{*}serviceType'))}
+        if identities!={expected.casefold()}:raise ValueError('Raumfeld: Lautsprecheridentität nicht eindeutig – Zuordnung prüfen')
     for service in root.iter():
         if service.tag.rsplit('}', 1)[-1] != 'service':
             continue

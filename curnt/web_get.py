@@ -46,6 +46,11 @@ class WebGetMixin:
             except Exception:
                 pass
             try:
+                if self.path.split('?',1)[0].startswith('/api/tufty/'):
+                    # Device and Web Remote clients consume JSON; traceback details
+                    # stay in the local diagnostic journal, not the API response.
+                    self.send_json({'error':'internal_error'},500)
+                    return
                 import html as _html
                 message = _html.escape(str(error).strip() or "Unbekannter Renderfehler")
                 self.send_html(
@@ -79,6 +84,14 @@ class WebGetMixin:
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
             from curnt.services.badgeware_update import handle
             return handle(self, CONFIG_PATH.parent / 'tufty_music.json')
+        if print_path == '/api/tufty/room/reminders':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+            from curnt.services.room_reminders import handle
+            return handle(self,CONFIG_PATH.parent/'tufty_music.json','GET')
+        if print_path == '/api/tufty/agenda/state':
+            return self.send_json({'error':'not_found'},404)
+        if print_path == '/agenda':
+            return self.send_error(404)
         if print_path == '/api/tufty/presto/settings':
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
             from curnt.services.presto_settings import handle
@@ -161,7 +174,7 @@ class WebGetMixin:
             try:
                 client_id = complete(self.session_id(), (query.get('state') or [''])[0], (query.get('code') or [''])[0])
             except (ValueError, PermissionError) as exc:
-                self.send_html('Spotify-Autorisierung fehlgeschlagen. <a href="/?page=integrations#spotify-system">Zurück zu Integrationen</a>', 400)
+                self.send_html('Spotify-Autorisierung fehlgeschlagen: '+__import__('html').escape(str(exc))+' <a href="/?page=integrations#spotify-system">Zurück zu Integrationen</a>', 400)
                 return
             self.redirect('/?page=integrations#spotify-system')
             return
@@ -222,6 +235,12 @@ class WebGetMixin:
         if not session:
             self.send_html(render_login(), 401)
             return
+        if print_path == '/api/silk-discovery':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                self.send_json({'error':'master_only'},403);return
+            from curnt.services.silk_discovery import render
+            lang=(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get('lang') or ['de'])[0]
+            self.send_json({'html':render(CONFIG_PATH.parent,lang)});return
         if print_path == '/api/device-updates':
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                 self.send_json({'error':'master_only'},403);return
@@ -254,7 +273,10 @@ class WebGetMixin:
                     # SSDP network failures do not erase previously saved targets.
                 elif source == 'ha':
                     outputs.refresh_ha(CONFIG_PATH.parent)
-                self.send_json({'speakers': outputs.cached_outputs(CONFIG_PATH.parent)})
+                from curnt.services import dlna_audio
+                speakers=outputs.cached_outputs(CONFIG_PATH.parent)
+                if (query.get('include_dlna') or ['0'])[0]=='1':speakers+=dlna_audio.cached(CONFIG_PATH.parent)
+                self.send_json({'speakers': speakers})
             except (OSError,ValueError,RuntimeError) as exc:
                 # No credentials or failed HA scan must not erase the existing list.
                 self.send_json({'error':str(exc) or 'Lautsprechersuche nicht verfügbar'},503)

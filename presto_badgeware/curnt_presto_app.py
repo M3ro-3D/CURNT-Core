@@ -1,7 +1,7 @@
-# CURNT Presto 0.8.0 — native UI and authenticated app control.
+# CURNT Presto 0.8.1rc8 — native UI and authenticated app control.
 import time, math, gc, asyncio, os
 import curnt_ota
-VERSION="0.8.0"
+VERSION="0.8.1"
 from presto import Presto
 from pngdec import PNG
 from curnt_presto_api import read, get, settings as fetch_settings, safe_id, artwork as fetch_artwork
@@ -22,9 +22,9 @@ ASSETS='/curnt_presto_assets/'
 BG=d.create_pen(18,18,18); FG=d.create_pen(245,245,245)
 MUTED=d.create_pen(153,157,164); TRACK=d.create_pen(38,40,43)
 PANEL=d.create_pen(32,34,37)
-RGB=((30,215,96),(52,152,219),(247,119,33),(209,63,79))
+RGB=((30,215,96),(52,152,219),(247,119,33),(209,63,79),(100,125,150))
 COLORS=[d.create_pen(*c) for c in RGB]
-NAMES=('MUSIC','ROOM','PRINT','TIMER')
+NAMES=('MUSIC','ROOM','PRINT','TIMER','AGENDA')
 png=PNG(d)
 # Static logo only during connection setup.
 try:
@@ -135,7 +135,7 @@ try:
     print('CURNT WiFi power saving off')
 except (AttributeError,ValueError,OSError) as exc:print('CURNT WiFi PM unsupported:',exc)
 page=-1; prior_page=-1; view=0; room_index=0; printer_index=0; room_offset=0; room_selected=None; room_detail=False
-state=[None,None,None,None]; received=[0,0,0,0]; last_fetch=[None,None,None,None]
+state=[None]*5; received=[0]*5; last_fetch=[None]*5; agenda_offset=0
 room_picker=False; room_switching=False; room_pick_offset=0
 room_override=None; timer_room=""
 config={}; status=''; net_status=''; EN=False; config_ok=False
@@ -156,8 +156,8 @@ MEDIA_TOP=78; MEDIA_BOTTOM=410; MEDIA_ROW=52; MEDIA_TTL=300000
 held_track=None; held_since=None
 cover_key=None; cover_path='/curnt_presto_cover.tmp'; print_key=None; print_path='/curnt_presto_print.tmp'; image_mode='model'; art_pending=False; print_art_pending=False
 last_local_tick=-1; led_started=None; led_phase=0; led_app=-1; ambient=Ambient(); last_led=last_touch; led_sent=[None]*7
-REFRESH_MS=(10000,15000,15000,5000)
-BACKGROUND_MS=(18000,20000,25000,10000)
+REFRESH_MS=(3000,5000,15000,5000,30000)
+BACKGROUND_MS=(18000,20000,25000,10000,30000)
 # Local command intent survives lagging HA polls, keyed to room and entity.
 intent=None; volume_intent=None; volume_pending=None; volume_ack=None; volume_notice=None; command_busy=False; ui_busy=False; dirty=False; boot_message=''; offline_choice=False
 last_retry=last_connect; network_ready=False; boot_phase='wifi'; boot_animation_requested=False
@@ -165,7 +165,7 @@ player_intent=None; player_ack=None; player_notice=None; action_notice=None
 room_followup=None
 background_task=None; background_interrupted=False
 media_start=None; media_start_ack=None; media_start_error=None
-swipe_started=False; wifi_attempt=0; last_progress_pos=None; takeover_at=None; takeover_target=None
+swipe_started=False; wifi_attempt=0; last_progress_pos=None; takeover_at=None; takeover_target=None; takeover_station=None
 MENU_FILL=[d.create_pen(*(tuple(round(c*.14) for c in rgb))) for rgb in RGB]
 MENU_FOCUS=[d.create_pen(*(tuple(round(c*.28) for c in rgb))) for rgb in RGB]
 TRACK=d.create_pen(40,40,40)
@@ -177,7 +177,9 @@ def now(): return time.ticks_ms()
 
 def age(t): return time.ticks_diff(now(),t)
 
-def app_enabled(i): return config_ok and config.get('apps',[False]*4)[i]
+def app_enabled(i):
+    apps=config.get('apps',[])
+    return config_ok and 0<=i<len(apps) and apps[i]
 
 def room_devices():
     return [(cat.get('kind'),dev) for cat in (state[1] or {}).get('categories',[]) for dev in cat.get('devices',[])]
@@ -254,6 +256,7 @@ def y_is_header(rect):return rect[1]==0 and rect[3]==66
 def press_feedback(rect,pressed):
     if rect is None or asleep or page<0:return
     if y_is_header(rect):return  # never paint a solid marker over a full-cover header
+    if page==0 and view==0 and rect==RADIO_HEART_RECT:return  # preserve artwork beneath the icon
     x,y,w,h=rect
     if page==0 and view==2 and media_category is None and rect in MODE_RECTS:
         mode_button(MODE_RECTS.index(rect),state[0] or {},False,pressed);presto.partial_update(*rect);return
@@ -299,7 +302,7 @@ def player_release(rect,sx,sy,x,y):
 
 def btn(label,x,y,w,h,pen=FG,enabled=True,selected=False):
     frame(x,y,w,h,enabled,selected)
-    text(label,x+w//2,y+h//2,24 if h>=42 else 20,FG if enabled else MUTED,'center',w-22,True)
+    text(label,x+w//2,y+h//2+2,24 if h>=42 else 20,FG if enabled else MUTED,'center',w-22,True)
 
 header_shapes=None
 HEADER_C_POINTS=((831, 633), (825, 670), (809, 703), (785, 732), (756, 755), (721, 772), (684, 783), (647, 786), (609, 783), (574, 771), (541, 753), (512, 729), (488, 700), (468, 667), (454, 631), (447, 595), (446, 557), (452, 521), (465, 487), (484, 455), (507, 427), (535, 403), (566, 384), (600, 371), (636, 365), (669, 366), (702, 373), (734, 385), (762, 403), (787, 425), (807, 451), (820, 481), (826, 514), (761, 519), (756, 495), (746, 475), (732, 457), (714, 444), (694, 434), (672, 428), (649, 426), (627, 428), (604, 435), (583, 446), (564, 461), (547, 479), (533, 499), (522, 521), (515, 544), (512, 569), (513, 594), (519, 618), (528, 642), (542, 663), (558, 683), (577, 699), (598, 712), (621, 720), (644, 724), (668, 723), (691, 718), (713, 709), (732, 696), (748, 679), (760, 658), (767, 633))
@@ -357,6 +360,7 @@ def context_title():
         if view==1:return tr('Lautstärke','Volume')
         if view==2:
             if media_category is None:return tr('Musik auswählen','Choose music')
+            if media_category in COMFORT_CATS:return media_name(media_category)
             return {'playlists':tr('Playlist auswählen','Choose playlist'),'podcasts':tr('Podcast auswählen','Choose podcast'),'artists':tr('Künstler auswählen','Choose artist'),'albums':tr('Album auswählen','Choose album'),'tracks':tr('Lieblingssong auswählen','Choose liked song'),'episodes':tr('Folge auswählen','Choose episode')}.get(media_category,tr('Musik auswählen','Choose music'))
     if page==1:
         # Single-device rooms remain direct controls. Show their room name when
@@ -369,6 +373,7 @@ def context_title():
         if (state[3] or {}).get('status')=='running':return tr('Restzeit','Remaining')
         if (state[3] or {}).get('status') in ('alarm','firing'):return tr('Alarm','Alarm')
         return selected_room_name(3) or tr('Gongziel fehlt','Chime output missing') if room_choices(3) else tr('Einstellen','Set time')
+    if page==4:return tr('Termine','Upcoming')
     return room
 
 
@@ -486,14 +491,16 @@ def draw_menu_quadrant(i,fraction=1):
 def menu(fraction=1):
     clear()
     for i in range(4):draw_menu_quadrant(i,fraction)
-    logo('hub',203,203)
+    if app_enabled(4):
+        circle(240,240,64,PANEL);text('AGENDA',240,240,19,FG,'center',120,True)
+    else:logo('hub',203,203)
     notice=current_notice()
     if notice:notice_panel(*notice,rect=(40,410,400,58))
     presto.update()
 
 def menu_highlight(old,new):
     # Redraw only the old/new quadrant. Keep the centre logo and offline footer intact.
-    if current_notice():menu();return
+    if current_notice() or app_enabled(4):menu();return
     for i in (old,new):
         if i<0:continue
         x=0 if i in (0,3) else 240;y=0 if i in (0,1) else 240
@@ -553,16 +560,19 @@ def takeover_available(s=None):
     s=s if s is not None else state[0] or {};target=config.get('music_target','')
     return bool(network_ready and target and s.get('source') and s.get('source')!=target
                 and s.get('playing') is True and target in (s.get('sources') or [])
-                and not s.get('pending_dock_transfer') and takeover_at is None)
+                and not s.get('pending_dock_transfer') and takeover_at is None
+                and (s.get('audio_source')!='radio' or s.get('radio_can_takeover') is True))
 
 def check_takeover(s):
     global takeover_at,status,cover_key,art_pending
     if takeover_at is None:return
     if config.get('music_target')!=takeover_target:
         takeover_at=None;return
-    if s.get('source')==takeover_target and s.get('playing') is True:
+    if s.get('source')==takeover_target and s.get('playing') is True and (takeover_station is None or (s.get('audio_source')=='radio' and s.get('radio_station_id')==takeover_station and s.get('raumfeld_job')=='done')):
         takeover_at=None;status='';cover_key=None;art_pending=bool(s.get('cover_reference'))
-    elif age(takeover_at)>=12000:
+    elif takeover_station is not None and s.get('raumfeld_job')=='failed':
+        takeover_at=None;status=tr('Übernahme nicht bestätigt','Transfer not confirmed')
+    elif age(takeover_at)>=12000 and s.get('raumfeld_job')!='pending':
         takeover_at=None;status=tr('Übernahme nicht bestätigt','Transfer not confirmed')
 
 def clear_volume(message=None):
@@ -587,7 +597,7 @@ def volume_value(s):
 def music_changed(a,b,ignore_volume=False):
     # Compare only visible/interactive state, not volatile clocks or API metadata.
     if a is None or b is None:return a!=b
-    keys=('audio_source','title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','actual_source')
+    keys=('audio_source','title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','actual_source','radio_can_takeover','radio_station_id','radio_job_action','series','series_supported','radio_query','radio_playlist','radio_discovery','bookmarks','can_bookmark','sleep_timer','can_sleep_timer')
     return any(a.get(k)!=b.get(k) for k in keys if not (ignore_volume and k=='volume'))
 
 def update_artwork(previous, current):
@@ -677,6 +687,14 @@ def speaker_shapes(x,y):
             a=math.radians(angle);q=Polygon();q.circle(round(x-2+(radius-1.5)*math.cos(a)),round(y+(radius-1.5)*math.sin(a)),2);shapes.append(q)
     speaker_cache[(x,y)]=shapes;return shapes
 
+def player_hourglass(x,y,pen):
+    # The upper and lower chambers meet at the waist. Flat, balanced caps,
+    # native vector fill and no overlaid paths/segments.
+    pts=((-10,-12),(10,-12),(10,-9),(8,-9),(7,-5),(2,0),
+         (7,5),(8,9),(10,9),(10,12),(-10,12),(-10,9),
+         (-8,9),(-7,5),(-2,0),(-7,-5),(-8,-9),(-10,-9))
+    polygon(tuple((x+px,y+py) for px,py in pts),pen)
+
 def player_button(i,playing,register=True,pressed=False,radio=False):
     x=CONTROL_X[i];y=CONTROL_Y;p=player_feedback()
     active=p is not None and i=={'previous':1,'play':2,'pause':2,'next':3}.get(p[0],-1)
@@ -685,7 +703,11 @@ def player_button(i,playing,register=True,pressed=False,radio=False):
     if i==2:
         # Solid primary control restores the old play/pause glyph in-place.
         circle(x,y,25,FG if pressed else COLORS[0]);pen=BG
-        if playing and radio:box(x-9,y-9,18,18,pen)
+        if active:
+            # Centered, filled hourglass: no ring, no Play/Pause beneath it.
+            # All coordinates fit the existing button and partial-update region.
+            player_hourglass(x,y,pen)
+        elif playing and radio:box(x-9,y-9,18,18,pen)
         elif playing:box(x-9,y-12,6,24,pen);box(x+3,y-12,6,24,pen)
         else:polygon(((x-7,y-12),(x-7,y+12),(x+12,y)),pen)
     elif i==1:polygon(((x+7,y-11),(x+7,y+11),(x-8,y)),pen);box(x-13,y-11,4,22,pen)
@@ -760,7 +782,13 @@ def media_start_check(s,fresh=True):
     target,label,uri,old_track,old_position,old_playing,started=media_start
     if config.get('music_target')!=target:
         media_start_error=(label,tr('Wiedergabeziel geändert','Playback target changed'));media_start=None;media_start_ack=None;request_render();return
-    radio_id=uri.startswith('radio-browser:')
+    if s.get('speaker_start_station')==uri:
+        if s.get('speaker_start')=='pending':
+            if fresh:media_start=media_start[:6]+(now(),)
+            return
+        if s.get('speaker_start')=='failed':
+            media_start_error=(label,tr('Lautsprecher nicht erreichbar','Speaker unavailable'));media_start=None;media_start_ack=None;request_render();return
+    radio_id=uri.startswith(('radio-browser:','ard-sounds:'))
     if fresh and media_start_ack is not None and own_music(s) and s.get('playing') is True:
         changed=(s.get('audio_source')=='radio' and s.get('radio_station_id')==uri) if radio_id else ((s.get('audio_source')=='radio' and s.get('title')==label) or s.get('track_id')!=old_track or not old_playing or (isinstance(s.get('position'),(int,float)) and isinstance(old_position,(int,float)) and s['position']+2<old_position))
         if changed:media_start=None;media_start_ack=None;media_start_error=None;request_render();return
@@ -785,15 +813,42 @@ def mode_button(i,s,register=True,pressed=False):
 def radio_live_label(s):
     backend=s.get('radio_backend')
     album=s.get('album')
+    if backend=='ard_sounds_native' or album=='ARD Sounds':return 'LIVE · ARD SOUNDS'
     if backend in ('radio_browser','radio_browser_native') or str(s.get('radio_station_id') or '').startswith('radio-browser:') or album=='Radio Browser':
         return 'LIVE · RADIO BROWSER'
     if album=='TuneIn':return 'LIVE · TUNEIN'
     return 'LIVE · RADIO'
 
 
+RADIO_HEART_RECT=(396,376,64,40)
+# Two continuous vector ribbons, deliberately overlapping at the narrow
+# centre joins. The outline is a single smooth silhouette, not individual
+# stroked segments with circular caps (which looked uneven on the display).
+HEART_OUTER=((0,-8),(3,-11),(6,-13),(9,-14),(12,-13),
+             (15,-11),(17,-8),(18,-5),(17,-1),(15,3),
+             (12,6),(8,10),(4,13),(0,16))
+HEART_INNER=((0,-4),(3,-8),(6,-10),(9,-11),(12,-10),
+             (14,-8),(15,-5),(14,-2),(12,1),(10,4),
+             (7,7),(3,10),(0,12))
+
+def radio_heart():
+    x,y=428,396
+    # Draw each half as a filled ribbon following both boundaries. This
+    # leaves the cover untouched inside, independent of polygon fill rules.
+    for sign in (-1,1):
+        pts=tuple((x+sign*px,y+py) for px,py in HEART_OUTER+tuple(reversed(HEART_INNER)))
+        polygon(pts,COLORS[0])
+    # Bridge the shared anti-aliased joins without thickening the contour.
+    box(x-1,y-7,2,2,COLORS[0])
+    box(x-1,y+13,2,2,COLORS[0])
+    hit_regions.append(RADIO_HEART_RECT)
+
+
 def progress_row(s,register=True):
     if s.get('audio_source')=='radio':
-        if register:text(radio_live_label(s),240,399,18,FG,'center',380)
+        if register:
+            text(radio_live_label(s),25,398,16,FG,'left',342)
+            radio_heart()
         return
     # Wide bar without a solid strip across the cover. Partial ticks only
     # repaint the elapsed time and the bar, never the player buttons.
@@ -813,7 +868,7 @@ def progress_row(s,register=True):
 
 def music():
     if media_start is not None:
-        notice_panel(tr('Wiedergabe wird gestartet ...','Starting playback ...'),kind='progress',rect=(32,172,416,64))
+        notice_panel(tr('Lautsprecher wird gestartet ...','Starting speaker ...') if (state[0] or {}).get('speaker_start')=='pending' else tr('Wiedergabe wird gestartet ...','Starting playback ...'),kind='progress',rect=(32,172,416,64))
         title_lines(media_start[1],240,263,24,FG,410,True)
         text(config.get('room_name',''),240,320,21,MUTED,'center',410,True)
         return
@@ -824,7 +879,7 @@ def music():
         return
     s=state[0] or {}; target=config.get('music_target','')
     if s.get('raumfeld_job')=='pending':
-        notice_panel(tr('Gruppe wird geändert …','Changing group …'),kind='progress',rect=(32,208,416,64));return
+        notice_panel(tr('Musik wird übernommen …','Transferring playback …') if s.get('radio_job_action')=='takeover' else tr('Gruppe wird geändert …','Changing group …'),kind='progress',rect=(32,208,416,64));return
     if takeover_at is not None:
         notice_panel(tr('Musik wird übernommen ...','Transferring playback ...'),kind='progress',rect=(32,208,416,64));return
     if view==2:media_screen();return
@@ -882,25 +937,127 @@ def media_cats():
 
 def all_media_cats():
     cats=('playlists','podcasts','artists','albums','tracks')
-    if 'radio' in media_cats():return tuple(c for c in cats+('radio',) if c in media_cats())
+    if 'radio' in media_cats() or 'football' in media_cats():return tuple(c for c in cats+('radio','football') if c in media_cats())
     return cats
 
 def media_name(cat):
-    return {'playlists':tr('Playlists','Playlists'),'podcasts':'Podcasts','artists':tr('Künstler','Artists'),'albums':tr('Alben','Albums'),'tracks':tr('Lieblingssongs','Liked songs'),'episodes':tr('Folgen','Episodes'),'radio':tr('Radiosender','Radio stations')}.get(cat,cat or '')
+    if cat in COMFORT_CATS:return {'comfort':tr('Hörfunktionen','Listening'),'series':tr('Hörspiel-Serien','Audio series'),'radio_find':tr('Radiosong speichern','Save radio song'),'radio_playlists':tr('Playlist wählen','Choose playlist'),'sleep':tr('Sleep-Timer','Sleep timer'),'bookmarks':tr('Weiterhören','Resume listening')}.get(cat,tr('Auswählen','Choose'))
+    return {'playlists':tr('Playlists','Playlists'),'podcasts':'Podcasts','artists':tr('Künstler','Artists'),'albums':tr('Alben','Albums'),'tracks':tr('Lieblingssongs','Liked songs'),'episodes':tr('Folgen','Episodes'),'radio':tr('Radiosender','Radio stations'),'football':tr('Fußball live','Live football')}.get(cat,cat or '')
+
+COMFORT_CATS=('comfort','series','series_actions','series_detail','radio_find','radio_dest','radio_playlists','sleep','sleep_options','bookmarks')
+comfort_scope=None;comfort_track=None;comfort_series=None;comfort_duration=None;comfort_sleep_track=None;comfort_fade=False;comfort_save=False;comfort_query='';comfort_direct=False;media_serial=0
+
+def comfort_supported(s=None):
+    s=s or state[0] or {};return bool(s.get('series_supported') or s.get('radio_discovery') or s.get('bookmarks') or s.get('can_sleep_timer'))
+
+def comfort_identity():return (config.get('music_target',''),(state[0] or {}).get('account_scope',''))
+
+def radio_save_available(s=None):
+    s=state[0] or {};p=s.get('radio_discovery') or {}
+    return s.get('audio_source')=='radio' and bool(s.get('radio_query')) and bool(p.get('playlist') or p.get('favorite'))
+
+def comfort_enter(cat='comfort',direct=False):
+    global view,comfort_scope,comfort_query,comfort_track,comfort_series,comfort_direct,action_notice
+    if cat=='radio_find' and not radio_save_available():
+        action_notice=(0,tr('Noch kein speicherbarer Radiosong','No radio song available yet'),'warning',now());request_render();return
+    comfort_direct=direct
+    comfort_scope=comfort_identity();comfort_query=(state[0] or {}).get('radio_query','');comfort_track=None;comfort_series=None;view=2;media_open(cat);render()
+
+def comfort_row(name,action,**kw):
+    row={'name':name,'action':action}
+    row.update(kw)
+    return row
+
+def comfort_local(cat):
+    s=state[0] or {};p=s.get('radio_discovery') or {};job=s.get('sleep_timer') or {}
+    if cat=='comfort':
+        rows=[]
+        if radio_save_available(s):rows.append(comfort_row(tr('Radiosong speichern','Save radio song'),'radio_find'))
+        if s.get('series_supported'):rows.append(comfort_row(tr('Hörspiel-Serien','Audio series'),'series'))
+        if s.get('can_bookmark'):rows.append(comfort_row(tr('Lesezeichen setzen','Save bookmark'),'bookmark_save'))
+        if s.get('bookmarks'):rows.append(comfort_row(tr('Weiterhören','Resume listening'),'bookmarks'))
+        if job.get('status')=='running' or s.get('can_sleep_timer'):rows.append(comfort_row(tr('Sleep-Timer läuft','Sleep timer running') if job.get('status')=='running' else tr('Sleep-Timer','Sleep timer'),'sleep'))
+        return rows
+    if cat=='series':return [dict(x,subtitle=(x.get('current_episode') or {}).get('name','')) for x in s.get('series',[]) if isinstance(x,dict)]
+    if cat=='series_actions':
+        rows=[]
+        if comfort_series and comfort_series.get('current'):
+            rows=[comfort_row(tr('Weiterhören','Resume'),'series_play'),comfort_row(tr('Von vorne','Restart'),'series_restart')]
+        return rows+[comfort_row(tr('Folge festlegen','Set episode'),'series_detail')]
+    if cat=='radio_dest':
+        rows=[];default=s.get('radio_playlist') or {}
+        if p.get('playlist'):
+            if default.get('id'):rows.append(comfort_row(tr('Zu ','Add to ')+default.get('name','Playlist'),'radio_default',id=default['id']))
+            rows.append(comfort_row(tr('Playlist wählen','Choose playlist'),'radio_playlists'))
+        if p.get('favorite'):rows.append(comfort_row(tr('Lieblingssongs','Liked songs'),'radio_favorite'))
+        return rows
+    if cat=='sleep':
+        if job.get('status')=='running':return [comfort_row(tr('Timer beenden','Cancel timer'),'sleep_cancel',id=job.get('id'))]
+        rows=[comfort_row(str(n)+' min','sleep_choose',id=n) for n in (15,30,60)]
+        if s.get('can_sleep_end'):rows.append(comfort_row(tr('Bis zum Ende','Until end'),'sleep_choose',id='end'))
+        return rows
+    if cat=='sleep_options':
+        rows=[]
+        if s.get('can_volume'):rows.append(comfort_row(tr('Sanft ausblenden','Fade volume')+('  ✓' if comfort_fade else '  –'),'sleep_fade'))
+        if s.get('can_sleep_save'):rows.append(comfort_row(tr('Position speichern','Save position')+('  ✓' if comfort_save else '  –'),'sleep_save'))
+        return rows+[comfort_row(tr('Timer starten','Start timer'),'sleep_start')]
+    if cat=='bookmarks':return [dict(x,name=x.get('album',''),subtitle=x.get('chapter','')) for x in s.get('bookmarks',[]) if isinstance(x,dict)]
+    return None
+
+def comfort_command(action,**payload):
+    global view,status
+    if comfort_scope!=comfort_identity() or not all(comfort_scope or ()):status=tr('Raum oder Konto geändert','Room or account changed');return False
+    s=state[0] or {};payload.update(action=action,source=comfort_scope[0],expected_source=comfort_scope[0],expected_account_scope=comfort_scope[1],scoped=True,audio_source=s.get('audio_source'))
+    if queue('music/command',payload):view=0;return True
+    return False
+
+def comfort_click(item):
+    global comfort_track,comfort_series,comfort_duration,comfort_sleep_track,comfort_fade,comfort_save,status
+    if comfort_scope!=comfort_identity():
+        status=tr('Raum oder Konto geändert','Room or account changed')
+        if comfort_direct:media_back()
+        else:media_open(None)
+        return
+    cat=media_category;act=item.get('action');s=state[0] or {}
+    if cat=='comfort':
+        if act=='bookmark_save':comfort_command('bookmark_save',value=s.get('track_id'))
+        else:media_open(act)
+    elif cat=='series':comfort_series=item;media_open('series_actions')
+    elif cat=='series_actions':
+        if act=='series_detail':media_open('series_detail')
+        else:comfort_command('series_play',series_id=comfort_series['id'],album_uri=comfort_series['current'],restart=act=='series_restart')
+    elif cat=='series_detail':comfort_command('series_select',series_id=comfort_series['id'],album_uri=item['album_uri'])
+    elif cat=='radio_find':comfort_track=item;media_open('radio_dest')
+    elif cat in ('radio_dest','radio_playlists'):
+        if act=='radio_playlists':media_open('radio_playlists');return
+        if not comfort_track:return
+        comfort_command('radio_add_favorite' if act=='radio_favorite' else 'radio_add_playlist',category='tracks',value=comfort_track['id'],search_ref=comfort_track['search_ref'],playlist=item.get('id',''))
+    elif cat=='bookmarks':comfort_command('bookmark_resume',value=item.get('album_uri'))
+    elif cat=='sleep':
+        if act=='sleep_cancel':comfort_command('sleep_cancel',value=item.get('id'))
+        else:comfort_duration=item['id'];comfort_sleep_track=s.get('track_id');comfort_fade=False;comfort_save=False;media_open('sleep_options')
+    elif cat=='sleep_options':
+        if act=='sleep_fade':comfort_fade=not comfort_fade;media_open(cat)
+        elif act=='sleep_save':comfort_save=not comfort_save;media_open(cat)
+        else:comfort_command('sleep_start',value=comfort_duration,expected_track=comfort_sleep_track,fade=comfort_fade,save=comfort_save)
+
 
 def media_key():return (media_category,media_show)
 
 def media_max():return max(0,len(media_items)*MEDIA_ROW-(MEDIA_BOTTOM-MEDIA_TOP))
 
 def media_open(cat,show=None,name='',offset=0):
-    global media_category,media_show,media_show_name,media_offset,media_items,media_pending,media_error
+    global media_category,media_show,media_show_name,media_offset,media_items,media_pending,media_error,media_serial
+    media_serial+=1
     media_category=cat;media_show=show;media_show_name=name;media_offset=offset;media_error=''
+    if cat in COMFORT_CATS:
+        local=comfort_local(cat);media_items=local if local is not None else [];media_pending=local is None;return
     hit=media_cache.get(media_key())
     media_items=hit[1] if hit else [];media_offset=min(media_offset,media_max())
-    media_pending=cat is not None and (hit is None or age(hit[0])>=(10000 if len(hit)>2 or not hit[1] else MEDIA_TTL))
+    media_pending=cat is not None and (hit is None or age(hit[0])>=(10000 if cat=='football' or len(hit)>2 or not hit[1] else MEDIA_TTL))
 
 CATEGORY_ROW=52
-def category_step():return 43 if len(all_media_cats())>5 else CATEGORY_ROW
+def category_step():return 38 if len(all_media_cats())>6 else 43 if len(all_media_cats())>5 else CATEGORY_ROW
 def category_row(i):
     step=category_step();return (16,MEDIA_TOP+i*step,432,step-2)
 
@@ -912,7 +1069,7 @@ def media_list(partial=False):
             x,y,w,h=category_row(i);enabled=cat in media_cats();pen=FG if enabled else MUTED
             if enabled:hit_regions.append((x,y,w,h))
             text(media_name(cat),32,y+h//2,27,pen,'left',380,True)
-            outline(((420,y+22),(428,y+30),(420,y+38)),COLORS[0] if enabled else TRACK,2)
+            outline(((420,y+h//2-8),(428,y+h//2),(420,y+h//2+8)),COLORS[0] if enabled else TRACK,2)
             box(24,y+h,416,1,TRACK)
         mode_button(0,state[0] or {});mode_button(1,state[0] or {})
     elif not media_items:
@@ -928,7 +1085,11 @@ def media_list(partial=False):
                 y=MEDIA_TOP+i*MEDIA_ROW-media_offset;top=max(MEDIA_TOP,y);bottom=min(MEDIA_BOTTOM,y+MEDIA_ROW)
                 if bottom<=top:continue
                 if MEDIA_TOP+22<=y+MEDIA_ROW//2<=MEDIA_BOTTOM-26:
-                    item=media_items[i];text(item.get('name') or item.get('title'),24,y+MEDIA_ROW//2,23,FG,'left',414,True)
+                    item=media_items[i]
+                    if media_category=='football':
+                        text(item.get('title') or item.get('name'),24,y+17,21,FG if item.get('available') else MUTED,'left',414,True)
+                        text(item.get('date',''),24,y+38,15,MUTED,'left',414,True)
+                    else:text(item.get('name') or item.get('title'),24,y+MEDIA_ROW//2,23,FG,'left',414,True)
                     hit_regions.append((16,top,432,bottom-top))
                 yy=y+MEDIA_ROW-1
                 if MEDIA_TOP<=yy<MEDIA_BOTTOM:box(24,yy,414,1,TRACK)
@@ -942,10 +1103,17 @@ def media_list(partial=False):
 
 def media_screen():
     media_list()
-    btn(tr('Zurück','Back'),115,420,250,48)
+    if media_category is None and comfort_supported():
+        btn(tr('Zurück','Back'),16,420,210,48);btn(tr('Hörfunktionen','Listening'),240,420,224,48,COLORS[0])
+    else:btn(tr('Zurück','Back'),115,420,250,48)
 
 def media_back():
-    global view,media_pending
+    global view,media_pending,comfort_direct
+    if comfort_direct and media_category in COMFORT_CATS:
+        comfort_direct=False;media_open(None);view=0;media_pending=False;return
+    if media_category in COMFORT_CATS:
+        previous={'series_actions':'series','series_detail':'series_actions','radio_dest':'radio_find','radio_playlists':'radio_dest','sleep_options':'sleep'}
+        media_open(previous.get(media_category,'comfort') if media_category!='comfort' else None);return
     if media_show:media_open('podcasts',offset=media_return_offset)
     elif media_category is not None:media_open(None)
     else:view=0;media_pending=False
@@ -1422,6 +1590,24 @@ def room_picker_screen():
     btn(tr('Zurück','Back'),115,420,250,48)
 
 
+def agenda_screen():
+    data=state[4]
+    if data is None:text(tr('Termine werden geladen','Loading events'),240,240,24,FG,'center');return
+    rows=data.get('events',[])
+    if not rows:text(tr('Keine anstehenden Termine','No upcoming events') if data.get('configured') else tr('Kalender einrichten','Set up calendars'),240,230,23,FG,'center',440)
+    if data.get('stale'):text(tr('Kalenderdaten veraltet','Calendar data stale'),240,91,16,NOTICE_WARN,'center',440)
+    offset=min(agenda_offset,max(0,len(rows)-5))
+    for i,e in enumerate(rows[offset:offset+5]):
+        y=105+i*59;day=e.get('day','');day=tr('Heute','Today') if day=='today' else tr('Morgen','Tomorrow') if day=='tomorrow' else day
+        try:
+            c=e.get('color','#647d96');pen=d.create_pen(int(c[1:3],16),int(c[3:5],16),int(c[5:7],16))
+        except Exception:pen=COLORS[4]
+        box(17,y,4,50,pen);text(day+' · '+(e.get('time') or tr('Ganztägig','All day'))+' · '+e.get('calendar',''),30,y+14,16,MUTED,width=418)
+        text(e.get('title',''),30,y+37,23,FG,width=425)
+    if offset>0:btn('‹',16,415,100,42)
+    if offset+5<len(rows):btn('›',364,415,100,42)
+
+
 def render():
     global dirty,last_local_tick
     dirty=False;hit_regions.clear();button_surfaces.clear()
@@ -1443,6 +1629,8 @@ def render():
     elif page==2 and view==2:
         for i,k in enumerate((state[2] or {}).get('actions',[])[:3]):btn({'pause':tr('Druck pausieren','Pause print'),'resume':tr('Fortsetzen','Resume'),'cancel':tr('Druck abbrechen','Cancel print')}.get(k,k),65,125+i*75,350,55,COLORS[2])
         btn(tr('Zurück','Back'),115,420,250,42)
+    elif page==4:
+        agenda_screen()
     elif page==3 and view==1:
         for i,p in enumerate((state[3] or {}).get('presets',[])[:8]):btn(p['name'],30+(i%2)*220,105+(i//2)*72,200,58,COLORS[3])
         btn(tr('Manuell','Manual'),115,420,250,42)
@@ -1534,7 +1722,8 @@ async def refresh(p):
 
 
 def select(p):
-    global room_picker
+    global room_picker,agenda_offset
+    agenda_offset=0
     global page,prior_page,view,status,preview,room_index,fetch_pending,highlighted,led_started,led_phase,led_app,reveal_at,room_detail,room_selected,room_offset,active_known
     if room_switching:return
     room_picker=False
@@ -1564,7 +1753,7 @@ def queue(path,payload):
     if not room_switching and pending is None and not command_busy and wlan.isconnected() and config_ok and network_ready:
         pending=(path,payload,page)
         if path=='music/command' and payload.get('action') in ('next','previous','play','pause'):interrupt_background()
-        if path.startswith(('room/','print/','timer/')):
+        if path.startswith(('room/','print/','timer/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):
             status='';action_notice=(page,tr('Befehl wird gesendet …','Sending command …'),'progress',now());request_render()
         return True
     status=tr('Bitte laufenden Befehl abwarten','Please wait for current command') if network_ready and wlan.isconnected() else tr('Master nicht erreichbar','Master unavailable');request_render()
@@ -1607,11 +1796,11 @@ def room_command(action,value=None):
 
 def music_command(action,value=None):
     s=state[0] or {};target=config.get('music_target','')
-    global takeover_at,takeover_target,volume_intent,volume_pending,volume_ack,volume_notice
+    global takeover_at,takeover_target,takeover_station,volume_intent,volume_pending,volume_ack,volume_notice
     if not target or (action=='takeover' and not takeover_available(s)):return
     if action in ('join','leave'):
         if s.get('raumfeld_action')!=action or s.get('raumfeld_job')=='pending':return False
-        if queue('music/command',{'action':action,'source':s.get('actual_source') or s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}):
+        if queue('music/command',{'action':action,'source':s.get('actual_source') or s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source'),'radio_station_id':s.get('radio_station_id') or s.get('track_id')}):
             s['raumfeld_job']='pending';request_render();return True
         return False
     if action=='volume':
@@ -1635,8 +1824,8 @@ def music_command(action,value=None):
             player_intent=(action,target,s.get('track_id'),now());player_ack=None;player_notice=None
             player_feedback_now(action);return True
         player_notice=(tr('Befehl nicht gesendet','Command not sent'),now());request_render();return False
-    if queue('music/command',{'action':action,'value':value,'source':s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}) and action=='takeover':
-        takeover_at=now();takeover_target=target;request_render()
+    if queue('music/command',{'action':action,'value':value,'source':s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source'),'radio_station_id':s.get('radio_station_id') or s.get('track_id')}) and action=='takeover':
+        takeover_at=now();takeover_target=target;takeover_station=(s.get('radio_station_id') or s.get('track_id')) if s.get('audio_source')=='radio' else None;request_render()
 
 def adjust(x,y):
     global preview,timer_seconds,preset
@@ -1657,7 +1846,7 @@ def adjust(x,y):
     ring_region(True)
 
 def ring_hit(x,y):
-    if room_picker or confirmation or page<0 or page==2 or (page==0 and ((state[0] or {}).get('raumfeld_job')=='pending' or media_start is not None or media_start_error is not None or view!=1 or not own_music() or not (state[0] or {}).get('can_volume'))):return False
+    if room_picker or confirmation or page<0 or page in (2,4) or (page==0 and ((state[0] or {}).get('raumfeld_job')=='pending' or media_start is not None or media_start_error is not None or view!=1 or not own_music() or not (state[0] or {}).get('can_volume'))):return False
     if page==1 and (room_grid() or active_device()[1].get('mode')!='value' or not active_device()[1].get('available')):return False
     if page==3 and (view!=0 or (state[3] or {}).get('status') in ('running','firing','alarm')):return False
     cy=room_ring()[1] if page==1 else CY;radius=room_ring()[0] if page==1 else R
@@ -1675,14 +1864,16 @@ def release_ring():
 
 
 def browse():
-    global view
-    view=2;media_open(None);render()
+    global view,comfort_direct
+    comfort_direct=False;view=2;media_open(None);render()
 
 
 def tap(x,y):
+    global agenda_offset
     global room_picker,room_switching,room_pick_offset,last_settings,room_override,timer_room,fetch_pending,intent
     global view,timer_unit,preset,timer_seconds,confirmation,image_mode,print_art_pending,media_offset,media_pending,media_category,media_show,room_detail,room_selected,room_offset,media_return_offset,media_error,status,media_start,media_start_ack,media_start_error
     if page<0:
+        if app_enabled(4) and (x-240)**2+(y-240)**2<64**2:select(4);return
         i=quadrant(x,y)
         if i>=0:select(i)
         return
@@ -1693,6 +1884,12 @@ def tap(x,y):
             render()
         return
     if x<home_width() and y<67:select(-1);return
+    if page==4:
+        if y>=415:
+            if x<116:agenda_offset=max(0,agenda_offset-5)
+            elif x>364:agenda_offset=min(max(0,len((state[4] or {}).get('events',[]))-5),agenda_offset+5)
+            render()
+        return
     if room_picker:
         if room_switching:return
         if y>=420:room_picker=False;render();return
@@ -1722,7 +1919,8 @@ def tap(x,y):
             return
         if takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending':return
         if view==2:
-            if gfx.contains((115,420,250,48),x,y):media_back()
+            if media_category is None and comfort_supported() and gfx.contains((240,420,224,48),x,y):comfort_enter();return
+            if (media_category is None and comfort_supported() and gfx.contains((16,420,210,48),x,y)) or gfx.contains((115,420,250,48),x,y):media_back()
             elif MEDIA_TOP<=y<MEDIA_BOTTOM and button_at(x,y) is not None:
                 if media_category is None:
                     s=state[0] or {};rect=button_at(x,y)
@@ -1737,7 +1935,10 @@ def tap(x,y):
                     i=(media_offset+y-MEDIA_TOP)//MEDIA_ROW
                     if i<len(media_items):
                         item=media_items[i]
-                        if item.get('media_type')=='show' and (state[0] or {}).get('podcast_mode')!='latest':
+                        if media_category in COMFORT_CATS:comfort_click(item)
+                        elif media_category=='football' and item.get('available') is not True:
+                            media_pending=True;status=tr('Reportage noch nicht verfügbar','Report not live yet')
+                        elif item.get('media_type')=='show' and (state[0] or {}).get('podcast_mode')!='latest':
                             media_return_offset=media_offset;media_open('episodes',item['id'],item.get('name','Podcast'))
                         elif queue('music/command',{'action':'play_media','category':media_category,'show':media_show,'value':item['id'],'source':config.get('music_target',''),'scoped':True}):
                             old=state[0] or {};media_start=(config.get('music_target',''),item.get('name') or item.get('title') or '',item['id'],old.get('track_id'),old.get('position'),old.get('playing'),now());media_start_ack=None;media_start_error=None;view=0
@@ -1757,6 +1958,7 @@ def tap(x,y):
             if gfx.contains((48,180 if takeover_available() else 220,384,76),x,y):browse()
             elif takeover_available() and gfx.contains((48,280,384,76),x,y):music_command('takeover')
             return
+        if RADIO_HEART_RECT in hit_regions and gfx.contains(RADIO_HEART_RECT,x,y):comfort_enter('radio_find',True);return
         if player_touch_index(button_at(x,y)) is not None:
             i=player_touch_index(button_at(x,y))
             if i==0:change_view(1)
@@ -1834,7 +2036,7 @@ def wake():
         presto.touch_poll()
         if presto.touch_a[2]:swallow=True
         asleep=False
-        for i in range(4):last_fetch[i]=None
+        for i in range(5):last_fetch[i]=None
         render();gfx.apply_brightness(presto,brightness)
     last_touch=now()
 
@@ -1873,8 +2075,8 @@ def apply_settings(data):
         check_takeover(music_data);check_volume(music_data);check_player(music_data);media_start_check(music_data)
         if page==0 and view!=2 and (music_changed(prior_music,music_data,volume_intent is not None and prior_volume is volume_intent) or prior_takeover!=takeover_at or prior_volume!=volume_intent or prior_player!=player_intent):request_render()
         update_artwork(prior_music,music_data)
-    for i in range(4):
-        if not data.get('apps',[False]*4)[i]:
+    for i in range(5):
+        if not app_enabled(i):
             state[i]=None;last_fetch[i]=None
     if not data.get('apps',[False]*4)[0]:ambient.clear();cover_key=None;art_pending=False;held_track=None;held_since=None
     if old.get('language')!=data.get('language'):
@@ -1939,7 +2141,7 @@ def next_due_app():
     if music_end_window():
         return 0 if last_fetch[0] is None or age(last_fetch[0])>=1000 else None
     candidates=[]
-    for i in range(4):
+    for i in range(5):
         if not app_enabled(i):continue
         music_pending=i==0 and (volume_intent is not None or player_intent is not None or media_start is not None or takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending')
         if i!=page and not (music_pending or (i==1 and intent is not None)):continue
@@ -1947,7 +2149,7 @@ def next_due_app():
         # immediate opening, end-window and command reads independent.
         if i==0 and not music_pending and not fetch_pending and last_fetch[0] is not None and age(last_settings)>=9000:continue
         interval=REFRESH_MS[i] if i==page else BACKGROUND_MS[i]
-        if i==0 and i==page and (state[0] or {}).get('audio_source')=='radio':interval=5000
+        if i==0 and i==page and (state[0] or {}).get('audio_source')=='radio':interval=3000
         if (i==1 and intent is not None and room_followup is None) or (i==0 and (takeover_at is not None or (state[0] or {}).get('raumfeld_job')=='pending')):interval=700
         if i==0 and ((player_intent is not None and player_ack is not None) or (media_start is not None and media_start_ack is not None)):interval=2000
         elapsed=age(last_fetch[i]) if last_fetch[i] is not None else 100000
@@ -1975,10 +2177,13 @@ async def network_tick():
         except Exception as exc:print('CURNT EzWiFi:',type(exc).__name__,str(exc))
         print('CURNT WiFi attempt',wifi_attempt,'ms',age(started),'status',wlan.status())
         if not wlan.isconnected():
-            offline_choice=True;boot_message=tr('WLAN nicht erreichbar – neuer Versuch','Wi-Fi unavailable - retrying');request_render()
+            # During initial boot a single unsuccessful join is not yet a user-visible error.
+            if not booting or wifi_attempt >= 2:
+                offline_choice=True;boot_message=tr('WLAN nicht erreichbar – neuer Versuch','Wi-Fi unavailable - retrying');request_render()
             pending=None;intent=None;takeover_at=None;action_notice=None;clear_volume(tr('WLAN nicht verbunden','Wi-Fi disconnected'));clear_player(tr('WLAN nicht verbunden','Wi-Fi disconnected'))
         return
     if net_status!='online':
+        wifi_attempt=0;offline_choice=False
         settings_revision='';net_status='online';last_settings=time.ticks_add(now(),-30000);boot_message=tr('Master wird verbunden ...','Connecting to master ...');request_render();print('CURNT WiFi ready ms',age(boot_at))
     if time.localtime()[0]<2025:
         started=now();boot_message=tr('Uhrzeit wird synchronisiert ...','Synchronizing clock ...');request_render()
@@ -2055,8 +2260,11 @@ async def network_tick():
             if media_write and media_start is not None:
                 if result.get('accepted') is not True:raise ValueError('Media not accepted')
                 media_start_ack=now()
-                if payload.get('category')=='radio':media_start=media_start[:6]+(now(),)
+                if payload.get('category') in ('radio','football'):media_start=media_start[:6]+(now(),)
             if path=='music/command' and payload.get('action') in ('shuffle','repeat') and result.get('accepted') is not True:raise ValueError('Command not accepted')
+            if path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):
+                if result.get('accepted') is not True:raise ValueError('Command not accepted')
+                action_notice=(requested_page,tr('Gespeichert','Saved') if result.get('confirmed') else tr('Wiedergabe wird gestartet','Starting playback'),'success' if result.get('confirmed') else 'info',now())
             if player_write:
                 if result.get('accepted') is not True:raise ValueError('Command not accepted')
                 if payload['action'] in ('next','previous'):
@@ -2069,10 +2277,10 @@ async def network_tick():
             if path=='print/prepare' and requested_page==page:confirmation=(str(result.get('action',''))+' '+str(result.get('name','')), 'print/confirm',{'printer':payload['printer'],'nonce':result['nonce']})
         except Exception as exc:
             status=errors(exc);last_fetch[requested_page]=None
-            if path.startswith(('room/','print/','timer/')):action_notice=None
+            if path.startswith(('room/','print/','timer/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):action_notice=None
             if requested_page==page:fetch_pending=True
             if media_write and media_start is not None:
-                if payload.get('category')=='radio' and str(payload.get('value','')).startswith('radio-browser:') and not any('HTTP '+str(code) in str(exc) for code in (400,401,403,404,409)):
+                if payload.get('category') in ('radio','football') and str(payload.get('value','')).startswith(('radio-browser:','ard-sounds:')) and not any('HTTP '+str(code) in str(exc) for code in (400,401,403,404,409)):
                     # A lost HTTP acknowledgement does not prove a failed write.
                     # Observe exact station ID and room, without resending Play.
                     media_start=media_start[:6]+(now(),);media_start_ack=now()
@@ -2098,8 +2306,17 @@ async def network_tick():
     if asleep:return  # settings activity checks above remain active
     if ui_busy:return  # do not start background work during touch/scroll
     if page==0 and view==2 and media_pending and media_category is not None:
-        cat=media_category;show=media_show;scope=media_scope;key=(cat,show)
+        cat=media_category;show=media_show;scope=media_scope;key=(cat,show);serial=media_serial
         try:
+            if cat in COMFORT_CATS:
+                if comfort_scope!=comfort_identity():raise ValueError(tr('Raum oder Konto geändert','Room or account changed'))
+                path='music/media?category='+cat
+                q=comfort_query if cat=='radio_find' else (comfort_series or {}).get('id','') if cat=='series_detail' else ''
+                if q:path+=('&q=' if cat=='radio_find' else '&series_id=')+''.join(chr(b) if chr(b) in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' else '%%%02X'%b for b in q.encode())
+                data=await background_read(get,path);items=data.get('episodes') if cat=='series_detail' else data.get('items')
+                if not isinstance(items,list):raise ValueError('Invalid listening response')
+                if serial==media_serial and view==2 and key==media_key() and scope==media_scope and comfort_scope==comfort_identity():media_items=items;media_offset=0;media_error='';media_pending=False;request_render()
+                return
             path='music/media?category='+cat
             if show:path+='&show='+''.join(chr(b) if chr(b) in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' else '%%%02X'%b for b in show.encode())
             data=await background_read(get,path);items=data.get('items')
@@ -2107,20 +2324,20 @@ async def network_tick():
             if scope==media_scope and (cat in media_cats() or (cat=='episodes' and 'podcasts' in media_cats())):
                 # Bounded cache, no truncation of the currently displayed list.
                 previous=media_cache.get(key)
-                if not items and previous and previous[1] and len(previous)==2:
+                if cat!='football' and not items and previous and previous[1] and len(previous)==2:
                     # Retain once; expire in ten seconds so a real deletion can be confirmed.
                     items=previous[1];media_cache[key]=(now(),items,True)
-                    if key==media_key():media_items=items;media_error=''
-                    media_pending=False;request_render();return
+                    if serial==media_serial and key==media_key():media_items=items;media_error='';media_pending=False;request_render()
+                    return
                 media_cache.pop(key,None)
                 while media_cache and (len(media_cache)>=5 or sum(len(v[1]) for v in media_cache.values())+len(items)>1500):
                     oldest=max(media_cache,key=lambda k:age(media_cache[k][0]));media_cache.pop(oldest)
                 if len(items)<=1500:media_cache[key]=(now(),items)
-                if key==media_key():media_items=items;media_offset=min(media_offset,media_max());media_error=''
+                if serial==media_serial and key==media_key():media_items=items;media_offset=min(media_offset,media_max());media_error=''
         except BackgroundInterrupted:return
         except Exception as exc:
-            if key==media_key() and scope==media_scope:media_error=errors(exc)
-        if key==media_key() and scope==media_scope:media_pending=False;request_render()
+            if serial==media_serial and key==media_key() and scope==media_scope:media_error=errors(exc)
+        if serial==media_serial and key==media_key() and scope==media_scope:media_pending=False;request_render()
         return
     if room_followup is not None:
         payload,attempt,started=room_followup

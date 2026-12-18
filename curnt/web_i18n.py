@@ -21,6 +21,7 @@ from curnt.web_setup_assets import EN_REPLACEMENTS
 # translations live in web_setup_assets; complete-message corrections
 # and missing UI copy here without permitting substring translation.
 EN_MESSAGES: dict[str, str] = dict(EN_REPLACEMENTS)
+EN_MESSAGES["Meldung schließen"] = "Dismiss message"
 EN_MESSAGES["Entwickler"] = "Developer"
 EN_MESSAGES["Name dieser CURNT-Instanz."] = "Name of this CURNT instance."
 EN_MESSAGES["Timer-Konfiguration gespeichert."] = "Timer configuration saved."
@@ -52,7 +53,7 @@ EN_MESSAGES.update({
     "Die physische Hardware dieses CURNT bleibt lokal konfiguriert.": "The physical hardware of this CURNT remains locally configured.",
     "Grundinstallation abschließen": "Finish initial setup",
     "Kein bestehender CURNT-Master gefunden.": "No existing CURNT master found.",
-    "Du kannst normal fortfahren. Falls Discovery im Netzwerk blockiert ist, bleibt die manuelle Verbindung später möglich.": "You can continue normally. If discovery is blocked on the network, manual pairing remains available later.",
+    "Du kannst normal fortfahren. Falls Discovery im Netzwerk blockiert ist, bleibt die manuelle Verbindung später möglich.": "You can continue normally. If network discovery is blocked, you can still connect manually later.",
     "Beleuchtung bei aktivem HA-Ereignis": "Lighting while the Home Assistant event is active",
     "Im aktiven Nachtmodus bleibt dieses Ereignislicht immer aus. Helligkeit, LED-Muster und Stromlimit stammen aus der bestehenden Beleuchtungskonfiguration.": "This event lighting always stays off during active night mode. Brightness, LED pattern and power limit come from the existing lighting configuration.",
 })
@@ -86,7 +87,6 @@ EN_MESSAGES.update({
     "Single Focus: große Sora-Typografie, starke Reduktion, keine Karten, Icons oder Rahmen.": "Single focus with large Sora typography and a deliberately minimal layout.",
     "Reguläres Refreshintervall": "Regular refresh interval",
     "Overview: festes Zeitraster, Standard 5 Minuten. Die kürzeste Auswahl richtet sich nach dem angeschlossenen Panel; ein unverändertes Bild wird nicht geschrieben. CURNT Mode bleibt triggergesteuert.": "Overview follows a fixed schedule (5 minutes by default). The shortest available interval depends on the connected panel, and unchanged frames are never written. CURNT Mode remains event-driven.",
-    "Dieses CURNT": "This CURNT",
     "Name dieses CURNT": "CURNT name",
     "Raum": "Room",
     "Betriebsmodus": "Operating mode",
@@ -151,8 +151,6 @@ EN_MESSAGES.update({
     "Linke Taste": "Left button",
     "Rechte Taste": "Right button",
     "Bedienung": "Controls",
-    "Linke Taste": "Left button",
-    "Rechte Taste": "Right button",
     "Signalart": "Signal type",
     "Aktiv bei HIGH": "Active HIGH",
     "Aktiv bei LOW": "Active LOW",
@@ -198,12 +196,10 @@ EN_MESSAGES.update({
     "Beschreibe dein gewünschtes Modul. CURNT erzeugt daraus einen technischen Prompt, den du per Copy & Paste in eine KI geben kannst. Der Prompt enthält automatisch die CURNT-API, die aktuelle Hardwareklasse und ihre Grenzen.": "Describe the module you want. CURNT turns it into a technical prompt you can copy into an AI tool. The prompt automatically includes the CURNT API, current hardware class and its limits.",
     "Prüfen & fertig": "Review & finish",
     "CURNT einrichten": "Set up CURNT",
-    "Ist dies eine neue Installation oder möchtest du eine vorhandene CURNT-Konfiguration wiederherstellen?": "Are you setting up a new CURNT or restoring an existing configuration?",
-    "CURNT Schritt für Schritt neu einrichten.": "Set up a new CURNT step by step.",
-    "CURNT-Backup-ZIP auswählen. Bei vollständigem Backup wird der restliche Assistent übersprungen.": "Choose a CURNT backup ZIP. A complete backup skips the remaining setup steps.",
+    "Ist dies eine neue Installation oder möchtest du eine vorhandene CURNT-Konfiguration wiederherstellen?": 'Is this a new installation or would you like to restore an existing CURNT configuration?',
+    "CURNT Schritt für Schritt neu einrichten.": 'Set up CURNT step by step.',
+    "CURNT-Backup-ZIP auswählen. Bei vollständigem Backup wird der restliche Assistent übersprungen.": 'Select a CURNT backup ZIP. A complete backup skips the remaining setup steps.',
     "CURNT hat direkt nach deiner Entscheidung für eine neue Installation im lokalen Netzwerk nach einem bestehenden Verbund gesucht.": "After you chose a new installation, CURNT searched the local network for an existing cluster.",
-    "Kein bestehender CURNT-Master gefunden.": "No existing CURNT master found.",
-    "Du kannst normal fortfahren. Falls Discovery im Netzwerk blockiert ist, bleibt die manuelle Verbindung später möglich.": "You can continue normally. If network discovery is blocked, you can still connect manually later.",
     "Nur Dinge, die CURNT nicht zuverlässig selbst erkennen kann. Raspberry-Pi-Modell, Architektur, Betriebssystem, Python, SPI und GPIO-Backend werden automatisch behandelt.": "Only settings CURNT cannot detect reliably are shown here. Raspberry Pi model, architecture, operating system, Python, SPI and the GPIO backend are handled automatically.",
     "Wird lokal gespeichert und bereits auf dem Splashscreen angezeigt, bevor Netzwerk verfügbar ist.": "Stored locally and shown on the splash screen even before the network is available.",
     "Optionaler Raum oder Standort dieses CURNT. Mehrere CURNTs dürfen denselben Raum verwenden.": "Optional room or location for this CURNT. Multiple CURNTs may share the same room.",
@@ -216,7 +212,6 @@ EN_MESSAGES.update({
     "nicht geprüft": "not checked",
     "Nur die grundlegende Designentscheidung. Zeitfenster, Prioritäten und weitere Moduldetails starten mit sinnvollen Defaults und können später geändert werden.": "Choose only the basic display mode here. Time windows, priorities and other module details start with sensible defaults and can be adjusted later.",
     "Sichere Refresh-Untergrenzen werden aus Display und Modul abgeleitet und hier nicht verändert.": "Safe refresh limits are derived from the display and module and are not changed here.",
-    "Prüfen & fertig": "Review & finish",
     "CURNT hat alles automatisch übernommen, was zuverlässig aus dem System ermittelt werden konnte.": "CURNT has automatically applied everything it could reliably determine from the system.",
     "Danach zuerst die Module konfigurieren.": "Next, configure your modules.",
     "Bis mindestens ein Modul vollständig eingerichtet ist, zeigt das Display einen entsprechenden CURNT-Hinweis.": "Until at least one module is fully configured, the display shows a CURNT setup notice.",
@@ -263,7 +258,6 @@ EN_MESSAGES.update({
     "Optional bis zu zwei Refresh-Trigger aus den im Modul definierten Sensoren wählen. Das konfigurierte Modulintervall bleibt die maximale Aktualisierungsfrequenz.": "Optionally choose up to two refresh triggers from sensors defined by the module. The configured module interval remains the maximum update frequency.",
     "Das Modul über die Vorschau testen. CURNT Mode verwendet die CURNT-Darstellung, Overview Mode die Overview-Darstellung.": "Test the module in Preview. CURNT Mode uses the CURNT layout; Overview Mode uses the Overview layout.",
     "Modul mit KI erstellen": "Create module with AI",
-    "Beschreibe dein gewünschtes Modul. CURNT erzeugt daraus einen technischen Prompt, den du per Copy & Paste in eine KI geben kannst. Der Prompt enthält automatisch die CURNT-API, die aktuelle Hardwareklasse und ihre Grenzen.": "Describe the module you want. CURNT turns it into a technical prompt you can copy into an AI tool. The prompt automatically includes the CURNT API, current hardware class and its limits.",
     "Was soll das Modul tun?": "What should the module do?",
     "Benötigte Sensoren / Entities": "Required sensors / entities",
     "Ausgabe der HA-Entities": "Home Assistant entity output",
@@ -428,10 +422,11 @@ _VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link"
 
 def message(text: str, language: str) -> str:
     if language != "en":
-        return re.sub(r"\bOverview\b", "Übersicht", text) if language == "de" else text
-    match = re.fullmatch(r"Startet (.+) vollständig neu\. Das Gerät ist während des Neustarts kurzzeitig nicht erreichbar\.", text)
-    if match:
-        return f"Restarts {match.group(1)} completely. The device will briefly be unavailable."
+        return re.sub(r"\bOverview\b", "Übersicht", text) if language == "de" and "Overview" in text else text
+    if text.startswith("Startet "):
+        match = re.fullmatch(r"Startet (.+) vollständig neu\. Das Gerät ist während des Neustarts kurzzeitig nicht erreichbar\.", text)
+        if match:
+            return f"Restarts {match.group(1)} completely. The device will briefly be unavailable."
     translated = EN_MESSAGES.get(text)
     if translated is not None:
         return translated
@@ -626,11 +621,11 @@ EN_MESSAGES.update({
     "Anwendungen → Module → Eigene Module": "Applications → Modules → Custom modules",
     "Eigene CURNT-Module erstellen und sicher importieren. Installierte Module konfigurierst du anschließend wie mitgelieferte Module unter Anzeige → Module.": "Create and safely import custom CURNT modules. Configure installed modules like built-in modules under Display → Modules.",
     "Beschreiben": "Describe",
-    "Formuliere Inhalt, HA-Daten, Darstellung und optionalen LED-Effekt.": "Describe the content, Home Assistant data, presentation and optional LED effect.",
+    "Formuliere Inhalt, HA-Daten, Darstellung und optionalen LED-Effekt.": 'Describe content, Home Assistant data, layout and optional LED effect.',
     "Erzeugen & prüfen": "Generate & validate",
-    "CURNT erstellt den API-2-Kontext; importierte Bundles werden vor der Installation validiert.": "CURNT creates the API 2 context; imported bundles are validated before installation.",
-    "Nach der Installation erscheint das Modul unter Anzeige → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.": "After installation, the module appears under Display → Modules and is configured there like a built-in module.",
-    "Nach der Installation erscheint das Modul unter Anwendungen → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.": "After installation, the module appears under Applications → Modules and is configured there like a built-in module.",
+    "CURNT erstellt den API-2-Kontext; importierte Bundles werden vor der Installation validiert.": 'CURNT provides the API 2 context; imported bundles are validated before installation.',
+    "Nach der Installation erscheint das Modul unter Anzeige → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.": 'After installation, the module appears under Display → Modules and can be configured like a built-in module.',
+    "Nach der Installation erscheint das Modul unter Anwendungen → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.": 'After installation, the module appears under Applications → Modules and can be configured like a built-in module.',
     "Modulname": "Module name",
     "Kurzer verständlicher Name": "Short descriptive name",
     "Home-Assistant-Integration": "Home Assistant integration",
@@ -649,11 +644,10 @@ EN_MESSAGES.update({
     "Verbindung und Entitätenerkennung nur hier bewusst erneut prüfen.": "Re-check the connection and entity detection here only when needed.",
     "Diese Angaben sind nur für Fehlersuche oder Support gedacht.": "These details are intended only for troubleshooting or support.",
     "Die Datei wird nur lokal im Browser gelesen und beim Import in das Textfeld übernommen.": "The file is read locally in the browser and copied into the text field for import.",
-    "Oder lokale Text-/Bundle-Datei auswählen": "Or choose a local text/bundle file",
+    "Oder lokale Text-/Bundle-Datei auswählen": 'Or select a local text/bundle file',
     "Praktisch, wenn du den CURNT-Modulvertrag einer externen KI separat übergeben möchtest.": "Useful when you want to provide the CURNT module contract separately to an external AI tool.",
     "Welche Änderungen soll das Modul selbst als Refresh-Ereignis melden?": "Which changes should the module itself report as refresh events?",
     "Ausführbarer Code wird auch in ZIP-Dateien abgelehnt.": "Executable code is rejected in ZIP files as well.",
-    "Nur für Fehlersuche oder Support.": "For troubleshooting or support only.",
 })
 
 # 0.6.14rc8: final general UI/English audit.  These are still exact complete
@@ -709,7 +703,7 @@ EN_MESSAGES.update({
     "Diese Konfiguration wird am Master verwaltet.": "This configuration is managed on the master.",
     "Das aktuelle Webpasswort ist nicht korrekt.": "The current web password is incorrect.",
     "Lokale NodeHardware fehlt.": "Local NodeHardware is missing.",
-    "GitHub-Zugang wurde entfernt.": "GitHub access was removed.",
+    "GitHub-Zugang wurde entfernt.": 'GitHub token removed.',
     "Bitte einen GitHub-Token eingeben.": "Please enter a GitHub token.",
     "GitHub-Zugang ist nicht eingerichtet.": "GitHub access is not configured.",
     "CURNT-Updates werden am aktiven Master installiert.": "CURNT updates are installed on the active master.",
@@ -2195,29 +2189,15 @@ EN_MESSAGES.update({
     'Zurück zu Anzeige': 'Back to Display',
     'Modulbaukasten': 'Module builder',
     'So funktioniert der Modulbaukasten': 'How the module builder works',
-    'Beschreiben': 'Describe',
-    'Erzeugen & prüfen': 'Generate & validate',
-    'Konfigurieren': 'Configure',
-    'Modul mit KI erstellen': 'Create module with AI',
     'Installierte eigene Module': 'Installed custom modules',
-    'Noch keine eigenen Module installiert.': 'No custom modules installed yet.',
     'Modul aus Text importieren': 'Import module from text',
     'ZIP-Modul importieren': 'Import ZIP module',
     'KI-Kontext': 'AI context',
     'KI-Prompt erzeugen': 'Generate AI prompt',
     'Prompt kopieren': 'Copy prompt',
     'Hier erscheint der vollständige Prompt.': 'The complete prompt will appear here.',
-    'Oder lokale Text-/Bundle-Datei auswählen': 'Or select a local text/bundle file',
     'Prüfen und installieren': 'Validate and install',
-    'ZIP prüfen und installieren': 'Validate and install ZIP',
     'Aktuellen KI-Modulvertrag herunterladen': 'Download current AI module contract',
-    'Ausführbarer Code wird auch in ZIP-Dateien abgelehnt.': 'Executable code is rejected in ZIP files as well.',
-    'Die Datei wird nur lokal im Browser gelesen und beim Import in das Textfeld übernommen.': 'The file is read locally in the browser and copied into the text field for import.',
-    'Eigene CURNT-Module erstellen und sicher importieren. Installierte Module konfigurierst du anschließend wie mitgelieferte Module unter Anzeige → Module.': 'Create and safely import custom CURNT modules. Configure installed modules like built-in modules under Display → Modules.',
-    'Formuliere Inhalt, HA-Daten, Darstellung und optionalen LED-Effekt.': 'Describe content, Home Assistant data, layout and optional LED effect.',
-    'CURNT erstellt den API-2-Kontext; importierte Bundles werden vor der Installation validiert.': 'CURNT provides the API 2 context; imported bundles are validated before installation.',
-    'Nach der Installation erscheint das Modul unter Anzeige → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.': 'After installation, the module appears under Display → Modules and can be configured like a built-in module.',
-    'Nach der Installation erscheint das Modul unter Anwendungen → Module und wird dort wie ein mitgeliefertes Modul eingerichtet.': 'After installation, the module appears under Applications → Modules and can be configured like a built-in module.',
 })
 
 # Module builder: remaining visible labels, help and input placeholders (2026-11-15).
@@ -2273,7 +2253,6 @@ EN_MESSAGES.update({
     "Startseitenmodus": "Start page mode",
     "Automatisch": "Automatic",
     "Feste Startseite": "Fixed start page",
-    "Startseite speichern": "Save start page",
 })
 
 EN_MESSAGES.update({
@@ -2311,9 +2290,9 @@ EN_MESSAGES.update({
 })
 
 # rc156: Core setup, system and action feedback.
-EN_MESSAGES.update({'Aktion fehlgeschlagen: Ungültige oder abgelaufene Formularsitzung.': 'Action failed: Invalid or expired form session.', 'Badgeware-Gerät hinzugefügt.': 'Badgeware device added.', 'Geräteeinstellungen gespeichert.': 'Device settings saved.', 'Raum hinzugefügt.': 'Room added.', 'Badgeware-Gerät entfernt.': 'Badgeware device removed.', 'Aktuell ist kein weiterer Benachrichtigungskanal aktiviert.': 'No additional notification channel is enabled.', 'Alle hier eingerichteten Integrationen stehen dem gesamten CURNT-Verbund zur Verfügung.': 'Integrations configured here are available to CURNT devices.', 'Bitte die vorherigen Einrichtungsschritte abschließen.': 'Complete the previous setup steps first.', 'CURNT Schritt für Schritt neu einrichten.': 'Set up CURNT step by step.', 'CURNT ändert damit die Zeitzone des Betriebssystems. Die Uhrzeit selbst bleibt über die System-Zeitsynchronisation synchronisiert.': 'CURNT changes the operating system time zone. The clock remains synchronized by the system time service.', 'CURNT-Backup-ZIP auswählen. Bei vollständigem Backup wird der restliche Assistent übersprungen.': 'Select a CURNT backup ZIP. A complete backup skips the remaining setup steps.', 'Danach unter System Spotify autorisieren und im CURNT-Verbund Badgeware hinzufügen.': 'Then authorize Spotify under System and add Badgeware under Devices.', 'Fine-grained Personal Access Token mit ausschließlich Lesezugriff auf dieses Repository. Der Token bleibt lokal auf dem Master und wird weder an Nodes verteilt noch im Browser zurückgegeben.': 'Fine-grained personal access token with read-only access to this repository. The token stays on the master and is not returned to the browser or distributed to nodes.', 'Für Freitag- und Samstagnacht können zwei abweichende Uhrzeiten eingetragen werden. Beide Felder leer bedeutet Standard für alle Nächte; nur ein Feld ausgefüllt kann nicht gespeichert werden. Ein Morgen nach Mitternacht gehört zur vorhergehenden Nacht: Samstagmorgen zur Freitagnacht, Sonntagmorgen zur Samstagnacht.': 'Optional separate times for Friday and Saturday nights. Leave both fields empty to use the standard schedule. Both times must be provided together. After midnight, Saturday morning belongs to Friday night and Sunday morning to Saturday night.', 'GitHub-Zugang nicht eingerichtet': 'GitHub access not configured', 'Grundinstallation abschließen': 'Finish initial setup', 'Home Assistant hinzufügen': 'Add Home Assistant', 'Home Assistant kann später unter System hinzugefügt werden.': 'Home Assistant can be added later under System.', 'Ist dies eine neue Installation oder möchtest du eine vorhandene CURNT-Konfiguration wiederherstellen?': 'Is this a new installation or would you like to restore an existing CURNT configuration?', 'Optional. Home Assistant kann jederzeit hinzugefügt werden.': 'Optional. Home Assistant can be added at any time.', 'Optional. Täglich um 00:00 Uhr.': 'Optional. Daily at midnight.', 'Optionaler Raum oder Standort.': 'Optional room or location.', 'Prüfen & fertig': 'Review & finish', 'Prüft ausschließlich den neuesten Stable-Release im privaten offiziellen CURNT-GitHub-Repository. Ein Update wird erst nach deiner Bestätigung installiert; anschließend verteilt der Master es wie gewohnt an seine CURNT-Nodes.': 'Checks the latest stable release in the configured CURNT GitHub repository. Installation requires your confirmation; the master then distributes updates to its CURNT nodes where applicable.', 'Spotify-Rücksprungadresse': 'Spotify redirect URI', 'Täglicher Neustart': 'Daily restart', 'Verbindung': 'Connection', 'Verbindung testen': 'Test connection', 'Verbindung trennen': 'Disconnect', 'Warnungen können weiterhin durchkommen. Identische Standardzeiten deaktivieren den Standard-Nachtmodus.': 'Warnings may still appear. Identical standard times disable standard night mode.', 'Zurück': 'Back', 'lädt': 'loading', 'nicht verwendet': 'not used'})
+EN_MESSAGES.update({'Aktion fehlgeschlagen: Ungültige oder abgelaufene Formularsitzung.': 'Action failed: Invalid or expired form session.', 'Badgeware-Gerät hinzugefügt.': 'Badgeware device added.', 'Geräteeinstellungen gespeichert.': 'Device settings saved.', 'Raum hinzugefügt.': 'Room added.', 'Badgeware-Gerät entfernt.': 'Badgeware device removed.', 'Aktuell ist kein weiterer Benachrichtigungskanal aktiviert.': 'No additional notification channel is enabled.', 'Alle hier eingerichteten Integrationen stehen dem gesamten CURNT-Verbund zur Verfügung.': 'Integrations configured here are available to CURNT devices.', 'Bitte die vorherigen Einrichtungsschritte abschließen.': 'Complete the previous setup steps first.',  'CURNT ändert damit die Zeitzone des Betriebssystems. Die Uhrzeit selbst bleibt über die System-Zeitsynchronisation synchronisiert.': 'CURNT changes the operating system time zone. The clock remains synchronized by the system time service.',  'Danach unter System Spotify autorisieren und im CURNT-Verbund Badgeware hinzufügen.': 'Then authorize Spotify under System and add Badgeware under Devices.', 'Fine-grained Personal Access Token mit ausschließlich Lesezugriff auf dieses Repository. Der Token bleibt lokal auf dem Master und wird weder an Nodes verteilt noch im Browser zurückgegeben.': 'Fine-grained personal access token with read-only access to this repository. The token stays on the master and is not returned to the browser or distributed to nodes.', 'Für Freitag- und Samstagnacht können zwei abweichende Uhrzeiten eingetragen werden. Beide Felder leer bedeutet Standard für alle Nächte; nur ein Feld ausgefüllt kann nicht gespeichert werden. Ein Morgen nach Mitternacht gehört zur vorhergehenden Nacht: Samstagmorgen zur Freitagnacht, Sonntagmorgen zur Samstagnacht.': 'Optional separate times for Friday and Saturday nights. Leave both fields empty to use the standard schedule. Both times must be provided together. After midnight, Saturday morning belongs to Friday night and Sunday morning to Saturday night.', 'GitHub-Zugang nicht eingerichtet': 'GitHub access not configured',  'Home Assistant hinzufügen': 'Add Home Assistant', 'Home Assistant kann später unter System hinzugefügt werden.': 'Home Assistant can be added later under System.',  'Optional. Home Assistant kann jederzeit hinzugefügt werden.': 'Optional. Home Assistant can be added at any time.', 'Optional. Täglich um 00:00 Uhr.': 'Optional. Daily at midnight.', 'Optionaler Raum oder Standort.': 'Optional room or location.',  'Prüft ausschließlich den neuesten Stable-Release im privaten offiziellen CURNT-GitHub-Repository. Ein Update wird erst nach deiner Bestätigung installiert; anschließend verteilt der Master es wie gewohnt an seine CURNT-Nodes.': 'Checks the latest stable release in the configured CURNT GitHub repository. Installation requires your confirmation; the master then distributes updates to its CURNT nodes where applicable.', 'Spotify-Rücksprungadresse': 'Spotify redirect URI', 'Täglicher Neustart': 'Daily restart', 'Verbindung': 'Connection', 'Verbindung testen': 'Test connection', 'Verbindung trennen': 'Disconnect', 'Warnungen können weiterhin durchkommen. Identische Standardzeiten deaktivieren den Standard-Nachtmodus.': 'Warnings may still appear. Identical standard times disable standard night mode.', 'Zurück': 'Back',  'nicht verwendet': 'not used'})
 
-EN_MESSAGES.update({'Prüft den neuesten öffentlichen Core-Stable-Release. Ein Update wird erst nach deiner Bestätigung installiert.': 'Checks the latest public Core stable release. Installation requires your confirmation.', 'Kein GitHub-Token (öffentlicher Zugriff)': 'No GitHub token (public access)', 'CURNT Core Edition · zentraler Master für Badgeware.': 'CURNT Core Edition · central master for Badgeware.', 'Sprache des Webinterfaces.': 'Web interface language.', 'Spotify ohne Home Assistant.': 'Spotify without Home Assistant.', 'Spotify ohne Home Assistant': 'Spotify without Home Assistant', 'Fertig': 'Done', 'Ungültige oder abgelaufene Formularsitzung.': 'Invalid or expired form session.', 'Datenquellen': 'Data sources', 'Neue Installation': 'New installation', 'Backup wiederherstellen': 'Restore backup', 'CURNT einrichten': 'Set up CURNT', 'Anmeldung': 'Sign in', 'Weiter': 'Next', 'GitHub-Zugang wurde entfernt.': 'GitHub token removed.', 'GitHub-Zugang wurde gespeichert. Der Token wird nicht wieder angezeigt.': 'GitHub token saved. It will not be displayed again.'})
+EN_MESSAGES.update({'Prüft den neuesten öffentlichen Core-Stable-Release. Ein Update wird erst nach deiner Bestätigung installiert.': 'Checks the latest public Core stable release. Installation requires your confirmation.', 'Kein GitHub-Token (öffentlicher Zugriff)': 'No GitHub token (public access)', 'CURNT Core Edition · zentraler Master für Badgeware.': 'CURNT Core Edition · central master for Badgeware.', 'Sprache des Webinterfaces.': 'Web interface language.', 'Spotify ohne Home Assistant.': 'Spotify without Home Assistant.', 'Spotify ohne Home Assistant': 'Spotify without Home Assistant', 'Fertig': 'Done',  'Datenquellen': 'Data sources', 'Neue Installation': 'New installation', 'Backup wiederherstellen': 'Restore backup',  'Anmeldung': 'Sign in', 'Weiter': 'Next',  'GitHub-Zugang wurde gespeichert. Der Token wird nicht wieder angezeigt.': 'GitHub token saved. It will not be displayed again.'})
 
 EN_MESSAGES.update({"Feste offizielle Updatequelle.": "Fixed official update source.", "Für öffentliche Core-Releases ist kein GitHub-Token erforderlich.": "Public Core releases do not require a GitHub token."})
 
@@ -2323,3 +2302,19 @@ EN_MESSAGES.update({
 })
 
 EN_MESSAGES.update({"Gongziele gespeichert.": "Chime outputs saved."})
+
+EN_MESSAGES.update({"Raum gespeichert.": "Room saved.", "NFC-Zuordnungen gespeichert.": "NFC assignments saved.", "NFC-Tag gespeichert.": "NFC tag saved.", "Spotify-Verbindung erfolgreich.": "Spotify connected.", "Spotify-Verbindung nicht verfügbar. Autorisierung und Netzverbindung prüfen.": "Spotify connection unavailable. Check authorization and network connection."})
+
+EN_MESSAGES.update({"Music Assistant: Einstellungen gespeichert.": "Music Assistant: settings saved.", "ARD Sounds: Einstellungen gespeichert.": "ARD Sounds: settings saved.", "Radio Browser: Suche abgeschlossen.": "Radio Browser: search completed.", "Radio Browser: Einstellungen gespeichert.": "Radio Browser: settings saved.", "Raumfeld Radio gespeichert.": "Raumfeld Radio saved.", "Raumfeld Multiroom gespeichert.": "Raumfeld Multiroom saved."})
+
+EN_MESSAGES.update({
+    'Music Assistant: Server-Adresse fehlt.': 'Music Assistant: server address is missing.',
+    'Music Assistant: Zugangstoken fehlt. Bei geänderter Adresse einen neuen Token eingeben.': 'Music Assistant: access token is missing. Enter a new token when changing the address.',
+    'Music Assistant: Ungültiger Zugangstoken.': 'Music Assistant: invalid access token.',
+    'Music Assistant: Ungültige Server-Adresse oder Konfiguration.': 'Music Assistant: invalid server address or configuration.',
+    'Music Assistant: Zugangstoken abgelehnt (401/403).': 'Music Assistant: access token rejected (401/403).',
+    'Music Assistant: API nicht gefunden. Eigene Music-Assistant-Adresse prüfen.': 'Music Assistant: API not found. Check the Music Assistant server address.',
+    'Music Assistant: Server hat die Anfrage abgelehnt.': 'Music Assistant: server rejected the request.',
+    'Music Assistant: Server nicht erreichbar oder TLS-Verbindung fehlgeschlagen.': 'Music Assistant: server unreachable or TLS connection failed.',
+    'Music Assistant: Ungültige API-Antwort. Music-Assistant-Adresse und Server prüfen.': 'Music Assistant: invalid API response. Check Music Assistant address and server.',
+})

@@ -1,5 +1,6 @@
 """Read-only HA adapter for the same printer data model; no HA credentials on Tufty."""
 import json
+import math
 import re
 from datetime import datetime, timezone
 from urllib.request import Request, build_opener, ProxyHandler
@@ -68,7 +69,7 @@ class HAClient:
         fields=self.config['fields']
         states={eid:EntityState.from_ha(s) for eid,s in read_many(lambda eid: self.request('/api/states/'+entity_id(eid)),(eid for eid in fields.values() if eid)).items()}
         main=states.get(fields.get('printer'))
-        if not main or main.state.lower() in ('unknown','unavailable'): raise ValueError('Printer unavailable')
+        if not main or main.state.lower() in ('unknown','unavailable'): raise ConnectionError('Printer unavailable')
         info=printer_data(states,fields,provider='prusalink') or {}
         def value(k):
             s=states.get(fields.get(k)); return s.state if s and s.state not in ('unknown','unavailable') else None
@@ -86,4 +87,15 @@ class HAClient:
             except (ValueError,TypeError): pass
         preview=self.config.get('preview','') if info.get('status') in ('printing','paused') else ''
         thumbnail=('/api/camera_proxy/' if preview.startswith('camera.') else '/api/image_proxy/')+preview if preview else None
-        return dict(state=info.get('status',main.state).upper(),job_id=None,name=value('name') or '',progress=info.get('progress'),remaining=remaining,elapsed=elapsed,material=info.get('material'),nozzle=info.get('nozzle'),bed=info.get('bed'),thumbnail=thumbnail)
+        # Distinguish an unavailable progress sensor from an actual 0 % sample.
+        progress=None
+        if info.get('status') in ('printing','paused'):
+            for raw in (value('printer_progress'),main.attributes.get('progress')):
+                try:
+                    parsed=float(raw)
+                    if math.isfinite(parsed) and 0<=parsed<=100:
+                        progress=parsed
+                        break
+                except (ValueError,TypeError):
+                    pass
+        return dict(state=info.get('status',main.state).upper(),job_id=None,name=value('name') or '',progress=progress,remaining=remaining,elapsed=elapsed,material=info.get('material'),nozzle=info.get('nozzle'),bed=info.get('bed'),thumbnail=thumbnail)

@@ -33,7 +33,7 @@ def core_backup_section(csrf, language='de'):
 CORE_OVERVIEW_CSS = """<style>
 .core-overview-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:10px 24px;align-items:start;width:100%;max-width:860px;margin:0 auto!important;padding:0!important}
 .core-overview-grid:has(#badgeware-update-slot:empty){grid-template-columns:minmax(0,1fr);max-width:420px}
-.core-overview-grid>section,#core-status{margin:0!important;padding:8px 0!important;border:0!important;min-width:0;max-width:none!important}
+.core-overview-grid>section,#core-status{margin:0!important;padding:12px!important;border:0!important;min-width:0;max-width:none!important}
 #core-status h2,#core-release-notes h2{font-size:1.05rem!important;text-align:left!important;margin:0 0 7px!important}
 #core-status .system-list{max-width:none;width:100%}
 #core-status .system-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:5px 0;font-size:.86rem}
@@ -59,13 +59,15 @@ def render_content(page, data, private, csrf, message):
     script = ''
     if page == 'multi':
         form, cards = render(private / 'tufty_music.json', csrf, 'en' if en else 'de')
-        body += '<section><h2>CURNT-'+t('Verbund','network')+'</h2>'+form.replace('id="multi-badgeware" hidden', 'id="multi-badgeware"')+cards+'</section>'
+        body += cards+form
     else:
         ha = load_ha_runtime_status()
         spotify = read_snapshot(private)
         hs = t('Nicht aktiviert','Disabled') if not home_assistant_enabled(data) else t('Verbunden','Connected') if ha.get('connected') else t('Nicht verbunden','Not connected')
         ss = t('Verbunden','Connected') if spotify.get('reason') == 'ok' else t('Nicht verbunden / wird geprüft','Not connected / checking')
-        body += CORE_OVERVIEW_CSS+'<div class="core-overview-grid"><section id="core-status"><h2>CURNT Core Edition</h2><div class="system-list"><div class="system-row"><span>Home Assistant</span><b>'+hs+'</b></div><div class="system-row"><span>Spotify Web API</span><b>'+ss+'</b></div><div class="system-row"><span>Pimoroni Badgeware</span><b>'+str(len(items(private / 'tufty_music.json')))+' '+t('eingerichtet','registered')+'</b></div></div></section>'
+        ha_class = 'health-ok' if home_assistant_enabled(data) and ha.get('connected') else ''
+        sp_class = 'health-ok' if spotify.get('reason') == 'ok' else ''
+        body += CORE_OVERVIEW_CSS+'<div class="core-overview-grid"><section id="core-status"><h2>CURNT Core Edition</h2><div class="system-list"><div class="system-row"><span>Home Assistant</span><b class="'+ha_class+'">'+hs+'</b></div><div class="system-row"><span>Spotify</span><b class="'+sp_class+'">'+ss+'</b></div><div class="system-row"><span>'+t('CURNT-Fernbedienungen','CURNT remotes')+'</span><b>'+str(len(items(private / 'tufty_music.json')))+' '+t('eingerichtet','registered')+'</b></div></div></section>'
         body += live_update_overview(private / 'tufty_music.json', 'en' if en else 'de')+'</div>'
         from curnt.core_release_notes import render as render_release_notes
         from curnt.version import VERSION

@@ -16,7 +16,7 @@ from pathlib import Path
 
 ACCOUNTS = 'https://accounts.spotify.com'
 API = 'https://api.spotify.com/v1'
-SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-library-read user-follow-read'
+SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-library-modify user-follow-read'
 PRIVATE_DIR = Path(os.environ.get('CURNT_PRIVATE_CONFIG', '/opt/curnt/private/config.toml')).parent
 TOKEN_PATH = PRIVATE_DIR / 'spotify_direct_tokens.json'
 DIRECT_ENTITY_ID = 'curnt.spotify_direct'
@@ -56,11 +56,15 @@ def disconnect(path=None):
         path.unlink(missing_ok=True)
 
 
-def save_authorization(tokens, path=None):
+def save_authorization(tokens, path=None, *, previous_auth=None, preserve_bookmarks=False):
     import secrets
     path = Path(TOKEN_PATH if path is None else path)
     with token_lock(path):
-        save_tokens(dict(tokens, authorization_id=secrets.token_hex(16)), path)
+        old = credentials(path)
+        doc = dict(tokens, authorization_id=secrets.token_hex(16))
+        if preserve_bookmarks and previous_auth and old.get('authorization_id') == previous_auth:
+            doc['bookmark_owner_id'] = old.get('bookmark_owner_id') or previous_auth
+        save_tokens(doc, path)
 
 
 def quota_exceeded(body):
@@ -159,10 +163,13 @@ class SpotifyDirect:
         self.client_id = client_id or authorized_client_id(self.token_path)
         if not self.client_id: raise ValueError('Spotify authorization required')
         self.request = request
+        self.authorization_id=credentials(self.token_path).get("authorization_id")
 
     def _token(self, rejected_token=None):
         with token_lock(self.token_path):
             tokens = credentials(self.token_path)
+            if self.authorization_id!=tokens.get('authorization_id'):
+                raise RuntimeError('Spotify authorization changed; reconnect')
             if not tokens.get('access_token'):
                 raise RuntimeError('Spotify authorization required')
             if tokens.get('client_id') and tokens['client_id'] != self.client_id:
@@ -227,6 +234,8 @@ class SpotifyDirect:
                 'can_repeat':available and repeat in ('off','context','track') and not (disallowed.get('toggling_repeat_context') or disallowed.get('toggling_repeat_track')),
                 'can_volume':available and device.get('supports_volume') is True and type(volume) is int and 0 <= volume <= 100,
                 'device_id':device.get('id'),
+                'spotify_context_uri':(player.get('context') or {}).get('uri'), 'spotify_album_uri':album.get('uri'),
+                'can_pause':available and not disallowed.get('pausing'),
                 'title':item.get('name') or '', 'artist':artist,
                 'album':album.get('name') or '', 'source':device.get('name') or '',
                 'playing':playing, 'track_id':item.get('uri') or item.get('id') or '',
@@ -239,6 +248,12 @@ class SpotifyDirect:
                 'ha_state':'playing' if playing else ('paused' if item else 'idle'),
                 'context_missing':not item and not player.get('is_playing') and player.get('currently_playing_type') not in ('ad', 'unknown'),
                 'supported_features':0,
+                'bookmark_sample': {'album_uri':album.get('uri'), 'track_uri':item.get('uri'),
+                                    'album':album.get('name'), 'chapter':item.get('name'),
+                                    'context_uri':(player.get('context') or {}).get('uri'),
+                                    'disc_number':item.get('disc_number'), 'track_number':item.get('track_number'),
+                                    'position_ms':player.get('progress_ms'), 'duration_ms':item.get('duration_ms'),
+                                    'playing':playing, 'sample_at':time.time()} if available and item and not item.get('is_local') else None,
                 'library_uris': [(player.get('context') or {}).get('uri'), item.get('uri'),
                                  album.get('uri'), (item.get('show') or {}).get('uri')] +
                                 [a.get('uri') for a in artists if isinstance(a,dict)]}

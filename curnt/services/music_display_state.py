@@ -3,7 +3,7 @@ import re
 import unicodedata
 from curnt.models import EntityState
 from curnt.services.spotify_direct import DIRECT_ENTITY_ID
-from curnt.services.raumfeld_multiroom import matches, members
+from curnt.services.raumfeld_multiroom import members
 
 PREFIX='curnt.music_'
 
@@ -42,12 +42,23 @@ def spotify_states(states, extra_ids=()):
 def room_entities(states, rooms=(), extra_ids=(), grouped=False):
     """Use already sampled states. No HA or Spotify network IO."""
     native=raw_state(states.get(DIRECT_ENTITY_ID)); radios=(native.attributes.get('_radio_rooms') or {}) if native else {}
-    providers=list(spotify_states(states,extra_ids)); names=set(rooms)|set(radios)
-    for e in providers:
-        a=e.attributes
-        sources=a.get('source_list')
-        for name in [a.get('source'),*(sources if isinstance(sources,(list,tuple)) else [])]:
-            if isinstance(name,str) and name.strip():names.update(members(name) if grouped and members(name) else [name])
+    names=set(rooms)|set(radios)
+    # Index the current snapshot once. Preserve provider order and exact group
+    # names, and never infer membership from malformed group names.
+    groups={}; by_room={}; available_rooms=set()
+    def group(source):
+        if not grouped:return ()
+        if source not in groups:groups[source]=members(source)
+        return groups[source]
+    for e in spotify_states(states,extra_ids):
+        a=e.attributes; source=a.get('source'); sources=a.get('source_list')
+        if isinstance(source,str) and source.strip():
+            for name in dict.fromkeys((source,*group(source))):
+                by_room.setdefault(name,[]).append(e)
+        for name in [source,*(sources if isinstance(sources,(list,tuple)) else [])]:
+            if isinstance(name,str) and name.strip():names.update(group(name) or (name,))
+        if e.state not in ('unknown','unavailable') and isinstance(sources,(list,tuple)):
+            available_rooms.update(name for name in sources if isinstance(name,str))
     result={}
     for room in sorted(n for n in names if isinstance(n,str) and n.strip() and n.casefold()!='all'):
         eid=room_id(room)
@@ -56,14 +67,14 @@ def room_entities(states, rooms=(), extra_ids=(), grouped=False):
         if eid in result:
             result[eid]=EntityState(eid,'unavailable',{'friendly_name':'CURNT Music – ambiguous room'});continue
         radio=radios.get(room)
-        local=[e for e in providers if matches(e.attributes.get('source'),room,grouped)]
+        local=by_room.get(room,())
         active=[e for e in local if e.state=='playing']
         chosen=radio_entity(eid,radio) if radio and radio.get('playing') is True else (active[0] if active else (radio_entity(eid,radio) if radio else next((e for e in local if e.state=='paused'),None)))
         a=dict(chosen.attributes) if chosen else {};a.pop('_radio_rooms',None)
-        status=chosen.state if chosen else ('idle' if any(e.state not in ('unknown','unavailable') and isinstance(e.attributes.get('source_list'),(list,tuple)) and room in e.attributes['source_list'] for e in providers) else 'unavailable')
+        status=chosen.state if chosen else ('idle' if room in available_rooms else 'unavailable')
         if status not in ('playing','paused','idle','unavailable'):status='idle' if status in ('off','standby','stopped') else 'unavailable'
         title=a.get('media_title');artist=a.get('media_artist');volume=a.get('volume')
-        if a.get('audio_source')=='radio':
+        if a.get('audio_source')=='radio' and a.get('radio_service')!='ARD Sounds':
             from curnt.services.radio_artwork import split
             pair=split(artist)
             if pair:artist,title=pair
@@ -84,9 +95,10 @@ def project(config,states):
     # Existing globally derived room entities are authoritative; create the
     # configured room locally only when a scoped snapshot lacks it.
     derived=room_entities(base,[target],extra_ids=[eid])
+    target_id=room_id(target)
     for key,value in derived.items():
         existing=out.get(key)
-        if existing is None or (key==room_id(target) and existing.state!='playing' and value.state=='playing'):
+        if existing is None or (key==target_id and existing.state!='playing' and value.state=='playing'):
             out[key]=value
     if target.casefold()=='all':
         if entity and entity.state=='playing':return out
@@ -100,18 +112,33 @@ def project(config,states):
     return out
 
 
-def web_states(private,raw,config=None):
+def web_states(private,raw,config=None, *, spotify_snapshot=None, radio_rooms=None):
     from dataclasses import asdict
     from curnt.services.spotify_runtime import read_snapshot
     from curnt.services import raumfeld_radio as radio, raumfeld_multiroom as multiroom
     states={item['entity_id']:EntityState.from_ha(item) for item in raw if item.get('entity_id')}
-    native=read_snapshot(private).get('entity')
-    samples=radio.shared_samples(private) if radio.all_rooms(private) else {}
+    # Request-local inputs only; an explicitly empty snapshot is authoritative.
+    native=(read_snapshot(private) if spotify_snapshot is None else spotify_snapshot).get('entity')
+    rooms=list(radio.all_rooms(private) if radio_rooms is None else radio_rooms)
+    samples=radio.shared_samples(private) if rooms else {}
     result=combined(EntityState.from_ha(native) if native else states.get(DIRECT_ENTITY_ID),{room:hit[1] for room,hit in samples.items() if hit[1] is not None})
     if result:states[DIRECT_ENTITY_ID]=result
     config=config or {};room=config.get('spotify',{}).get('source');eid=config.get('entities',{}).get('spotify_entity')
-    rooms=radio.all_rooms(private)
     if room:rooms.append(room)
     derived=room_entities(states,rooms,[eid] if eid else [],grouped=multiroom.enabled(private))
     states.update(derived)
     return [asdict(v) for v in states.values()]
+
+
+def display_project(config, states):
+    """Only visual consumers see stable station data; lighting uses project()."""
+    out = project(config, states)
+    if (config.get('spotify') or {}).get('radio_subline', True) is not False:
+        return out
+    eid = (config.get('entities') or {}).get('spotify_entity')
+    entity = out.get(eid)
+    if not entity or entity.attributes.get('audio_source') != 'radio' or entity.attributes.get('radio_service') == 'ARD Sounds':
+        return out
+    a = dict(entity.attributes)
+    a.update(media_content_id=a.get('station') or a.get('media_title') or '', media_artist='', media_album_name='', entity_picture=a.get('station_logo') or '', spotify_release_year='na')
+    return {**out, eid: EntityState(entity.entity_id, entity.state, a, entity.last_changed, entity.last_updated)}

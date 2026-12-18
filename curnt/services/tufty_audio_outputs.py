@@ -137,19 +137,60 @@ def cached_ha_from_items(items):
     return result
 
 
+# Explicit HA discovery only. No added periodic requests or native discovery.
+GROUP_DOMAINS={'sonos','heos','linkplay','musiccast','bluesound','music_assistant'}
+GROUP_FILE='ha_audio_group_domains.json'
+
+
+def discover_group_domains(client, ids, extra_domains=()):
+    ids=[eid for eid in ids if HA_ID.fullmatch(eid)]
+    if not ids:return {}
+    template=('{% set ns = namespace(out={}) %}{% for eid in '+json.dumps(ids)+' %}'
+              '{% set entry = config_entry_id(eid) %}{% if entry %}'
+              '{% set ns.out = dict(ns.out, **{eid: config_entry_attr(entry, "domain")}) %}'
+              '{% endif %}{% endfor %}{{ ns.out | to_json }}')
+    try: result=client.request('/api/template',{'template':template})
+    except Exception:return {}
+    if not isinstance(result,dict):return {}
+    return {eid:domain for eid,domain in result.items() if eid in ids and isinstance(domain,str) and domain in (GROUP_DOMAINS | set(extra_domains))}
+
+
+def group_domains(path):
+    try:
+        data=json.loads((Path(path)/GROUP_FILE).read_text())
+        return {k:v for k,v in data.items() if HA_ID.fullmatch(k) and isinstance(v,str) and v in GROUP_DOMAINS}
+    except (OSError,ValueError,AttributeError):return {}
+
+
 def refresh_ha(private_dir, *, ha=None):
     client = ha if ha is not None else _ha()
     # Successful zero results must clear stale HA candidates; failed requests
     # must leave the existing cache alone.
-    return save_ha(private_dir, catalogue(client.states()))
+    records=save_ha(private_dir, catalogue(client.states()))
+    from curnt.atomic_io import atomic_write_json
+    domains=discover_group_domains(client,[r['location'][len(HA_PREFIX):] for r in records])
+    atomic_write_json(Path(private_dir)/GROUP_FILE,domains,mode=0o600)
+    return records
 
 
 def cached_outputs(private_dir):
     results = [{'name':item['name'], 'location':item['location'], 'source':'raumfeld',
                 'mode':'upnp'} for item in upnp.cached_speakers(private_dir)]
     results += cached_ha(private_dir)
-    # Keep providers explicit. Equal names do not prove physical identity.
-    return results
+    from curnt.services import silk_discovery
+    snap=silk_discovery.read(private_dir)
+    if not snap.get('at'):return results
+    def suitable(row):
+        loc=row['location']
+        if row['source']=='ha':
+            return snap.get('ha_status')!='ok' or loc[3:] in snap.get('ha_ids',[])
+        if 'SSDP' in snap.get('errors',[]):return True
+        observed=[x for x in snap.get('devices',[]) if x.get('url')==loc and x.get('kind')=='raumfeld']
+        if not observed:return True
+        ids={x.get('id','').casefold() for x in observed if x.get('avtransport')}
+        expected=(snap.get('audio_identity') or {}).get(loc,'').casefold()
+        return len(ids)==1 and (not expected or ids=={expected})
+    return [row for row in results if suitable(row)]
 
 
 def _ha_state(target, *, ha=None):

@@ -55,8 +55,9 @@ def output_targets(path):
                if isinstance(i.get('name'),str) and i['name'] and ',' not in i['name'] and i.get('location','').startswith('ha:') and HA_ID.fullmatch(i['location'][3:])]
     counts=Counter(name for name,eid in catalogue)
     result=dict(aliases)
+    aliased_ids=set(aliases.values())
     for name,eid in catalogue:
-        if counts[name]==1 and name not in result and eid not in aliases.values():
+        if counts[name]==1 and name not in result and eid not in aliased_ids:
             result[name]=eid
     return result
 
@@ -69,11 +70,22 @@ def native_rooms(path):
     from curnt.services import raumfeld_radio
     return raumfeld_radio.known_rooms(path) if enabled(path) else []
 
-def targets(path): return sorted(set(rooms(path)) | set(native_rooms(path)))
+def targets(path):
+    from curnt.services import dlna_radio
+    return sorted(set(rooms(path)) | set(native_rooms(path)) | set(dlna_radio.targets(path)))
 
 def configured(path): return bool(targets(path))
 
 def rows(path): return load(path).get('favorites',[]) or []
+
+def playable_station(path,sid):
+    """Resolve an explicitly selected station for HA and DLNA playback."""
+    from curnt.services import ard_sounds as ard
+    if ard.valid_id(sid):return ard.row_for(path,sid,play=True)
+    if enabled(path):
+        row=next((x for x in rows(path) if x.get('id')==sid),None)
+        if row:return row
+    raise ValueError('Stream unavailable')
 
 def options(path,enabled):
     with badgeware.locked(file(path)) as d:
@@ -265,14 +277,9 @@ def project_station(room,raw,r,*,artwork=True):
             'can_volume':volume is not None and bool(features&4),'resume_available':False,'next_sample_in_seconds':5,'raumfeld_action':None,'raumfeld_job':None}
 
 def samples(path,ha):
-    result={}
-    if ha is None or not ha.is_available():return result
-    from dataclasses import asdict
-    for room,eid in rooms(path).items():
-        raw=ha.get(eid)
-        if raw and raw.state not in ('unknown','unavailable'):
-            result[room]=(time.monotonic(),project(path,room,asdict(raw)))
-    return result
+    from curnt.services import ha_radio
+    return ha_radio.samples(path,ha)
+
 
 def _client(private):
     from curnt.services.room_control import HA
@@ -292,9 +299,14 @@ def _play(path,room,sid,private):
     return {'accepted':True,'confirmed':False}
 
 def play(path,room,sid,private):
+    from curnt.services import badgeware,speaker_power,dlna_radio
+    if speaker_power.configured(badgeware.load(Path(path)/'tufty_music.json'),room):
+        return dlna_radio.start(path,room,sid,private)
     if room in native_rooms(path):
         from curnt.services import raumfeld_radio
         return raumfeld_radio.play_stream(path,room,sid)
+    from curnt.services import dlna_radio
+    if room in dlna_radio.targets(path):return dlna_radio.start(path,room,sid,private)
     with _WRITE:return _play(path,room,sid,private)
 
 def command(path,room,action,value,private):
@@ -348,7 +360,7 @@ def render(path,csrf,language):
     if not d.get('enabled'):return out+'</section>'
     if not targets(path):out+='<p class="hint">'+t('Noch keine kompatible Audioausgabe gefunden. Unter Audioausgabe Lautsprecher laden.','No compatible audio output found. Load speakers under Audio outputs.')+'</p>'
     out+='<p class="hint">'+t('Globale Favoriten. Nur vertrauenswürdige öffentliche Streams hinzufügen.','Global favorites. Only add trusted public streams.')+'</p><h4>'+t('Radiofavoriten','Radio favorites')+'</h4>'
-    fav=rows(path);saved={r['id'] for r in fav}
+    fav=d.get('favorites',[]) or [];saved={r['id'] for r in fav}
     out+='<div class="radio-list">'
     for row in fav:
         hidden='<input type="hidden" name="station" value="'+e(row['id'])+'">'

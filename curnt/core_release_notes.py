@@ -8,7 +8,31 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.8.0', '2026-12-15', ('Ersteinrichtung: Apps vor dem Softwaredownload aktivieren; Download ohne aktivierte Apps gesperrt.', 'Presto: Display-Standby, Helligkeit und Beleuchtung gemeinsam speichern.', 'Geräteseiten: kompakter Versionsstatus statt separatem Software-Update-Bereich; OTA-Verfahren unverändert.'), ('Initial setup: enable apps before downloading device software; downloads require at least one enabled app.', 'Presto: save display standby, brightness and illumination together.', 'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')),
+HISTORY = (('0.8.1',
+  '2026-12-18',
+  ('SILK: zentrale Verwaltung über Mein Zuhause, Raumkonfiguration, Geräte und Integrationen; konsistente '
+   'Web-Oberflächen.',
+   'Web Remote für Desktop und Smartphone mit eigenen Zugangsdaten, Raumfreigaben und Music, Room, Timer und '
+   'Print.',
+   'Logische Lautsprecher, lokale Diensterkennung, native Radioquellen und optional Music Assistant; '
+   'DLNA-Einschaltautomatik.',
+   'Spotify: Lesezeichen, Hörspiel-Serien, Sleep-Timer und Radiofunde; kontoabhängige Freigaben.',
+   'Aktionen mit optischer Rückmeldung; Presto und Tufty zeigen eine Sanduhr, Presto ein neues Konturherz. '
+   'Android 0.1.0 nicht öffentlich veröffentlicht.'),
+  ('SILK: central My Home management, room configuration, devices and integrations; consistent web UI.',
+   'Desktop and mobile Web Remote with separate credentials, room permissions and Music, Room, Timer and Print.',
+   'Logical speakers, local discovery, native radio and optional Music Assistant; DLNA power-on automation.',
+   'Spotify bookmarks, audio drama series, sleep timer and radio discoveries with account-specific permissions.',
+   'Visual action feedback; Presto and Tufty show an hourglass, Presto a redrawn outline heart. Android 0.1.0 not '
+   'publicly released.')),
+ ('0.8.0',
+  '2026-12-15',
+  ('Ersteinrichtung: Apps vor dem Softwaredownload aktivieren; Download ohne aktivierte Apps gesperrt.',
+   'Presto: Display-Standby, Helligkeit und Beleuchtung gemeinsam speichern.',
+   'Geräteseiten: kompakter Versionsstatus statt separatem Software-Update-Bereich; OTA-Verfahren unverändert.'),
+  ('Initial setup: enable apps before downloading device software; downloads require at least one enabled app.',
+   'Presto: save display standby, brightness and illumination together.',
+   'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')),
  ('0.7.9',
   '2026-12-15',
   ('Internetradio mit Radio Browser und optionalen nativen Raumfeld-/TuneIn-Favoriten; globale Senderliste und '
@@ -16,8 +40,8 @@ HISTORY = (('0.8.0', '2026-12-15', ('Ersteinrichtung: Apps vor dem Softwaredownl
    'Optionale Albumcover-Suche mit zwei Datenquellen, Senderlogo-Fallback und begrenzten Wiederholungsversuchen; '
    'raumbezogene Music-Entities.',
    'Presto: schnellere Radiometadaten, zuverlässigere Wiedergabebestätigung und quellenabhängige Live-Anzeige.',
-   'Webinterface: thematisch gegliederte Integrationen mit Status, kompakte Listen, Flächenhierarchie und kleinere '
-   'Aktionsbuttons.'),
+   'Webinterface: thematisch gegliederte Integrationen mit Status, kompakte Listen, Flächenhierarchie und '
+   'kleinere Aktionsbuttons.'),
   ('Internet radio with Radio Browser and optional native Raumfeld/TuneIn favourites; global station list and '
    'compatible Raumfeld or HA media player output. Spotify remains the default.',
    'Optional album artwork lookup with two providers, station-logo fallback and bounded retries; room-based Music '
@@ -27,11 +51,13 @@ HISTORY = (('0.8.0', '2026-12-15', ('Ersteinrichtung: Apps vor dem Softwaredownl
    'buttons.')),
  ('0.7.8hf1',
   '2026-12-14',
-  ('Tufty: Kantenglättung und Schrifteinbindung im Updater korrigiert; Room-Kacheln erhalten ausreichend Platz für '
-   'Unterlängen.',
+  ('Tufty: Kantenglättung und Schrifteinbindung im Updater korrigiert; Room-Kacheln erhalten ausreichend Platz '
+   'für Unterlängen.',
    'Stable-Hotfix-Versionen werden in der Updateprüfung erkannt. Für den Updater ist einmalig USB nötig.'),
-  ('Tufty: explicit anti-aliasing and consistent font loading in the updater; Room tiles reserve space for descenders.',
-   'Stable hotfix versions are recognized by update checks. The updater itself requires a one-time USB replacement.')),
+  ('Tufty: explicit anti-aliasing and consistent font loading in the updater; Room tiles reserve space for '
+   'descenders.',
+   'Stable hotfix versions are recognized by update checks. The updater itself requires a one-time USB '
+   'replacement.')),
  ('0.7.8',
   '2026-12-14',
   ('Tufty: neu konvertierte Sora-Medium-Schrift und korrigierter USB-Installationspfad bei unverändertem '
@@ -41,30 +67,15 @@ HISTORY = (('0.8.0', '2026-12-15', ('Ersteinrichtung: Apps vor dem Softwaredownl
    'Timer-Audioausgabe, verbesserte Music-Bedienung.',
    'Presto: Rückkehr zum Hauptmenü nach bestätigter Inaktivität; native Full-Cover-Ambientbeleuchtung. Kompaktere '
    'Weboberfläche und gerätespezifische Hilfe.',
-   'Raumfeld: aktive Wiedergabe von pausierten Sitzungen unterscheiden, veraltete Renderer-Adressen neu ermitteln.'),
+   'Raumfeld: aktive Wiedergabe von pausierten Sitzungen unterscheiden, veraltete Renderer-Adressen neu '
+   'ermitteln.'),
   ('Tufty: regenerated Sora Medium and corrected USB installation path with unchanged OTA protocol.',
    'Automatic device update provisioning; Tufty OTA with USB or verified battery above 50%.',
-   'Presto: Room tiles with direct switches and horizontal paging, independent room selectors and timer audio output, '
-   'improved Music controls.',
-   'Presto: return to home after confirmed inactivity; native Full-Cover ambient lighting. More compact web UI and '
-   'device-specific help.',
-   'Raumfeld: distinguish active playback from paused sessions and rediscover stale renderer addresses.')),
- ('0.7.7',
-  '2026-12-13',
-  ('Presto: Touch-Fernbedienung mit Music, Room, Print und Timer, Orbital-Menü, überarbeiteter Darstellung und '
-   'Full-Cover als Standard; gespeicherte Layouts bleiben erhalten.',
-   'Music Remote: optionale Raumfeld-Multiroom-Erkennung und experimentelles Beitreten/Verlassen von Wiedergaben auf '
-   'Tufty und Presto.',
-   'Tufty: experimentelle App-Updates über WLAN mit einmaligem USB-Bootstrap; erster vollständiger OTA-Test '
-   'erfolgreich.',
-   'Hue Room Ambient mit Coverfarben und kompakterer Konfiguration; zahlreiche UI-, Sprach- und '
-   'Bedienungsverbesserungen.'),
-  ('Presto: touch remote with Music, Room, Print and Timer, orbital menu, refined layouts and Full-Cover by default; '
-   'saved layouts are preserved.',
-   'Music Remote: optional Raumfeld multiroom recognition and experimental join/leave playback on Tufty and Presto.',
-   'Tufty: experimental Wi-Fi application updates after a one-time USB bootstrap; first complete OTA test successful.',
-   'Hue Room Ambient with cover colours and more compact configuration; numerous UI, localization and usability '
-   'improvements.')))
+   'Presto: Room tiles with direct switches and horizontal paging, independent room selectors and timer audio '
+   'output, improved Music controls.',
+   'Presto: return to home after confirmed inactivity; native Full-Cover ambient lighting. More compact web UI '
+   'and device-specific help.',
+   'Raumfeld: distinguish active playback from paused sessions and rediscover stale renderer addresses.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",
@@ -109,7 +120,7 @@ def render(language, version, history=None):
     esc = html.escape
     entries = latest(history)
     title = 'Release notes' if en else 'Versionshinweise'
-    out = ['<section id="core-release-notes"><h2>'+title+'</h2>']
+    out = ['<section id="core-release-notes"><details class="silk-release-disclosure"><summary>'+title+'</summary>']
     if not entries:
         out.append('<p class="hint">'+('Stable release history starts with 0.7.5.' if en else 'Die Stable-Historie beginnt mit 0.7.5.')+'</p>')
     # The candidate preview is clearly separate from the published history,
@@ -120,4 +131,4 @@ def render(language, version, history=None):
         day = date.fromisoformat(published)
         label = day.isoformat() if en else day.strftime('%d.%m.%Y')
         out.append('<div data-stable-release="'+esc(tag, quote=True)+'"><h3>'+esc(tag)+' · <small>'+esc(label)+'</small></h3><ul class="patchnotes">'+''.join('<li>'+esc(line)+'</li>' for line in (eng if en else de))+'</ul></div>')
-    return ''.join(out)+'</section>'
+    return ''.join(out)+'</details></section>'

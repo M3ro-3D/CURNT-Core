@@ -37,6 +37,11 @@ html.curnt-ui-loading main{overflow:hidden!important}
 html.curnt-ui-restoring main>:not(.curnt-page-loader){visibility:hidden!important}
 html.curnt-ui-restoring .curnt-page-loader[hidden]{display:grid!important;visibility:visible!important}
 .curnt-flash-message{position:fixed!important;z-index:96;top:18px;left:50%;transform:translateX(-50%);width:min(calc(100vw - 32px),760px);margin:0!important;box-shadow:0 10px 28px rgba(0,0,0,.14);display:flex;align-items:flex-start;gap:12px}.curnt-flash-message>span{flex:1;min-width:0}.curnt-flash-error{border-width:2px}.curnt-flash-close{flex:0 0 auto;border:0;background:transparent;color:inherit;padding:0 2px;font:inherit;font-size:1.25rem;font-weight:800;line-height:1;cursor:pointer}
+.curnt-flash-message{background:var(--paper,#fff);border:1px solid var(--line,#cfcfc6);border-left:4px solid var(--muted,#66665f);color:var(--ink,#0c0c0b);padding:12px 14px;overflow-wrap:anywhere;max-height:calc(100dvh - 36px);overflow:auto}
+.message.curnt-flash-success{border-left-color:#32643c;color:#32643c}.message.curnt-flash-warning{border-left-color:#825b16;color:#825b16}.message.curnt-flash-error{border-left-color:#934343;color:#934343}
+.curnt-flash-message .curnt-flash-close{min-width:28px;min-height:28px;align-self:start;margin:0;padding:2px;background:transparent;color:inherit;border:0;box-shadow:none}
+.curnt-flash-message .curnt-flash-close:hover{background:#eeeee8;color:inherit}
+.curnt-submit-pending{position:fixed;z-index:97;bottom:18px;left:50%;transform:translateX(-50%);background:var(--paper,#fff);color:var(--ink,#0c0c0b);border:1px solid var(--line,#cfcfc6);padding:10px 16px;box-shadow:0 6px 20px #0002;font-size:.82rem;max-width:calc(100vw - 24px);text-align:center;pointer-events:none}
 .curnt-action-bar[hidden]{display:none!important}
 .curnt-action-bar{position:fixed;z-index:75;left:50%;bottom:18px;transform:translateX(-50%);width:min(calc(100vw - 32px),760px);display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px 14px 12px 16px;border:1px solid var(--ink,#0c0c0b);background:var(--paper,#fff);box-shadow:0 10px 28px rgba(0,0,0,.14)}
 .curnt-action-copy{display:grid;gap:2px;min-width:0}.curnt-action-copy b{font-size:.88rem}.curnt-action-copy span{font-size:.76rem;color:var(--muted,#66665f);line-height:1.35}
@@ -58,8 +63,8 @@ PAGE_LOADER_BOOT_SCRIPT = r'''
     return main&&/^(auto|scroll)$/.test(getComputedStyle(main).overflowY)?main:document.scrollingElement;
   };
   try{
-    const state=JSON.parse(sessionStorage.getItem('curnt.ui.context.v1')||'null');
-    if(state&&state.page===(new URLSearchParams(location.search).get('page')||'start')&&Date.now()-Number(state.at||0)<=30000)document.documentElement.classList.add('curnt-ui-restoring');
+    const state=JSON.parse(sessionStorage.getItem('curnt.ui.context.v2')||'null');
+    if(state&&state.page===(new URLSearchParams(location.search).get('page')||'start')&&state.urlDevice===(new URLSearchParams(location.search).get('device')||'')&&Date.now()-Number(state.at||0)<=30000)document.documentElement.classList.add('curnt-ui-restoring');
   }catch(_){ }
 })();
 </script>
@@ -94,7 +99,7 @@ def render_flash_message(message: object) -> str:
     """Render one non-layout-shifting result message shared by all UI shells.
 
     Session flashes may arrive as ``(message, kind)``. Informational success
-    messages remain transient; errors are persistent until the user closes them.
+    messages remain transient; errors are persistent until the user closes them. Warnings are persistent as well.
     Plain strings stay backwards compatible and are treated as informational.
     """
     kind = "info"
@@ -105,11 +110,12 @@ def render_flash_message(message: object) -> str:
             kind = str(message[1] or "info").strip().lower()
     if not text:
         return ""
+    kind = kind if kind in {"info", "success", "warning", "error"} else "info"
     is_error = kind == "error"
-    classes = "message curnt-flash-message" + (" curnt-flash-error" if is_error else "")
+    classes = "message curnt-flash-message curnt-flash-" + kind
     role = "alert" if is_error else "status"
     live = "assertive" if is_error else "polite"
-    close = '<button type="button" class="curnt-flash-close" aria-label="Fehlermeldung schließen" title="Schließen">×</button>' if is_error else ""
+    close = '<button type="button" class="curnt-flash-close" aria-label="Meldung schließen" title="Schließen">×</button>'
     return f'<div class="{classes}" role="{role}" aria-live="{live}" data-flash-kind="{escape(kind, quote=True)}"><span>{escape(str(text))}</span>{close}</div>'
 
 
@@ -160,22 +166,41 @@ PAGE_LOADER_SCRIPT = r'''
   function hide(){if(showTimer){clearTimeout(showTimer);showTimer=0;}active=false;if(loader){loader.hidden=true;loader.setAttribute('aria-hidden','true');}host?.setAttribute('aria-busy','false');document.documentElement.classList.remove('curnt-ui-loading');document.documentElement.classList.remove('curnt-ui-restoring');}
   window.CURNTPageLoader={show,hide};
 
-  const CONTEXT_KEY='curnt.ui.context.v1';
+  const CONTEXT_KEY='curnt.ui.context.v2';
   function contextPage(){const q=new URLSearchParams(location.search).get('page');if(q)return q;if(location.pathname==='/diagnostics')return 'diagnostics';if(location.pathname==='/modules')return 'module_builder';return 'start';}
   function scrollHost(){return window.CURNTScrollHost();}
+  function contextDevice(){
+    const tab=document.querySelector('.device-tabs .device-tab.active');
+    if(tab){if(tab.classList.contains('silk-home'))return 'home';
+      try{return new URL(tab.href,location.href).searchParams.get('device')||'local';}catch(_){} }
+    return new URLSearchParams(location.search).get('device')||'';
+  }
+  // Only restore uniquely identifiable sections, never positional indexes.
+  function detailEntries(){
+    const entries=[...document.querySelectorAll('details')].map(el=>{
+      const summary=el.querySelector(':scope > summary');
+      const room=el.closest('.rc-room-shell[data-room-id]');
+      const roomPart=['rc-existing-room','silk-room-controls','silk-room-music','silk-room-chime'].find(c=>el.classList.contains(c));
+      let key=el.id?'id:'+el.id:room&&roomPart?'room:'+(room.dataset.roomId||room.id)+':'+roomPart:'';
+      if(!key){const owner=el.parentElement?.closest('[id]');const label=summary?.textContent?.trim().replace(/\s+/g,' ');if(owner&&label)key='section:'+owner.id+':'+label;}
+      return [key,el];
+    });
+    const counts=new Map();entries.forEach(([key])=>counts.set(key,(counts.get(key)||0)+1));
+    return entries.filter(([key])=>key&&counts.get(key)===1);
+  }
   function capture(){
     try{
       const pane=scrollHost();
-      const allDetails=[...document.querySelectorAll('details')];const openDetails=allDetails.map((el,i)=>el.open?i:null).filter(i=>i!==null);
+      const openDetails=detailEntries().filter(([,el])=>el.open).map(([key])=>key);
       const drawer=document.querySelector('.module-config.drawer-active')?.dataset?.module||'';
-      sessionStorage.setItem(CONTEXT_KEY,JSON.stringify({page:contextPage(),device:new URLSearchParams(location.search).get('device')||document.getElementById('curnt-display-switch')?.value||'',scroll:pane?.scrollTop||window.scrollY||0,drawer,openDetails,at:Date.now()}));
+      sessionStorage.setItem(CONTEXT_KEY,JSON.stringify({page:contextPage(),device:contextDevice(),urlDevice:new URLSearchParams(location.search).get('device')||'',scroll:pane?.scrollTop||window.scrollY||0,drawer,openDetails,at:Date.now()}));
     }catch(_){ }
   }
   function restore(){
     let state=null;try{state=JSON.parse(sessionStorage.getItem(CONTEXT_KEY)||'null')}catch(_){ }
-    if(!state||Date.now()-Number(state.at||0)>30000){hide();return;}
+    if(!state||Date.now()-Number(state.at||0)>30000){try{sessionStorage.removeItem(CONTEXT_KEY);}catch(_){}hide();return;}
     const currentPage=contextPage();
-    const pageMatches=!state.page||!currentPage||state.page===currentPage;
+    const pageMatches=state.page===currentPage&&state.device===contextDevice();
     if(!pageMatches){sessionStorage.removeItem(CONTEXT_KEY);hide();return;}
     // This is a real restoration step, not cosmetic loading: keep the newly
     // rendered page covered until scroll/details/drawer context is in place.
@@ -184,7 +209,7 @@ PAGE_LOADER_SCRIPT = r'''
       // Restore layout-affecting state first. Setting scrollTop while details are
       // still collapsed clamps the old position to zero and causes the exact
       // post-skeleton jump this lifecycle is meant to prevent.
-      (state.openDetails||[]).forEach(i=>{const el=document.querySelectorAll('details')[Number(i)];if(el)el.open=true;});
+      const open=new Set(state.openDetails||[]);detailEntries().forEach(([key,el])=>{if(open.has(key))el.open=true;});
       if(state.drawer){document.querySelector('[data-open-module="'+CSS.escape(state.drawer)+'"]')?.click();}
       requestAnimationFrame(()=>{
         const pane=scrollHost();if(pane)pane.scrollTo({top:Number(state.scroll||0),behavior:"instant"});
@@ -202,10 +227,12 @@ PAGE_LOADER_SCRIPT = r'''
     const link=event.target.closest?.('a[href]');if(!link||link.target==='_blank'||link.hasAttribute('download'))return;
     let url;try{url=new URL(link.href,location.href)}catch(_){return}if(url.origin!==location.origin)return;
     if(url.pathname===location.pathname&&url.search===location.search&&url.hash)return;
-    window.dispatchEvent(new Event('curnt:navigation-start'));
-    show();
+    queueMicrotask(()=>{if(!event.defaultPrevented){window.dispatchEvent(new Event('curnt:navigation-start'));show();}});
   });
 
+  let pendingForm=null;
+  function clearPending(){pendingForm=null;document.getElementById('curnt-submit-pending')?.remove();}
+  window.addEventListener('pageshow',clearPending);
   document.addEventListener('submit',function(event){
     const form=event.target;if(!(form instanceof HTMLFormElement))return;
     // Add return context once for handlers that render via current_page().
@@ -214,7 +241,20 @@ PAGE_LOADER_SCRIPT = r'''
     // New-tab/window forms do not navigate this document.
     const target=(event.submitter?.getAttribute('formtarget')||form.getAttribute('target')||'_self').toLowerCase();
     if(!['_self','_parent','_top'].includes(target))return;
-    capture();queueMicrotask(function(){if(!event.defaultPrevented){window.dispatchEvent(new Event('curnt:navigation-start'));show();}});
+    const method=(event.submitter?.getAttribute('formmethod')||form.method||'get').toLowerCase();
+    const action=new URL(event.submitter?.getAttribute('formaction')||form.action,location.href);
+    // Downloads and new-window forms do not replace this document.
+    if(action.origin!==location.origin||action.pathname.endsWith('/app-package'))return;
+    if(pendingForm){event.preventDefault();return;}
+    queueMicrotask(function(){
+      if(event.defaultPrevented)return;
+      if(method==='post'){
+        capture();pendingForm=form;
+        const note=document.createElement('div');note.id='curnt-submit-pending';note.className='curnt-submit-pending';note.setAttribute('role','status');
+        note.textContent=document.documentElement.lang==='en'?'Processing…':'Wird verarbeitet …';document.body.append(note);
+      }
+      window.dispatchEvent(new Event('curnt:navigation-start'));show();
+    });
   });
   document.addEventListener('change',function(event){if(event.target?.id==='curnt-display-switch'){window.dispatchEvent(new Event('curnt:navigation-start'));show();}});
 
@@ -270,8 +310,8 @@ PAGE_LOADER_SCRIPT = r'''
   // Success/info feedback remains transient. Errors stay until explicitly closed.
   document.querySelectorAll('.curnt-flash-message').forEach(message=>{
     const close=message.querySelector('.curnt-flash-close');
-    if(close){close.addEventListener('click',()=>message.remove());return;}
-    setTimeout(()=>{message.remove();},5000);
+    if(close)close.addEventListener('click',()=>message.remove());
+    if(['info','success'].includes(message.dataset.flashKind))setTimeout(()=>{message.remove();},6000);
   });
 })();
 </script>

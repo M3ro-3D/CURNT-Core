@@ -1,5 +1,8 @@
 # Using CURNT on the Tufty 2350
 
+[Integrationsübersicht / Integration reference](INTEGRATIONS.md) · [English](INTEGRATIONS.en.md)
+
+
 The five front buttons control all four applications. The diagrams are schematic line drawings, not screenshots. On a sleeping display the first button press may only wake the display. Ordinary long presses take **2 seconds**; available actions depend on the active screen and configured integration.
 
 ![Front buttons and Hub navigation](docs/core/controls.svg)
@@ -92,3 +95,29 @@ curnt_power_boot.resume()
 ```
 
 The package does not overwrite your launcher. Without this optional hook, normal Badgeware boot behavior applies. A Hub launched after a button wake can also restore its previous view. Preserve `curnt_language.dat`, your device configuration, and `secrets.py`.
+
+### Audio output setup (0.8.1)
+
+For native Raumfeld, retain the existing configuration. For other speakers, add the device to Home Assistant first. In CURNT open **Integrations → Audio & music → Audio outputs & speakers** and select **Load HA media players**. This uses the shared output list for radio, ARD Sounds and existing timer audio. Assign the eligible connection to a logical speaker, then select that speaker in Rooms. Existing legacy mappings remain effective until migrated.
+
+Enable Radio Browser or ARD Sounds as required, then select the shared target on the remote. Android and Presto use the room speaker; Tufty retains its existing NFC music-target logic. Select the radio-only music source if Spotify is not used. Supported group actions appear based on the current state and capabilities. A fresh speaker scan may be necessary after an update. See [audio compatibility and known limitations](KNOWN_ISSUES.md#audio-and-multiroom-compatibility-081-release-candidate) before testing new hardware.
+
+### Optional Music Assistant (experimental)
+
+1. Configure your music services and individual players in Music Assistant. Make player names unique.
+2. In Music Assistant, create a long-lived access token under Settings → Profile. Use a user with only the permissions needed for the selected players and library.
+3. In CURNT, open Integrations → Audio & music → Music Assistant. Enter the server origin (e.g. `http://192.168.1.10:8095`), enter the token, enable and test/save. Prefer HTTPS with a trusted certificate. HTTP is for a trusted local network only. The token is stored on the master, not the remote.
+4. Select Music Assistant under the individual device Music Remote settings (or the combined source on Android). Under Integrations → Audio outputs & speakers, assign the detected MA player to a logical speaker, then select the speaker in Rooms for Presto/Android. Tufty retains its existing player/NFC selection. The connection form shows the last detected eligible players.
+5. Choose an item in the Music Remote library. Playback requires the actual service and player to support the selected item. See KNOWN_ISSUES.md for the current limits. Native Raumfeld radio is independent of the selected music source.
+
+Official API documentation: https://www.music-assistant.io/api/
+
+## Experimental native DLNA / Frontier Silicon
+
+In Integrations → Audio & music → Audio outputs & speakers, select **Discover DLNA**. The separate opt-in scan registers local MediaRenderers (not the native Raumfeld family); assign the eligible radio target to a logical speaker, then select that speaker in Rooms. Radio Browser favourites and ARD live audio use direct URL playback, no audio proxy or HA required. The source must be enabled. Stop and volume depend on reported/verified state; no success is claimed before the expected stream is observed playing. Remove DLNA results to disable this path. Existing Raumfeld and HA names take priority; rename ambiguous devices or use a different backend. Discovery requires IPv4 and SSDP multicast in the local network; rescan after an IP change.
+
+This path was tested with simulated renderers, not sonoro hardware. MP3/HTTPS compatibility, live title/artist, playback restoration, generic DLNA timer chimes, handoff, grouping, and Music Assistant interoperability are not verified or not implemented. Only CURNT-started streams are identified. The Frontier Silicon probe (`python3 curnt/services/dlna_audio.py --ip DEVICE_IP --fsapi`) reads the local FSAPI nodes and UPnP services without creating a session, changing sources, volume, groups, or playing anything. Enter the network PIN locally (never publish it). Devices requiring a session may return an error; source/preset/group commands are not implemented. Do not infer native multiroom support from the UNDOK label alone.
+
+## Amazon Alexa and Amazon Music (experimental)
+
+See the [integration reference and Amazon Music use cases](INTEGRATIONS.en.md) and [technical setup](RC35_ALEXA_EXPERIMENTAL.md). No native Amazon Music catalogue or automatic Echo-to-Raumfeld bridge is included.

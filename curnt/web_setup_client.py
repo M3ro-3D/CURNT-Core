@@ -487,7 +487,7 @@ document.querySelector('[name=home_assistant_token]')?.addEventListener('input',
 document.querySelector('[name=ventilation_consider_rain]')?.addEventListener('change',updateContextualControls);
 document.querySelector('[name=wifi_security]')?.addEventListener('change',updateContextualControls);
 document.querySelectorAll('[data-view-toggle]').forEach(el=>el.addEventListener('change',updateContextualControls));
-document.querySelectorAll('[name=touch_left_hold_enabled],[name=touch_right_hold_enabled],[name=touch_left_feedback],[name=touch_right_feedback]').forEach(el=>el.addEventListener('change',updateContextualControls));document.querySelector('[name=touch_side]')?.addEventListener('change',updateTouchHardware);updateTouchHardware();
+document.querySelectorAll('[name=touch_left_hold_enabled],[name=touch_right_hold_enabled],[name=touch_left_feedback],[name=touch_right_feedback]').forEach(el=>el.addEventListener('change',updateContextualControls));document.querySelector('[name=touch_side]')?.addEventListener('change',updateTouchHardware);
 document.querySelectorAll('[data-open-module]').forEach(btn=>btn.addEventListener('click',()=>openModule(btn.dataset.openModule)));
 document.querySelector('[data-inline-module-close]')?.addEventListener('click',finishModule);
 document.getElementById('preview-refresh')?.addEventListener('click',renderLivePreview);
@@ -630,7 +630,7 @@ function setMultiAddMode(mode){{
   const badgewareButton=document.getElementById('multi-badgeware-toggle');
   const badgewarePanel=document.getElementById('multi-badgeware');
   badgewareButton?.setAttribute('aria-pressed',badgeware?'true':'false');
-  if(badgewarePanel)badgewarePanel.hidden=!badgeware;
+  if(badgewarePanel&&!badgewarePanel.closest("dialog"))badgewarePanel.hidden=!badgeware;
   const discoverButton=document.getElementById('multi-discover');
   const manualButton=document.getElementById('multi-manual-toggle');
   const discovered=document.getElementById('multi-discovered-list');

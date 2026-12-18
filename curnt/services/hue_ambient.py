@@ -246,7 +246,7 @@ class HueAmbient:
         self.status_path=runtime_dir(self.private)/'hue_ambient_status.json'
         self.stop_event=threading.Event(); self.wake=threading.Event(); self.thread=None
         self.records={}; self.live={}; self.blocked=set(); self.hue=None; self.bridge_id=None
-        self.status={}; self._loaded=False; self.retry={}; self.connectivity={}; self.unreachable=set()
+        self.status={}; self._loaded=False; self.retry={}; self.connectivity={}; self.unreachable=set(); self._published_status=None
 
     def _master(self):
         from curnt.gen2.state import Generation2Store
@@ -262,7 +262,11 @@ class HueAmbient:
     def _status(self,room,status): self.status[room]=status
 
     def _report(self):
-        atomic_write_json(self.status_path,{'rooms':self.status,'bridge_id':self.bridge_id,'modules':self.owners},mode=0o600)
+        # Status consumers use the values, not the file's modification time.
+        report={'rooms':dict(self.status),'bridge_id':self.bridge_id,'modules':dict(self.owners)}
+        if report!=self._published_status or not self.status_path.exists():
+            atomic_write_json(self.status_path,report,mode=0o600)
+            self._published_status=report
 
     def _current_config(self,room,cfg):
         doc=load(self.private)

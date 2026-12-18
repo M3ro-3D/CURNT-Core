@@ -482,6 +482,42 @@ def handle_system_post(self, form, session) -> None:
         clear_events()
         self.action_redirect("Diagnose-Ereignisse wurden gelöscht.", page="system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""))
         return
+    if self.path == '/system/rooms':
+        if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+            self.action_redirect('Nur auf dem Master verfügbar.',page='system',kind='error');return
+        from curnt.services.room_control import configure_room_identity
+        try:
+            if _first(form,'speaker_edit','')=='1' or _first(form,'speaker_delete','')=='1':
+                from curnt.services import unified_audio as ua
+                args=(CONFIG_PATH.parent/'tufty_music.json',_first(form,'speaker_id',''))
+                self._curnt_speaker_id=_first(form,'speaker_id','')
+                self._curnt_speaker_add=not self._curnt_speaker_id
+                kwargs={'expected':_first(form,'speaker_revision',''),'ha_states':_ws.load_ha_entity_cache()[0]}
+                if _first(form,'speaker_delete','')=='1':ua.delete_speaker(*args,**kwargs)
+                else:
+                    if any('speaker_route_'+r not in form for r in ua.ROLES if r!='alexa'):raise ValueError('Unvollständige Lautsprechereinstellungen – bitte aktualisieren')
+                    if 'speaker_power_entity' in form:
+                        kwargs.update(power_entity=_first(form,'speaker_power_entity',''),power_timeout=_first(form,'speaker_power_timeout',''))
+                    self._curnt_speaker_id=ua.save_speaker(*args,_first(form,'speaker_name',''),{r:_first(form,'speaker_route_'+r,'') for r in ua.ROLES if 'speaker_route_'+r in form},**kwargs)
+                self.action_redirect('Lautsprecher gespeichert.',page='speakers',kind='success');return
+            elif _first(form,'speaker_merge','')=='1':
+                from curnt.services.unified_audio import merge
+                merge(CONFIG_PATH.parent/'tufty_music.json',_first(form,'speaker_primary',''),_first(form,'speaker_secondary',''),ha_states=_ws.load_ha_entity_cache()[0])
+                self.action_redirect('Lautsprecher zusammengeführt.',page='speakers',kind='success');return
+            elif _first(form,'room_speaker_present','')=='1' and 'room_settings' not in form:
+                from curnt.services.unified_audio import save_room
+                save_room(CONFIG_PATH.parent/'tufty_music.json',_first(form,'room_id',''),_first(form,'room_speaker_id',''),ha_states=_ws.load_ha_entity_cache()[0])
+            elif 'room_settings' in form:
+                from curnt.services.room_control import configure
+                configure(CONFIG_PATH.parent/'tufty_music.json',None,form,ha_states=(_ws.load_ha_entity_cache()[0] if _first(form,'room_settings','') in ('add','save') else ()))
+            elif _first(form,'room_targets_present','')=='1':
+                from curnt.services.room_targets import save,PROVIDERS
+                save(CONFIG_PATH.parent/'tufty_music.json',None if _first(form,'room_keep_name','')=='1' else _first(form,'room_name',''),_first(form,'room_id',''),{p:'__keep_legacy__' if _first(form,'room_keep_'+p,'')=='1' else _first(form,'room_target_'+p,'__keep_legacy__') for p in PROVIDERS},_first(form,'room_music_priority','spotify_direct'))
+            else:configure_room_identity(CONFIG_PATH.parent/'tufty_music.json',_first(form,'room_name',''),_first(form,'room_id',''))
+            self.action_redirect('Raum gespeichert.',page='rooms',kind='success')
+        except ValueError as exc:
+            self.action_redirect(str(exc),page='speakers' if any(_first(form,k,'')=='1' for k in ('speaker_merge','speaker_edit','speaker_delete')) else 'rooms',kind='error')
+        return
     if self.path == '/system/nfc-assignments':
         if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
             self.action_redirect('Nur auf dem Master verfügbar.',page='system',kind='error');return
@@ -490,9 +526,9 @@ def handle_system_post(self, form, session) -> None:
             try:
                 configure_retention(CONFIG_PATH.parent/'tufty_music.json',
                     _first(form,'nfc_retention_enabled','')=='1',_first(form,'nfc_retention_minutes',''))
-                self.action_redirect('NFC-Zuordnungen gespeichert.',page='system')
+                self.action_redirect('NFC-Zuordnungen gespeichert.',page='rooms',kind='success')
             except ValueError as exc:
-                self.action_redirect(str(exc),page='system',kind='error')
+                self.action_redirect(str(exc),page='rooms',kind='error')
             return
         from curnt.services.badgeware import load
         data=load(CONFIG_PATH.parent/'tufty_music.json')
@@ -528,9 +564,9 @@ def handle_system_post(self, form, session) -> None:
             else:
                 # Older open browser tabs keep the previous save contract.
                 configure_global(CONFIG_PATH.parent/'tufty_music.json',assignments,targets)
-            self.action_redirect('NFC-Zuordnungen gespeichert.',page='system')
+            self.action_redirect('NFC-Zuordnungen gespeichert.',page='rooms',kind='success')
         except ValueError as exc:
-            self.action_redirect(str(exc),page='system',kind='error')
+            self.action_redirect(str(exc),page='rooms',kind='error')
         return
     if self.path == '/system/nfc-tag':
         if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
@@ -538,9 +574,9 @@ def handle_system_post(self, form, session) -> None:
         from curnt.services.nfc_tags import set_name
         try:
             set_name(CONFIG_PATH.parent/'tufty_music.json',_first(form,'nfc_uid'),_first(form,'nfc_name'),remove=_first(form,'nfc_action')=='remove')
-            self.action_redirect('NFC-Tag gespeichert.',page='system')
+            self.action_redirect('NFC-Tag gespeichert.',page='rooms',kind='success')
         except ValueError as exc:
-            self.action_redirect(str(exc),page='system',kind='error')
+            self.action_redirect(str(exc),page='rooms',kind='error')
         return
     if self.path == "/diagnostics/restore":
         if store_for(CONFIG_PATH).local_role() in {"satellite", "standby"}:
@@ -563,6 +599,16 @@ def handle_system_post(self, form, session) -> None:
             self.action_redirect(f"Backup konnte nicht wiederhergestellt werden: {error}", page="system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error")
         return
     if self.path == "/diagnostics/reload":
+        if _first(form,'speaker_socket_choices','')=='1':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                self.send_json({'error':'Only available on the master'},403);return
+            try:
+                from curnt.services.speaker_power import switch_options
+                states=home_assistant_states();save_ha_entity_cache(states)
+                self.send_json({'sockets':switch_options(states)})
+            except Exception:
+                self.send_json({'error':'Home Assistant unavailable'},503)
+            return
         if store_for(CONFIG_PATH).local_role() in {"satellite", "standby"}:
             self.action_redirect("Home Assistant wird am Master geprüft und konfiguriert.", page="system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error")
             return
@@ -583,7 +629,7 @@ def handle_system_post(self, form, session) -> None:
         if last_error is not None:
             HA_PAGE_STATUS["connected"] = False
             message = f"Home-Assistant-Verbindung nach 3 Versuchen fehlgeschlagen: {last_error}"
-        self.action_redirect(message, page="integrations" if _first(form,"return_page","") == "integrations" else "system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error" if last_error is not None else "info")
+        self.action_redirect(message, page=_first(form,"return_page","") if _first(form,"return_page","") in {"integrations","speakers"} else "system" if is_core() else "diagnostics", device=_first(form, "current_device_id", ""), kind="error" if last_error is not None else "info")
         return
     if self.path == "/test":
         action = _first(form, "test_action")
@@ -927,7 +973,7 @@ def handle_system_post(self, form, session) -> None:
                         note_master_change(store, critical=False)
                     except Exception:
                         pass
-            self.action_redirect("Änderungen gespeichert.", page=_first(form, "return_page", "modules"), device=selected.device_id)
+            self.action_redirect("Änderungen gespeichert.", kind="success", page=_first(form, "return_page", "modules"), device=selected.device_id)
             return
         staged_credentials = None
         if credential_change_requested:
@@ -1186,7 +1232,7 @@ def handle_system_post(self, form, session) -> None:
             self.action_redirect(timezone_warning, page=return_page,
                                  device=selected.device_id, kind="error")
         else:
-            self.action_redirect("Änderungen gespeichert.", page=return_page, device=selected.device_id)
+            self.action_redirect("Änderungen gespeichert.", kind="success", page=return_page, device=selected.device_id)
         return
     if self.path == "/apply":
         return_page = _first(form, "return_page", "start")

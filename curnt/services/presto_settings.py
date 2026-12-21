@@ -27,6 +27,13 @@ def handle(h,path,private):
         from curnt.services.weather_header import snapshot as weather_snapshot
         return h.send_json(weather_snapshot(doc,item,private,path))
     data=snapshot(doc,key,item,h.headers.get('X-CURNT-Room',''))
+    from curnt.services.av import enabled as av_enabled
+    data['av_enabled']=av_enabled(doc,key,item)
+    if h.headers.get('X-CURNT-AV')=='1' and data['av_enabled']:
+        if badgeware.hardware_type(item)=='presto':data['apps'].append(True)
+        elif badgeware.hardware_type(item)=='android' and item.get('web_remote') is not True:
+            # Android index 4 is reserved for its existing Agenda client.
+            data['apps'].extend([False,True])
     uid=''
     if h.headers.get('X-CURNT-Android')=='1':
         from curnt.services import android_nfc, nfc_tags

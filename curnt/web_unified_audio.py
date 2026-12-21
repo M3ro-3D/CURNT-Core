@@ -36,11 +36,9 @@ def room_form(doc,rid,csrf,groups,rows,language='de',legacy_form='',legacy_chime
         if any(routes.get(k) for k in ('spotify_direct','music_assistant','home_assistant','alexa')):caps.append(t('Musik','Music'))
         if routes.get('radio_browser'):caps.append(t('Webradio','Web radio'))
         if ua.chime(doc,rid):caps.append(t('Timer-Gong','Timer chime'))
-        note='<p class="hint">'+e(' · '.join(caps))+'</p>' if caps else ''
+        note='<p class="hint">'+(e(' · '.join(caps))+' · ' if caps else '')+'<a href="/?page=speakers#speaker-'+e(current)+'">'+t('Lautsprecher bearbeiten','Edit speaker')+'</a></p>'
     # Existing unconverted configurations remain editable as an escape hatch, never overwrite silently.
     legacy=('<details class="silk-audio-details"><summary>'+t('Bisherige Einzelzuordnungen','Previous individual assignments')+'</summary>'+legacy_form+legacy_chime+'</details>') if old else ''
-    if current!=ua.KEEP and ua.legacy_refs(doc,rid):
-        legacy+='<details class="silk-audio-details"><summary>'+t('Frühere Zuordnung','Previous assignment')+'</summary><form method="post" action="/system/rooms"><input type="hidden" name="csrf_token" value="'+e(csrf)+'"><input type="hidden" name="return_page" value="rooms"><input type="hidden" name="room_id" value="'+e(rid)+'"><input type="hidden" name="room_speaker_present" value="1"><input type="hidden" name="room_speaker_id" value="'+ua.RESTORE+'"><button class="secondary">'+t('Frühere Einzelzuordnung wiederherstellen','Restore previous individual assignment')+'</button></form></details>'
     if integrated:
         fields='<div class="silk-edit-group"><h4>'+t('Audio','Audio')+'</h4><input type="hidden" name="room_speaker_present" value="1"><label class="silk-output-row"><span>'+t('Lautsprecher','Speaker')+'</span><select name="room_speaker_id">'+opts+'</select></label>'+note+'<p class="hint"><a href="/?page=speakers">'+t('Lautsprecher verwalten','Manage speakers')+'</a></p></div>'
         return fields,legacy
@@ -68,41 +66,50 @@ def render(path,csrf,language='de',ha_states=(),heading=True):
         opts='<option value="">'+t('Keine Steckdose','No socket')+'</option>'
         for entity,label in sorted(switches.items(),key=lambda x:x[1].casefold()):
             opts+='<option value="'+e(entity)+'"'+(' selected' if entity==selected else '')+'>'+e(label)+'</option>'
-        out+='<h4>'+t('Stromversorgung','Power supply')+'</h4>'
-        out+='<label class="silk-output-row"><span>'+t('Steckdose','Power socket')+'</span><select name="speaker_power_entity">'+opts+'</select></label>'
-        out+='<label class="silk-output-row" data-power-timeout'+('' if selected else ' hidden')+'><span>'+t('Max. Startzeit (s)','Max. startup time (s)')+'</span><input name="speaker_power_timeout" type="number" min="5" max="120" required value="'+e(power.get('timeout',speaker_power.DEFAULT_TIMEOUT))+'"></label>'
-        out+='<p class="hint">'+t('Bei direktem Webradio über DLNA: CURNT schaltet die Steckdose ein und wartet auf den Lautsprecher. Kein automatisches Ausschalten.','For direct DLNA web radio: CURNT turns on the socket and waits for the speaker. No automatic power-off.')+'</p>'
-        if selected and not power.get('dlna'):out+='<p class="hint">'+t('Steckdose zugeordnet. Automatisches Einschalten benötigt eine bestätigte direkte DLNA-Webradio-Anbindung (siehe Anbindungen).','Socket assigned. Automatic power-on requires a verified direct DLNA web radio connection (see connections).')+'</p>'
-        out+='<div class="silk-toolbar"><button type="button" class="silk-action" data-silk-sockets>'+icon('search')+t('Steckdosen suchen','Find sockets')+'</button><span class="hint" role="status" data-silk-sockets-status>'+('' if switches else t('Noch keine Steckdosen gefunden.','No sockets found yet.'))+'</span></div>'
-        out+='<div class="silk-edit-group speaker-connections"><h4>'+t('Wiedergabe','Playback')+'</h4><p class="hint">'+t('Wähle die passenden Wiedergabewege für dieses Gerät.','Choose the playback connections for this device.')+'</p>'
+        power_fields='<details class="silk-audio-details"><summary>'+t('Stromversorgung (optional)','Power supply (optional)')+(' · '+e(switches.get(selected,selected)) if selected else '')+'</summary>'
+        power_fields+='<label class="silk-output-row"><span>'+t('Steckdose','Power socket')+'</span><select name="speaker_power_entity">'+opts+'</select></label>'
+        power_fields+='<label class="silk-output-row" data-power-timeout'+('' if selected else ' hidden')+'><span>'+t('Max. Startzeit (s)','Max. startup time (s)')+'</span><input name="speaker_power_timeout" type="number" min="5" max="120" required value="'+e(power.get('timeout',speaker_power.DEFAULT_TIMEOUT))+'"></label>'
+        power_fields+='<p class="hint">'+t('Bei direktem Webradio über DLNA: CURNT schaltet die Steckdose ein und wartet auf den Lautsprecher. Kein automatisches Ausschalten.','For direct DLNA web radio: CURNT turns on the socket and waits for the speaker. No automatic power-off.')+'</p>'
+        if selected and not power.get('dlna'):power_fields+='<p class="hint">'+t('Steckdose zugeordnet. Automatisches Einschalten benötigt eine bestätigte direkte DLNA-Webradio-Anbindung (siehe Anbindungen).','Socket assigned. Automatic power-on requires a verified direct DLNA web radio connection (see connections).')+'</p>'
+        power_fields+='<div class="silk-toolbar"><button type="button" class="silk-action" data-silk-sockets>'+icon('search')+t('Steckdosen suchen','Find sockets')+'</button><span class="hint" role="status" data-silk-sockets-status>'+('' if switches else t('Noch keine Steckdosen gefunden.','No sockets found yet.'))+'</span></div>'
+        power_fields+='</details>'
+        out+='<div class="silk-edit-group speaker-connections"><h4>'+t('Wiedergabe','Playback')+'</h4><p class="hint">'+t('Nur vorhandene Anbindungen zuordnen.','Assign only connected services.')+'</p>'
         shown_routes=0
         for role in ua.ROLES:
             if role=='alexa' and not routes.get(role) and not any(r=='alexa' for r,v in rows):
                 out+='<input type="hidden" name="speaker_route_alexa" value="">';continue
-            own=routes.get(role,'');values={v:m for (r,v),m in rows.items() if r==role and ((r,v) not in used or v==own) and ((role=='radio_browser' and m.get('eligible') is not False) or ua.route_eligible(rows,r,v,routes) or v==own)}
+            own=routes.get(role,'');values={v:m for (r,v),m in rows.items() if r==role and ((r,v) not in used or v==own) and (m.get('selectable',True) or v==own) and ((role=='radio_browser' and m.get('eligible') is not False) or ua.route_eligible(rows,r,v,routes) or v==own)}
             if own and own not in values:values[own]={'name':t('Bisherige Zuordnung','Previous assignment'),'available':False}
             if not values and not own:
                 out+='<input type="hidden" name="speaker_route_'+role+'" value="">';continue
             shown_routes+=1
             # An ambiguous legacy name is not an identifier; show a discriminator in details.
             from collections import Counter
-            counts=Counter(m['name'].casefold() for m in values.values())
+            counts=Counter(m.get('display_name',m['name']).casefold() for m in values.values())
             opts='<option value=""'+(' selected' if not own else '')+'>'+t('Keine Zuordnung','Not assigned')+'</option>'
-            for value,m in sorted(values.items(),key=lambda x:(not x[1].get('available'),x[1]['name'].casefold(),x[0])):
-                label=m['name']
-                if counts[label.casefold()]>1:label+=' · '+value
+            for value,m in sorted(values.items(),key=lambda x:(not x[1].get('available'),x[1].get('display_name',x[1]['name']).casefold(),x[0])):
+                label=m.get('display_name',m['name'])
+                if counts[label.casefold()]>1:
+                    import hashlib
+                    label+=' · '+(m.get('identity') or hashlib.sha256(value.encode()).hexdigest())[-6:]
                 if not ua.route_eligible(rows,role,value,routes):label+=' · '+t('Zuordnung prüfen','Check assignment')
-                elif not m.get('available'):label+=' · '+t('nicht bestätigt','not confirmed')
+                elif not m.get('available'):label+=' · '+t('zuletzt erkannt','last seen')
                 attrs=''
                 if role=='raumfeld_chime' and 'native_room' in m:attrs+=' data-native-room="'+e(m['native_room'])+'"'
                 if role=='radio_browser':
                     attrs+=' data-radio-kind="'+e(m.get('radio_kind',''))+'" data-label="'+e(m['name'])+'"'
+                    if m.get('ha_target'):attrs+=' data-ha-target="'+e(m['ha_target'])+'"'
                     if not ua.route_eligible(rows,role,value,routes) and value!=own:attrs+=' hidden disabled'
                 opts+='<option value="'+e(value)+'"'+attrs+(' selected' if value==own else '')+'>'+e(label)+'</option>' 
             out+='<label class="silk-output-row"><span>'+e(ua.LABELS[role])+'</span><select name="speaker_route_'+role+'" aria-label="'+e(ua.LABELS[role])+'">'+opts+'</select></label>'
         if not shown_routes:out+='<p class="hint">'+t('Keine freien Anbindungen gefunden.','No unassigned connections found.')+' <a href="#speaker-help">'+t('Geräte fehlen?','Missing devices?')+'</a></p>'
-        out+='</div>'
+        out+='</div>'+power_fields
         out+='<div class="silk-section-actions"><button type="button" class="silk-action" data-silk-close>'+t('Abbrechen','Cancel')+'</button><button>'+t('Speichern','Save')+'</button></div></form>' 
+        if sid:
+            linked=[(doc.get('room_control_rooms') or {}).get(rid,{}).get('name',rid) for rid,value in (doc.get('room_speaker_ids') or {}).items() if value==sid]
+            nfc=sum(value==ua.SPEAKER_PREFIX+sid for value in (doc.get('nfc_tag_audio_targets') or {}).values())
+            out+='<p class="hint">'+t('Gerät ersetzen: Anbindungen ändern, die Raum- und NFC-Zuordnungen bleiben erhalten.','Replace device: change connections; room and NFC assignments remain.')+'</p>'
+            if linked or nfc:out+='<p class="hint">'+t('Entfernen erst nach Auflösen der Zuordnungen: ','Remove only after clearing assignments: ')+e(', '.join(linked))+' · NFC: '+str(nfc)+'</p>'
         if sid and sid not in (doc.get('room_speaker_ids') or {}).values() and ua.SPEAKER_PREFIX+sid not in (doc.get('nfc_tag_audio_targets') or {}).values():
             out+='<form method="post" action="/system/rooms" onsubmit="return confirm(&#39;'+t('Lautsprecher entfernen und Anbindungen freigeben?','Remove speaker and release connections?')+'&#39;)">'
             for k,v in {'csrf_token':csrf,'return_page':'speakers','speaker_delete':'1','speaker_id':sid,'speaker_revision':ua.revision(g)}.items():out+='<input type="hidden" name="'+e(k)+'" value="'+e(v)+'">'
@@ -118,9 +125,17 @@ def render(path,csrf,language='de',ha_states=(),heading=True):
         room_label=', '.join(rooms) if rooms else t('Nicht zugeordnet','Not assigned')
         socket_label=speaker_power.switch_options(ha_states).get(power['entity'],power['entity']) if power.get('entity') else t('Ohne schaltbare Steckdose','No switched socket')
         caps=', '.join(ua.LABELS[r] for r in routes) or t('Noch nicht eingerichtet','Not set up')
-        out+='<article class="silk-card" data-silk-card="'+e(g['name']+' '+room_label+' '+socket_label)+'"><div class="silk-card-head">'+icon('speaker')+'<div class="silk-card-title">'+e(g['name'])+'</div></div><dl class="silk-card-data"><dt>'+t('Raum','Room')+'</dt><dd>'+e(room_label)+'</dd><dt>'+t('Steckdose','Socket')+'</dt><dd>'+e(socket_label)+'</dd></dl><div class="silk-card-actions">'+trigger(ident,t('Bearbeiten','Edit'))+'</div></article>'
-        dialogs.append(dialog(ident,g['name'],editor(sid,g)+'<p class="hint"><a href="/?page=rooms">'+t('Raumzuordnung ändern','Change room assignment')+'</a></p>',language))
+        status=t('Einrichtung erforderlich','Setup required') if not routes else t('Anbindung erkannt','Connection discovered') if any(rows.get((r,v),{}).get('available') for r,v in routes.items()) else t('Nicht bestätigt','Not confirmed')
+        out+='<article class="silk-card" data-silk-card="'+e(g['name']+' '+room_label+' '+socket_label)+'"><div class="silk-card-head">'+icon('speaker')+'<div class="silk-card-title">'+e(g['name'])+'</div></div><dl class="silk-card-data"><dt>'+t('Raum','Room')+'</dt><dd>'+e(room_label)+'</dd><dt>'+t('Status','Status')+'</dt><dd>'+e(status)+'</dd><dt>'+t('Steckdose','Socket')+'</dt><dd>'+e(socket_label)+'</dd><dt>'+t('Anbindungen','Connections')+'</dt><dd>'+e(caps)+'</dd></dl><div class="silk-card-actions">'+trigger(ident,t('Bearbeiten','Edit'))+'</div></article>'
+        linked_rooms=[(rid,room_names.get(rid,{}).get('name',rid)) for rid,value in (doc.get('room_speaker_ids') or {}).items() if value==sid and rid in room_names]
+        related=' · '.join('<a href="/?page=rooms#room-'+e(rid)+'">'+e(name)+'</a>' for rid,name in linked_rooms)
+        dialogs.append(dialog(ident,g['name'],editor(sid,g)+'<p class="hint">'+(related+' · ' if related else '')+'<a href="/?page=rooms">'+t('Raumzuordnung ändern','Change room assignment')+'</a></p>',language))
     out+='</div>'
+    free=[(r,m) for (r,v),m in rows.items() if (r,v) not in used and m.get('available') and m.get('selectable',True)]
+    free_names=sorted(set((m.get('display_name',m['name']),ua.LABELS[r]) for r,m in free))
+    if free_names:
+        out+='<div class="silk-toolbar">'+trigger('speaker-free',str(len(free_names))+' '+t('freie Anbindungen','unassigned connections'),'search')+'</div>'
+        out+=dialog('speaker-free',t('Freie Anbindungen','Unassigned connections'),'<div>'+''.join('<p><strong>'+e(n)+'</strong> · '+e(role)+'</p>' for n,role in free_names)+'</div><p class="hint">'+t('Beim Hinzufügen oder Bearbeiten eines Lautsprechers auswählen.','Select when adding or editing a speaker.')+'</p>',language)
     if not groups:out+='<p class="silk-empty">'+t('Noch kein Lautsprecher eingerichtet.','No speakers configured.')+'</p>'
     out+=dialog('speaker-add',t('Lautsprecher hinzufügen','Add speaker'),editor('',{'name':'','routes':{}}),language)
     return out+''.join(dialogs)+'</section>'+STYLE+SCRIPT
@@ -147,4 +162,4 @@ STYLE="""<style>
 @media(max-width:600px){#logical-speakers .speaker-table-heading{display:none!important}#logical-speakers .speaker-table-row{grid-template-columns:minmax(0,1fr) auto!important;gap:4px 10px!important}#logical-speakers .speaker-table-row>span:nth-child(2),#logical-speakers .speaker-table-row>span:nth-child(3){grid-column:1;color:var(--muted);font-size:.76rem}#logical-speakers .speaker-table-row .speaker-edit-label{grid-column:2;grid-row:1/4}.silk-speaker-editor .silk-output-row{grid-template-columns:1fr;gap:3px}.silk-logical-route{grid-template-columns:1fr 1fr}.silk-logical-route small{grid-column:2}.silk-logical-device>summary small{max-width:40%;text-align:right}}
 </style>"""
 
-SCRIPT="""<script>(function(){document.querySelectorAll('#logical-speakers .silk-speaker-editor').forEach(function(f){var n=f.elements.speaker_route_raumfeld_chime,r=f.elements.speaker_route_radio_browser;var p=f.elements.speaker_power_entity,q=f.querySelector('[data-power-timeout]');var b=f.querySelector('[data-silk-sockets]'),msg=f.querySelector('[data-silk-sockets-status]');if(b&&p)b.addEventListener('click',async()=>{const en=document.documentElement.lang==='en';b.disabled=true;msg.textContent=en?'Searching…':'Suche läuft…';try{const r=await fetch('/diagnostics/reload',{method:'POST',credentials:'same-origin',body:new URLSearchParams({csrf_token:f.elements.csrf_token.value,speaker_socket_choices:'1'})});const d=await r.json();if(!r.ok||!d.sockets)throw Error();const selected=p.value;for(const [id,caption] of Object.entries(d.sockets))if(!Array.from(p.options).some(o=>o.value===id)){const o=document.createElement('option');o.value=id;o.textContent=caption;p.append(o);}p.value=selected;msg.textContent=(Object.keys(d.sockets).length)+(en?' sockets found':' Steckdosen gefunden');}catch(e){msg.textContent=en?'Home Assistant unavailable':'Home Assistant nicht erreichbar';}finally{b.disabled=false;}});if(p&&q){var sync=function(){q.hidden=!p.value;};p.addEventListener('change',sync);sync();}if(!n||!r||!n.options||!r.options)return;n.addEventListener('change',function(){var o=n.options[n.selectedIndex],room=o&&o.dataset.nativeRoom;Array.from(r.options).forEach(function(x){var valid=!x.value||!n.value||room===undefined||!!room&&x.value===room&&x.dataset.radioKind==='native';if(!valid&&x.selected)r.value='';x.hidden=!valid;x.disabled=!valid;if(valid&&x.dataset.label)x.textContent=x.dataset.label;});});});})();</script>"""
+SCRIPT="""<script>(function(){document.querySelectorAll('#logical-speakers .silk-speaker-editor').forEach(function(f){var n=f.elements.speaker_route_raumfeld_chime,r=f.elements.speaker_route_radio_browser,h=f.elements.speaker_route_ha_chime;var p=f.elements.speaker_power_entity,q=f.querySelector('[data-power-timeout]');var b=f.querySelector('[data-silk-sockets]'),msg=f.querySelector('[data-silk-sockets-status]');if(b&&p)b.addEventListener('click',async()=>{const en=document.documentElement.lang==='en';b.disabled=true;msg.textContent=en?'Searching…':'Suche läuft…';try{const r=await fetch('/diagnostics/reload',{method:'POST',credentials:'same-origin',body:new URLSearchParams({csrf_token:f.elements.csrf_token.value,speaker_socket_choices:'1'})});const d=await r.json();if(!r.ok||!d.sockets)throw Error();const selected=p.value;for(const [id,caption] of Object.entries(d.sockets))if(!Array.from(p.options).some(o=>o.value===id)){const o=document.createElement('option');o.value=id;o.textContent=caption;p.append(o);}p.value=selected;msg.textContent=(Object.keys(d.sockets).length)+(en?' sockets found':' Steckdosen gefunden');}catch(e){msg.textContent=en?'Home Assistant unavailable':'Home Assistant nicht erreichbar';}finally{b.disabled=false;}});if(p&&q){var sync=function(){q.hidden=!p.value;};p.addEventListener('change',sync);sync();}if(!r||!r.options)return;function suggest(match){if(r.value)return;var eligible=Array.from(r.options).filter(x=>x.value&&!x.disabled&&!x.hidden&&match(x));if(eligible.length===1)r.value=eligible[0].value;}if(h&&h.options)h.addEventListener('change',function(){if(h.value&&!(n&&n.value))suggest(x=>x.dataset.haTarget===h.value);});if(!n||!n.options)return;n.addEventListener('change',function(){var o=n.options[n.selectedIndex],room=o&&o.dataset.nativeRoom;Array.from(r.options).forEach(function(x){var valid=!x.value||!n.value||room===undefined||!!room&&x.value===room&&x.dataset.radioKind==='native';if(!valid&&x.selected)r.value='';x.hidden=!valid;x.disabled=!valid;if(valid&&x.dataset.label)x.textContent=x.dataset.label;});if(n.value&&room)suggest(x=>x.value===room&&x.dataset.radioKind==='native');});});})();</script>"""

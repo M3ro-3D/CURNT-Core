@@ -126,6 +126,8 @@ def room_section(private,csrf,language='de',*,ha_states=(),device='',collapse=Fa
         values=dict(choices)
         if current and current not in values: values[current]=current+' · '+t('derzeit nicht verfügbar','currently unavailable')
         return f'<select name="{name}" id="{uid}" {attrs}>' + ''.join(f'<option value="{esc(k)}"{" selected" if k==current else ""}>{esc(v)}</option>' for k,v in [('',placeholder),*values.items()])+'</select>'
+    from curnt.services import badgeware
+    room_choices={k:r['name'] for k,r in badgeware.load(Path(private)/'tufty_music.json').get('room_control_rooms',{}).items()}
     groups={**doc['inventory']}
     for rid,cfg in doc['rooms'].items():
         if rid not in groups: groups[rid]={'name':cfg.get('name',rid),'type':'missing','lights':{}}
@@ -137,10 +139,11 @@ def room_section(private,csrf,language='de',*,ha_states=(),device='',collapse=Fa
         enabled=bool(cfg.get('enabled'))
         status=t(*STATUS.get(statuses.get(rid),('Bereit','Ready'))) if enabled else t('Aus','Off')
         out.append(f'<details class="hue-room"{" open" if enabled and not collapse else ""}><summary><span class="hue-summary"><span>{esc(g["name"])} <span class="hue-type">· {t("Zone","Zone") if g["type"]=="zone" else t("Raum","Room")}</span></span><span class="hue-status">{status}</span></span></summary><form method="post" action="/music/hue/room">{hidden}<input type="hidden" name="hue_room" value="{esc(rid)}">')
-        out.append(chk('hue_enabled',t('Room Ambient aktivieren','Enable Room Ambient'),enabled))
+        out.append(chk('hue_enabled',t('Albumcover-Beleuchtung aktivieren','Enable album artwork lighting'),enabled))
         if g['type']=='missing':
             out.append('<p class="hint">'+t('Raum nicht mehr vorhanden. Bitte deaktivieren.','Room no longer available. Please disable.')+'</p>')
         uid='hue-'+esc(rid)
+        out.append(field('hue_curnt_room',t('In CURNT.ROOM bedienbar','Control in CURNT.ROOM'),select('hue_curnt_room',uid+'-curnt-room',room_choices.items(),cfg.get('curnt_room',''),t('Nicht verknüpft','Not linked')),uid+'-curnt-room'))
         entity=cfg.get('entity',''); source=cfg.get('source','')
         source_map={k:list(v) for k,v in sources.items()}
         if source: source_map.setdefault(entity,[]); source_map[entity]=list(dict.fromkeys([*source_map[entity],source]))
@@ -200,13 +203,18 @@ def handle(handler,private,form):
     elif path=='/system/hue/disconnect': bridge.disconnect(private); message='Hue Bridge getrennt.'
     elif path in {'/system/hue/room','/music/hue/room'}:
         from curnt.edition import is_core
-        if not is_core(): raise ValueError('Hue-Ausgabe im jeweiligen CURNT-Modul konfigurieren.')
+        from curnt.services import badgeware
+        link=first('hue_curnt_room') if 'hue_curnt_room' in form else None
+        if link and link not in badgeware.load(Path(private)/'tufty_music.json').get('room_control_rooms',{}):
+            raise ValueError('CURNT-Raum nicht vorhanden.')
+        if not is_core() and not link and first('hue_enabled')=='1':
+            raise ValueError('Bitte einen CURNT-Raum zuordnen oder die Hue-Ausgabe im jeweiligen Modul konfigurieren.')
         entity=first('hue_entity'); source=first('hue_source'); enabled=first('hue_enabled')=='1'
         if path=='/music/hue/room' and enabled and not source: raise ValueError('Bitte ein Wiedergabegerät oder einen eigenen Raumplayer auswählen.')
         if source=='__room_player__':
             if not entity.startswith('media_player.'): raise ValueError('Eigener Raumplayer ist nur mit Home Assistant möglich.')
             source=''
-        hue.configure(private,first('hue_room'),enabled=enabled,entity=entity,source=source,lights=form.get('hue_light',[]),brightness=int(first('hue_brightness')),speed=int(first('hue_speed')),only_on=first('hue_only_on')=='1',restore=first('hue_restore')=='1')
+        hue.configure(private,first('hue_room'),enabled=enabled,entity=entity,source=source,lights=form.get('hue_light',[]),brightness=int(first('hue_brightness')),speed=int(first('hue_speed')),only_on=first('hue_only_on')=='1',restore=first('hue_restore')=='1',curnt_room=link)
         message='Room Ambient gespeichert.'
     else: raise ValueError('Unknown Hue action')
     handler.action_redirect(message,page="rooms" if path in {'/system/hue/room','/music/hue/room'} else "integrations")

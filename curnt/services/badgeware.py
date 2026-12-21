@@ -65,6 +65,9 @@ def add(path, name, *, application=None, hardware="tufty"):
             raise ValueError('Gerätename bereits vorhanden.')
         key = uuid.uuid4().hex
         doc.setdefault('badgeware', {})[key] = {'name': name, 'application': application or '', 'provider': 'spotify_direct', 'token': secrets.token_urlsafe(32), 'hardware': hardware}
+        from curnt.services import spotify_profiles as profiles
+        authorized=[slot for slot in profiles.SLOTS if profiles.configured(slot,path.parent)]
+        if len(authorized)==1:doc['badgeware'][key]['spotify_profile']=authorized[0]
         if web_remote:
             doc['badgeware'][key].update(web_remote=True, device_class="web", nfc_reader_enabled=False)
         atomic_write_json(path, doc, mode=0o600)
@@ -80,6 +83,10 @@ def remove(path, key):
             doc.pop('token', None)
         else:
             del doc['badgeware'][key]
+        reminders = doc.get('room_reminders')
+        if isinstance(reminders,dict):
+            reminders.pop(key,None)
+            if not reminders:doc.pop('room_reminders',None)
         atomic_write_json(path, doc, mode=0o600)
 
 
@@ -237,7 +244,7 @@ def configure_display_mode(path, key, mode):
 def media_categories(doc, key):
     from curnt.services.tufty_library import CATEGORIES
     target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
-    configured = target.get('media_categories', [])
+    configured = target.get('media_categories', media_defaults(doc,key).get('media_categories', []))
     if not isinstance(configured, list):
         configured = []
     return [x for x in CATEGORIES if x == 'playlists' or x in configured]
@@ -246,15 +253,17 @@ def media_categories(doc, key):
 def media_sort(doc, key):
     from curnt.services.tufty_library import CATEGORIES, SORT_MODES
     target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
-    values = target.get('media_sort', {})
+    values = target.get('media_sort', media_defaults(doc,key).get('media_sort', {}))
     if not isinstance(values, dict): values = {}
-    return {x: values[x] if values.get(x) in SORT_MODES else 'spotify' for x in CATEGORIES}
+    provider=entries(doc).get(key,{}).get('provider','spotify_direct')
+    return {x: values[x] if values.get(x) in SORT_MODES and not (values.get(x)=='recent' and (provider=='music_assistant' or provider=='home_assistant' and x!='tracks')) else 'spotify' for x in CATEGORIES}
 
 
 def podcast_mode(doc, key):
     from curnt.services.tufty_library import PODCAST_MODES
     target = doc if key == 'legacy' else doc.get('badgeware', {}).get(key, {})
-    mode = target.get('podcast_mode')
+    mode = target.get('podcast_mode', media_defaults(doc,key).get('podcast_mode'))
+    if entries(doc).get(key,{}).get('provider','spotify_direct')!='spotify_direct' and mode=='latest':mode='episodes'
     return mode if mode in PODCAST_MODES else 'episodes'
 
 
@@ -274,9 +283,10 @@ def configure_media(path, key, categories, *, sorting=None, podcast=None):
             if podcast == 'latest' or any(v=='recent' and x!='tracks' for x,v in (sorting or {}).items()):
                 raise ValueError('Diese Option wird für Home Assistant nicht unterstützt.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
+        previous_sorts=media_sort(doc,key)
         target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
         if sorting is not None:
-            target['media_sort'] = {**media_sort(doc,key), **sorting}
+            target['media_sort'] = {**previous_sorts, **sorting}
         if podcast is not None:
             target['podcast_mode'] = podcast
         atomic_write_json(path, doc, mode=0o600)
@@ -484,14 +494,18 @@ def configure_provider(path, key, provider, entity_id, private):
         if item is None:
             raise ValueError('Badgeware-Gerät nicht gefunden.')
         target = doc if key == 'legacy' else doc['badgeware'][key]
-        target.update(provider=provider, application='curnt_music', combined_music=combined)
+        target.update(provider=provider, application='curnt_music')
+        if provider=='spotify_direct' and hardware_type(item)=='android':
+            from curnt.services import music_assistant as ma
+            if ma.enabled(Path(path).parent) or combined:target['combined_music']=combined
+        elif provider!='spotify_direct':target['combined_music']=False
         if provider == 'home_assistant': target['entity_id']=entity_id
         atomic_write_json(path,doc,mode=0o600)
 
 
 def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
                          categories=None, sorting=None, podcast=None,
-                         insert=None, remove=None, docks=None, spotify_profile=None):
+                         insert=None, remove=None, docks=None, spotify_profile=None, media_scope=None):
     """Save the combined MUSIC REMOTE form as a single validated transaction.
 
     Legacy single-section writers remain available for older callers.  With
@@ -533,7 +547,8 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
 
     if mode is not None and mode not in PRESTO_DISPLAY_MODES:
         raise ValueError('Ungültiger Displaymodus.')
-    has_media = mode is not None or categories is not None or sorting is not None or podcast is not None
+    if media_scope not in (None,'inherit','custom'):raise ValueError('Ungültiger Bibliotheksmodus.')
+    has_media = media_scope!='inherit' and (mode is not None or categories is not None or sorting is not None or podcast is not None)
     if has_media:
         if not isinstance(categories, list) or any(x not in CATEGORIES for x in categories):
             raise ValueError('Ungültige Medienkategorie.')
@@ -564,20 +579,27 @@ def configure_music_page(path, key, *, provider, entity_id, private, mode=None,
         target = doc if key == 'legacy' else doc['badgeware'][key]
         if mode is not None and mode not in supported_display_modes(item):raise ValueError('Ungültiger Displaymodus.')
         previous_sorts = media_sort(doc,key) if has_media else None
+        previous_podcast = podcast_mode(doc,key)
         if provider=='spotify_direct' and spotify_profile is not None:
             if not profiles.configured(spotify_profile,path.parent):raise ValueError('Spotify-Konto zuerst verbinden.')
             target['spotify_profile']=spotify_profile
-        target.update(provider=provider, application='curnt_music', combined_music=combined)
+        target.update(provider=provider, application='curnt_music')
+        if provider=='spotify_direct' and hardware_type(item)=='android':
+            from curnt.services import music_assistant as ma
+            if ma.enabled(Path(path).parent) or combined:target['combined_music']=combined
+        elif provider!='spotify_direct':target['combined_music']=False
         if provider == 'home_assistant':
             target['entity_id'] = entity_id
         if mode is not None:
             target['display_mode'] = mode
+        if media_scope=='inherit':
+            for field in MEDIA_KEYS:target.pop(field,None)
         if has_media:
             if provider!='radio_browser':
                 target['media_categories'] = [x for x in CATEGORIES if x == 'playlists' or x in categories]
                 target['media_sort'] = {**previous_sorts, **sorting}
-            if podcast is not None:
-                target['podcast_mode'] = podcast
+            if podcast is not None or media_scope=='custom':
+                target['podcast_mode'] = podcast if podcast is not None else previous_podcast
         if has_docks:
             target.update(dock_insert_action=insert, dock_remove_action=remove, docks=normalized)
         atomic_write_json(path, doc, mode=0o600)
@@ -598,19 +620,82 @@ def configure_personalization(path, key, *, display_name, spotify_profile):
         atomic_write_json(path,doc,mode=0o600)
 
 
-def convert_to_android(path, key):
-    """Explicit in-place conversion of a previously paired phone profile."""
-    with locked(path) as doc:
-        item = entries(doc).get(key)
-        if not item or key == 'legacy' or hardware_type(item) != 'presto':
-            raise ValueError('Nur ein bestehendes Presto-Profil kann umgewandelt werden.')
-        doc['badgeware'][key]['hardware'] = 'android'
-        atomic_write_json(Path(path), doc, mode=0o600)
-
-
 def configure_header_weather(path,key,enabled):
     with locked(path) as doc:
         item=entries(doc).get(key)
         if not item or hardware_type(item)!='android':raise ValueError('Nur Android-Geräte unterstützen diese Anzeige.')
         doc['badgeware'][key]['header_weather_enabled']=bool(enabled)
         atomic_write_json(Path(path),doc,mode=0o600)
+
+# These control the same app flags as the individual device pages. No new
+# permissions, credentials or room assignments are created by the matrix.
+APP_FIELDS = {'music':'application','room':'room_enabled','timer':'timer_enabled','print':'print_enabled','av':'av_enabled'}
+
+def app_matrix(doc, path):
+    from curnt.services import av, spotify_profiles, music_assistant, alexa, radio_browser, ard_sounds
+    from curnt.services.room_control import allowed_room_ids
+    result={}
+    for key,item in entries(doc).items():
+        target=doc if key=='legacy' else item
+        provider=item.get('provider','home_assistant')
+        profile=item.get('spotify_profile','default')
+        music_ready=(provider=='spotify_direct' and profile in spotify_profiles.SLOTS and spotify_profiles.configured(profile,path.parent)
+                     or provider=='music_assistant' and music_assistant.enabled(path.parent)
+                     or provider=='alexa' and alexa.enabled(path.parent) and hardware_type(item) in ('android','presto')
+                     or provider=='home_assistant' and bool(target.get('entity_id'))
+                     or provider=='radio_browser' and bool(radio_browser.configured(path.parent) or ard_sounds.targets(path.parent)))
+        printer_ready=bool(target.get('print_ha_config') and target.get('print_ha_id')) if target.get('print_provider')=='home_assistant' else bool(doc.get('prusa_printers'))
+        ready={'music':music_ready,'room':bool(allowed_room_ids(doc,key)),'timer':True,'print':printer_ready,'av':av.eligible(item) and bool(presto_room_choices(doc,key))}
+        states={}
+        for app,field in APP_FIELDS.items():
+            active=(item.get(field)=='curnt_music') if app=='music' else target.get(field) is True
+            editable=not (app=='music' and key=='legacy') and not (app=='av' and not av.eligible(item)) and (active or ready[app])
+            states[app]=(active,editable)
+        result[key]=states
+    return result
+
+def matrix_revision(matrix):
+    import hashlib
+    return hashlib.sha256(json.dumps(matrix,sort_keys=True).encode()).hexdigest()
+
+def configure_app_matrix(path, revision, selected):
+    path=Path(path)
+    with locked(path) as doc:
+        matrix=app_matrix(doc,path)
+        if revision!=matrix_revision(matrix):raise ValueError('Geräteliste oder Einstellungen geändert – bitte neu laden.')
+        editable={key+'|'+app for key,row in matrix.items() for app,(_,can_edit) in row.items() if can_edit}
+        if not set(selected)<=editable:raise ValueError('Ungültige Anwendungsfreigabe.')
+        for key,row in matrix.items():
+            target=doc if key=='legacy' else doc['badgeware'][key]
+            for app,(active,can_edit) in row.items():
+                if not can_edit:continue
+                value=key+'|'+app in selected
+                if value==active:continue
+                field=APP_FIELDS[app]
+                if app=='music' and active and target.get('provider')=='spotify_direct':
+                    # Preserve implicit legacy account when deactivating an app.
+                    target.setdefault('spotify_profile','default')
+                target[field]=('curnt_music' if value else '') if app=='music' else value
+                if app=='print':
+                    # Re-enabling monitoring must not implicitly restore commands.
+                    target['print_control']=False
+        atomic_write_json(path,doc,mode=0o600)
+
+MEDIA_KEYS=('media_categories','media_sort','podcast_mode')
+
+def media_custom(doc,key):
+    target=doc if key=='legacy' else doc.get('badgeware',{}).get(key,{})
+    return any(k in target for k in MEDIA_KEYS)
+
+def media_defaults(doc,key):
+    prefs=doc.get('music_preferences')
+    return prefs if isinstance(prefs,dict) and not media_custom(doc,key) else {}
+
+def configure_media_defaults(path,categories,sorting,podcast):
+    from curnt.services.tufty_library import CATEGORIES,SORT_MODES,PODCAST_MODES
+    if not isinstance(categories,list) or not set(categories)<=set(CATEGORIES):raise ValueError('Ungültige Medienkategorie.')
+    if set(sorting)!=set(CATEGORIES) or any(v not in SORT_MODES for v in sorting.values()):raise ValueError('Ungültige Sortierung.')
+    if podcast not in PODCAST_MODES:raise ValueError('Ungültiger Podcast-Modus.')
+    with locked(path) as doc:
+        doc['music_preferences']={'media_categories':[x for x in CATEGORIES if x=='playlists' or x in categories],'media_sort':dict(sorting),'podcast_mode':podcast}
+        atomic_write_json(path,doc,mode=0o600)

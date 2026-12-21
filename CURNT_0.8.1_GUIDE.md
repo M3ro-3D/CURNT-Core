@@ -8,10 +8,7 @@
 - In **Räume** die benötigten Funktionen (Licht, Heizung, Rollläden usw.), Hauptgeräte, zusätzliche Geräte und optionale Temperatur-/Feuchtigkeitssensoren aus der tatsächlich verfügbaren Integration auswählen.
 - Unter **Geräte** je Fernbedienung Apps, Standardraum, zusätzliche Raumfreigaben und Spotify-Konto einstellen. Bei Tufty und Presto Gerätepaket und private Konfiguration getrennt beziehen. Vor manuellem Geräteaustausch Konfiguration sichern und die gerätespezifische Installationsanleitung beachten.
 
-### CURNT.REMOTE – Browser-Fernbedienung
-
-Die Web Remote ist im Master enthalten. Desktop, Smartphone und Tablet benötigen lediglich einen Browser im vertrauenswürdigen lokalen Netz; Tufty, Presto und die native Android-App sind dafür nicht erforderlich. Der Funktionsumfang richtet sich nach Raum-, App- und Kontofreigaben. Die Oberfläche unterstützt Hell-/Dunkelmodus und zeigt ausstehende Aktionen direkt am Bedienelement an.
-
+### Web Remote
 1. Eine **Web Remote** als Gerät hinzufügen und die benötigten Apps und Räume freigeben.
 2. Unter Gerät → CURNT-Verbindung eigene Zugangsdaten speichern. Kein Master-Passwort wiederverwenden.
 3. `http://<master>:8080/remote` öffnen und anmelden. „Angemeldet bleiben“ ist optional. Abmelden oder sämtliche Sitzungen im Geräteprofil widerrufen.
@@ -40,10 +37,7 @@ Die Smartphone-Geräteklasse, QR-Kopplung, Raum-/App-Freigaben und Spotify-Konfi
 ### My Home and devices
 Use My Home → Overview to review discovered services. Configure only the integrations you need. Manage each physical speaker as one logical speaker and manually associate verified integration endpoints where necessary. Assign one logical speaker to a room; select supported room controls and optional environmental sensors from your actual integrations. Set each remote's enabled apps, default room, additional rooms and Spotify account in Devices. Keep your device-specific configuration separate from the public Tufty/Presto packages.
 
-### CURNT.REMOTE – browser remote
-
-The web remote is included with the master. A desktop, phone or tablet browser on the trusted LAN is sufficient; Tufty, Presto and the unreleased native Android app are not required. Its responsive interface provides light/dark appearance, room/app permissions and feedback for pending actions.
-
+### Web Remote
 Create a Web Remote device, permit apps and rooms, and set its own user name and password in Device → CURNT connection. Open `http://<master>:8080/remote`. Use a unique password and a trusted LAN only; plain HTTP is not encrypted. Never expose the port to the internet. Optional HTTPS requires a trusted local CA and matching hostname. On compatible mobile browsers, add the page to the home screen; offline playback and offline control are not provided. Music, Room, Timer and read-only Print depend on profile permissions.
 
 ### Listening

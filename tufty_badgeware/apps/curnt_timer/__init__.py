@@ -355,10 +355,13 @@ def handle_key(key, now):
             data={'command':'reset'}
         else:
             data={'command':'start','preset':selection,'seconds':duration()}
+        say(ui.tr('Wird ausgeführt …','Working …')); draw(now,True); display.update()
         reply=start_with_dock(data) if data['command']=='start' else request('command',data)
         if not apply_state(reply):
             say(ui.tr('Befehl nicht bestätigt', 'Command not confirmed'))
             last_fetch=None
+        else:say('')
+        draw(time.ticks_ms(),True); display.update()
     elif remote.get('status') not in ('running','alarm','firing'):
         if key == BUTTON_A:
             selection=(selection-1)%(len(remote.get('presets') or [])+1)

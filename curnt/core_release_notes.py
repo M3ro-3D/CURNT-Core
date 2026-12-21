@@ -8,7 +8,23 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.8.1',
+HISTORY = (('0.8.2',
+  '2026-12-21',
+  ('CURNT.AV: Aktivitäten mit Start-/Endsequenzen, Home Assistant und IR-Bridge als Vorschau.',
+   'Music: verbessertes Raumfeld-Multiroom, Einzelraumwechsel, Lautsprechermenü und Sleep-Timer. Alle anderen '
+   'Multiroom-Systeme an realer Hardware ungetestet.',
+   'SILK: zentrale Geräteverwaltung, App-Matrix und globale Einstellungssuche. Zuhause-Diagnose und '
+   'Hue-Coverlicht in ROOM.',
+   'Sofortige Bedienrückmeldung, Spotify-Limit-Hinweise und verbesserte Serienfortsetzung. Android 0.1.1 nicht '
+   'öffentlich veröffentlicht.'),
+  ('CURNT.AV: activities, start/stop sequences, Home Assistant and IR bridge preview.',
+   'Music: improved Raumfeld multiroom, single-room switching, speaker menu and sleep timer. All other multiroom '
+   'systems untested on physical hardware.',
+   'SILK: central device management, app matrix and global settings search. Home diagnostics and Hue artwork '
+   'lighting in ROOM.',
+   'Immediate action feedback, Spotify rate-limit hints and improved series resume. Android 0.1.1 not publicly '
+   'released.')),
+ ('0.8.1',
   '2026-12-18',
   ('SILK: zentrale Verwaltung über Mein Zuhause, Raumkonfiguration, Geräte und Integrationen; konsistente '
    'Web-Oberflächen.',
@@ -57,25 +73,7 @@ HISTORY = (('0.8.1',
   ('Tufty: explicit anti-aliasing and consistent font loading in the updater; Room tiles reserve space for '
    'descenders.',
    'Stable hotfix versions are recognized by update checks. The updater itself requires a one-time USB '
-   'replacement.')),
- ('0.7.8',
-  '2026-12-14',
-  ('Tufty: neu konvertierte Sora-Medium-Schrift und korrigierter USB-Installationspfad bei unverändertem '
-   'OTA-Protokoll.',
-   'Geräteupdates automatisch verfügbar; Tufty-OTA mit USB oder gemessenem Akkustand über 50 %.',
-   'Presto: Room-Kacheln mit direkten Schaltern und horizontaler Seitennavigation, getrennte Raumwahl und '
-   'Timer-Audioausgabe, verbesserte Music-Bedienung.',
-   'Presto: Rückkehr zum Hauptmenü nach bestätigter Inaktivität; native Full-Cover-Ambientbeleuchtung. Kompaktere '
-   'Weboberfläche und gerätespezifische Hilfe.',
-   'Raumfeld: aktive Wiedergabe von pausierten Sitzungen unterscheiden, veraltete Renderer-Adressen neu '
-   'ermitteln.'),
-  ('Tufty: regenerated Sora Medium and corrected USB installation path with unchanged OTA protocol.',
-   'Automatic device update provisioning; Tufty OTA with USB or verified battery above 50%.',
-   'Presto: Room tiles with direct switches and horizontal paging, independent room selectors and timer audio '
-   'output, improved Music controls.',
-   'Presto: return to home after confirmed inactivity; native Full-Cover ambient lighting. More compact web UI '
-   'and device-specific help.',
-   'Raumfeld: distinguish active playback from paused sessions and rediscover stale renderer addresses.')))
+   'replacement.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",

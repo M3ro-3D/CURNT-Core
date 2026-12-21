@@ -104,6 +104,13 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), document=N
         pairs=rc.control_pairs(room)
         selected=set(k+'|'+e for k,e in rc.control_pairs(rc.effective_room(room,item,rid)))
         custom=rid in overrides
+        from curnt.services import room_ambient
+        from pathlib import Path
+        ambient=room_ambient.device(Path(path).parent,rid)
+        if ambient:
+            pairs.append(('switch',room_ambient.ENTITY))
+            if not custom or room_ambient.PAIR in overrides.get(rid,[]):
+                selected.add(room_ambient.PAIR)
         summary=t('Nicht freigegeben','Not available') if rid not in allowed else (t('Standardraum','Default room')+' · ' if rid==default else '')+(f'{len(selected)}/{len(pairs)} '+t('Bedienelemente','controls') if pairs else t('Keine Raumfunktionen','No room controls'))+(' · '+t('Angepasst','Custom') if custom else '')
         out+='<div class="dr-room" data-room-id="'+esc(rid)+'"><details id="device-room-'+esc(rid)+'"><summary><strong>'+esc(room['name'])+'</strong><span class="dr-meta">'+summary+'</span></summary><div class="dr-edit">'+form('room_scope',rid)
         if tufty:
@@ -118,7 +125,7 @@ def body(path, key, csrf, language='de', message='', *, ha_states=(), document=N
         for kind,eid in pairs:
             if kind!=previous:
                 out+='<div class="dr-category">'+kinds[kind]+'</div>';previous=kind
-            name=controls.get(eid,{}).get('name') or eid
+            name=(ambient['name_en'] if language=='en' else ambient['name']) if ambient and eid==ambient['id'] else (controls.get(eid,{}).get('name') or eid)
             out+='<label class="dr-choice"><span title="'+esc(eid)+'">'+esc(name)+'</span>'+checkbox('room_visible',kind+'|'+eid,kind+'|'+eid in selected)+'</label>'
         out+='<p class="dr-note">'+t('Raumwerte bleiben unverändert. Gruppen steuern weiterhin alle zugehörigen Komponenten.','Room readings are unchanged. Groups still control all of their members.')+'</p></div></fieldset>'
         out+=save(t('Raum speichern','Save room'))+'</div></details>'

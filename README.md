@@ -3,31 +3,24 @@
 [Integrationsübersicht / Integration reference](INTEGRATIONS.md) · [English](INTEGRATIONS.en.md)
 
 
-A self-hosted control center that makes everyday tasks more comfortable. Control music, your smart home, 3D printers and timers from your desktop or smartphone browser with **CURNT.REMOTE**, a five-button Pimoroni Tufty 2350, or a stationary Pimoroni Presto touchscreen. Mix and match remotes in the same home: dedicated remote hardware is entirely optional.
+A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Control music, your smart home, 3D printers, timers and optional AV activities from a five-button Tufty remote or a stationary Presto touchscreen. Use one remote or several, including the local Web Remote in a desktop/mobile browser.
 
 > **Trusted local network only.** CURNT uses a local HTTP web interface and a separate verified HTTPS device API. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
 
-## Choose your remote
-
-| Remote | Best suited for | Requirements |
-| --- | --- | --- |
-| **CURNT.REMOTE** | Desktop, phone and tablet; touch or mouse/keyboard control | Browser on the trusted local network. No dedicated remote hardware or separate app installation. |
-| **Pimoroni Tufty 2350** | Compact physical buttons, portable use and optional NFC room selection | Tufty with Badgeware firmware and the device app package. |
-| **Pimoroni Presto** | Stationary touchscreen for a room | Presto with compatible firmware and device app package. |
-
-All three use the same local master, rooms, account assignments and app permissions.
+![Tufty controls](docs/core/controls.svg)
 
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.8.1 · SILK
+## What's new in 0.8.2 · SILK
 
-- Central My Home setup for rooms, logical speakers, integrations and remotes.
-- Local browser remote for desktop and mobile, with visual action feedback.
-- Spotify comfort features: bookmarks, audio drama series, sleep timer and radio discoveries.
-- Native Android 0.1.0 is not publicly released; smartphone setup remains available in the master.
+- CURNT.AV activities and ESPHome IR bridge preview.
+- Shared device management, global settings search, home diagnostics and optional Hue artwork lighting.
+- Shared speaker menu, improved Raumfeld grouping and Spotify listening features.
+- **Multiroom hardware testing: Raumfeld only. ALL other multiroom systems are UNTESTED on physical hardware.** See [known limitations](KNOWN_ISSUES.md).
+- Native Android 0.1.1 remains private and is not publicly released; smartphone setup stays available in the master.
 
-See [release notes](PATCHNOTES_0.8.1.md), [feature and setup guide](CURNT_0.8.1_GUIDE.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.2.md), [feature and setup guide](CURNT_0.8.2_GUIDE.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 
@@ -44,54 +37,40 @@ If you're interested in the ideas, design decisions and personal motivations beh
 | **Music Remote** | Play internet radio or browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; multiple music layouts; select playback rooms and optionally take over active playback from another room. |
 | **Room Control** | Control Home Assistant devices and scenes, including lights, dimmers, thermostats, blinds and fans. Arrange rooms, categories or individual device tiles. Display temperature and humidity where configured. |
 | **Print Monitor** | Monitor configured PrusaLink printers or supported Home Assistant printer entities. Model preview and optional camera snapshots. Explicitly confirmed printer actions when direct control is enabled. |
+| **CURNT.AV (preview)** | Ordered start and stop activities with delays, compatible HA scripts, media inputs and optional IR. Web Remote and Presto, not Tufty. |
 | **Timer** | Manual countdowns and named presets. Trigger Home Assistant actions, light sequences and optional audio alerts. Choose one-shot or acknowledgement mode. Timers run on the master, independently of the remote. |
 
 **Seamless app switching:** CURNT Hub allows you to switch between all four applications without returning to the Badgeware launcher or re-establishing the Wi-Fi connection. This turns the Tufty into a multifunctional remote while keeping resource usage low.
 
 Optional PN532 NFC readers allow docks to select rooms, Spotify playback targets and timer speakers. All NFC tags are managed centrally; no separate per-app tag database is needed. Optional, configurable NFC retention preserves a dock assignment across apps after removing the Tufty. The Hub switches between installed apps while retaining the Wi-Fi association. Automatic screen brightness and rear LED feedback can be configured per device.
 
-## CURNT.REMOTE — browser remote
+## Web interface
 
-Use CURNT on your existing devices, without buying a Tufty or Presto. The responsive interface adapts to a desktop browser as well as a phone or tablet, with light/dark appearance and immediate visual feedback for pending actions.
-
-- **Music:** room playback, search and libraries, source/media filters, radio, bookmarks, audio drama series and sleep timer (where supported).
-- **Room:** approved smart-home controls, climate readings, lights, switches and scenes, depending on configured devices.
-- **Timer:** start, stop, extend and acknowledge master-managed timers; supported presets and shared timers are configured on the master.
-- **Print:** read-only monitoring of permitted printers, including available status and progress information. Direct printer commands are not available in CURNT.REMOTE.
-
-**Get started:** In the master web interface, add a **Web Remote** device, enable its apps and allowed rooms, and set dedicated login credentials on its Device page. Open `http://<master-ip>:8080/remote` from your browser and sign in. On compatible mobile browsers, add the page to the home screen for quick access. The master must be reachable; this is not an offline app. See [browser setup](INSTALLATION.md#3-set-up-curntremote-browser) and [browser user guide](USER_GUIDE.md#curntremote-browser).
-
-> CURNT.REMOTE is included in Core 0.8.1. The separate native Android app is not publicly released; its master-side setup remains visible. No APK is needed for browser use.
-
-## CURNT FLOW — master administration
-
-Configure remotes, shared rooms, logical speakers and integrations centrally through CURNT FLOW. This is the administrative interface, separate from the day-to-day CURNT.REMOTE controls.
+Configure your remotes and integrations centrally through CURNT FLOW.
 
 | Music Remote | Room Control |
 | --- | --- |
 | [![Music Remote configuration](docs/screenshots/music-remote.webp)](docs/screenshots/music-remote.webp) | [![Room Control configuration](docs/screenshots/room-control.webp)](docs/screenshots/room-control.webp) |
 
-[View the earlier CURNT FLOW screenshots](docs/screenshots/README.md), including Timer, device settings and the Core overview. These illustrate the administration interface, not the current CURNT.REMOTE or the revised SILK layout.
+[View all five web interface screenshots](docs/screenshots/README.md), including Timer, device settings and the Core overview.
 
 The Tufty apps follow the master web interface language automatically, using English only until the first valid master setting, then retaining the last language even offline and after a restart. Core Overview includes release notes for the last five published stable releases, starting with 0.7.5.
 
 ## Architecture and requirements
 
 - **Master:** Debian or Raspberry Pi OS with Python 3, systemd, apt, and LAN connectivity. A Raspberry Pi is not required for the master. Raspberry Pi 3B and Debian x86-64 are supported development platforms; not all hardware/OS combinations have been physically validated. A headless machine is sufficient.
-- **Browser remote (no additional hardware required):** a modern browser on a desktop, phone or tablet with access to the master over the local network.
-- **Optional hardware remotes:** Pimoroni Tufty 2350 with Badgeware 3.1.1, or Pimoroni Presto with compatible Pimoroni MicroPython firmware; Wi-Fi. Optional PN532 I²C reader and compatible NFC tags for Tufty docks. Presto has a configurable default room.
+- **Remotes:** Pimoroni Tufty 2350 with Badgeware 3.1.1, or Pimoroni Presto with compatible Pimoroni MicroPython firmware; Wi-Fi. Optional PN532 I²C reader and compatible NFC tags for Tufty docks. Presto uses a fixed room.
 - **Optional integrations:** Home Assistant (local URL and long-lived access token); Spotify via Home Assistant or the native Spotify Web API; PrusaLink or Home Assistant printer data; native Raumfeld UPnP or supported Home Assistant media players for timer audio. Availability and controls depend on provider capabilities. Spotify playback and native API access are subject to Spotify account, app and service restrictions.
-- **Network:** master, browser devices and hardware remotes on a trusted LAN; the administration and browser remote use HTTP TCP 8080 (optional verified HTTPS for the remote); hardware device API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
+- **Network:** master and Tuftys on a trusted LAN; web interface uses HTTP TCP 8080; Tufty API requires verified HTTPS TCP 8443 (certificate validation tested on Badgeware 3.1.1). Internet access may be required for installation and external services. Local hosting does not make Spotify an offline service.
 
 ## Getting started
 
 1. Download the Core release archive, transfer it to your Linux master and install it. See [Installation](INSTALLATION.md).
 2. Open `http://<master-ip>:8080` and complete the setup wizard.
-3. Under **My Home**, configure the integrations, rooms and logical speakers you need.
-4. Add the remote of your choice: a **Web Remote** profile with its own login, or a Tufty/Presto profile with its matching app package and private configuration. Select enabled apps, allowed rooms and Spotify account where applicable.
-5. For browser use, open `http://<master-ip>:8080/remote` and sign in. For hardware, follow the corresponding [installation instructions](INSTALLATION.md).
+3. Configure the integrations you need under **Integrations**. Add your Tufty under **Devices**, enable the required apps in its Content pages, and download the app package and separate device configuration.
+4. Copy the files to the Tufty USB drive, configure Wi-Fi in Badgeware, and start an app or CURNT Hub. For Presto, register a Presto device and follow the installation guide in the Presto ZIP.
 
-See the [user guide](USER_GUIDE.md) for browser operation, Tufty buttons, NFC docks and application controls. The [0.8.1 guide](CURNT_0.8.1_GUIDE.md) covers the new SILK configuration and listening features in German and English. For upgrades and backups, see [Installation](INSTALLATION.md). For audio output and multiroom compatibility, see [Known limitations](KNOWN_ISSUES.md).
+See the [illustrated Tufty user guide](USER_GUIDE.md) for all buttons, NFC docks and the four applications. For upgrades and backups, see [Installation](INSTALLATION.md). For audio output and multiroom compatibility, see [Known limitations](KNOWN_ISSUES.md).
 
 ## Project status
 

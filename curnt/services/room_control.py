@@ -203,6 +203,29 @@ def configure_room_identity(path, name, rid=''):
         return rid
 
 
+def importable_areas(doc, areas):
+    rooms=doc.get('room_control_rooms',{})
+    used_areas={r.get('area') for r in rooms.values()}
+    names={r['name'].casefold() for r in rooms.values()}
+    return {aid:name for aid,name in areas.items() if isinstance(aid,str) and aid and isinstance(name,str)
+            and 0<len(name.strip())<=64 and not any(ord(c)<32 for c in name)
+            and aid not in used_areas and name.strip().casefold() not in names}
+
+def import_areas(path, selected, areas):
+    """Import only selected HA room identities. No device controls are granted."""
+    if not selected or len(selected)>100 or len(set(selected))!=len(selected):
+        raise ValueError('Bitte Räume auswählen.')
+    with badgeware.locked(path) as doc:
+        available=importable_areas(doc,areas)
+        if not set(selected)<=set(available):raise ValueError('Raumliste geändert – bitte neu laden.')
+        names=[available[aid].strip() for aid in selected]
+        if len(set(n.casefold() for n in names))!=len(names):raise ValueError('Raumnamen sind nicht eindeutig.')
+        registry=doc.setdefault('room_control_rooms',{})
+        for aid,name in zip(selected,names):
+            registry[uuid.uuid4().hex]={'name':name,'area':aid,'categories':[],'docks':[]}
+        atomic_write_json(path,doc,mode=0o600)
+        return len(selected)
+
 def configure(path,key,form,ha_states=(),ha_areas=None):
     def v(k,d=''): return (form.get(k) or [d])[0]
     # Reordering and membership changes are purely local configuration writes:
@@ -278,6 +301,9 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
                 overrides.pop(rid,None)
             else:
                 valid=[kind+'|'+eid for kind,eid in control_pairs(room)]
+                from curnt.services import room_ambient
+                if room_ambient.device(Path(path).parent,rid):
+                    valid.append(room_ambient.PAIR)
                 requested=form.get('room_visible',[])
                 if not isinstance(requested,list) or any(x not in valid for x in requested):
                     raise ValueError('Gerät gehört nicht zur Raumkonfiguration')
@@ -426,8 +452,17 @@ def configure(path,key,form,ha_states=(),ha_areas=None):
                 target['room_access']=allowed
         elif action=='remove':
             if rid not in registry: raise ValueError('Unbekannter Raum')
+            from curnt.services import room_ambient
+            room_ambient.unlink(Path(path).parent,rid)
             del registry[rid]
-            for field in ('room_music_targets','room_music_priority','presto_timer_room_targets','room_speaker_ids'):
+            reminders=doc.get('room_reminders')
+            if isinstance(reminders,dict):
+                for owner,rooms_for_owner in list(reminders.items()):
+                    if isinstance(rooms_for_owner,dict):
+                        rooms_for_owner.pop(rid,None)
+                        if not rooms_for_owner:reminders.pop(owner,None)
+                if not reminders:doc.pop('room_reminders',None)
+            for field in ('room_music_targets','room_music_priority','presto_timer_room_targets','room_speaker_ids','av_activities','av_ir_commands'):
                 if isinstance(doc.get(field),dict):doc[field].pop(rid,None)
             # Clean up global NFC references to a deleted room, not just
             # historical per-device maps. This is the single source of truth.
@@ -498,10 +533,14 @@ def model(eid,s):
     if out['mode']=='value' and (not all(num(out.get(k)) for k in ('min','max','step','value')) or out['step']<=0 or out['min']>out['max']): out['mode']='readonly'
     return out
 
+class RoomUnavailable(ValueError): pass
+class RoomCommandUnconfirmed(RuntimeError): pass
+
+
 def command(ha,kind,eid,action,value,expected=None):
     if not valid_entity(kind,eid): raise ValueError('Invalid entity')
     s=read_one(ha.state,eid); m=model(eid,s); d=eid.split('.')[0]; data={'entity_id':eid}
-    if not m['available']: raise ValueError('Unavailable')
+    if not m['available']: raise RoomUnavailable('Unavailable')
     if expected is not None and (m['state']!=expected.get('expected_state') or m['value']!=expected.get('expected_value')): raise ValueError('State changed')
     if action=='set' and m['mode']=='value':
         if not num(value) or not m['min']<=value<=m['max']: raise ValueError('Out of range')
@@ -515,7 +554,8 @@ def command(ha,kind,eid,action,value,expected=None):
     elif action in ('open','close','stop') and d=='cover' and m.get(action): service=action+'_cover'
     elif action=='activate' and m['mode']=='activate': service='turn_on'
     else: raise ValueError('Unsupported action')
-    ha.service(d,service,data)
+    try:ha.service(d,service,data)
+    except Exception as exc:raise RoomCommandUnconfirmed('Service response unavailable') from exc
 
 def allowed_room_entity(room, kind, eid):
     if not valid_entity(kind,eid): return False
@@ -581,11 +621,49 @@ def handle(handler,path,method,private):
         rid=data.get('room') if method=='POST' else (q.get('room') or [''])[0]
         room=registry.get(rid)
         if room is None: raise ValueError('Unknown room')
+        from curnt.services import room_ambient
+        ambient_private=Path(path).parent
+        ambient_allowed=room_ambient.permitted(path,handler.headers.get('Authorization'),rid)
+        ambient=room_ambient.device(ambient_private,rid) if ambient_allowed else None
+        requested_entity=data.get('entity') if method=='POST' else (q.get('entity') or [''])[0]
+        if requested_entity==room_ambient.ENTITY and endpoint in ('entity','command'):
+            kind=data.get('kind') if method=='POST' else (q.get('kind') or [''])[0]
+            if not ambient or kind!='switch': raise ValueError('Not allowed')
+            if endpoint=='entity' and method=='GET':
+                return handler.send_json({'room':rid,'entity':requested_entity,'device':ambient})
+            if endpoint=='command' and method=='POST':
+                if rid not in authenticate(path,handler.headers.get('Authorization'))[0] or not room_ambient.permitted(path,handler.headers.get('Authorization'),rid):
+                    raise ValueError('Configuration changed')
+                try:
+                    updated=room_ambient.set_enabled(ambient_private,rid,data.get('action'),data.get('expected_state'),data.get('value'))
+                except ValueError:
+                    return handler.send_json({'error':'room_command_unconfirmed','diagnostic':{'de':'Hue-Einrichtung oder Lichtzuordnung prüfen','en':'Check Hue setup or light assignment'}},409)
+                return handler.send_json({'ok':True,'room':rid,'entity':requested_entity,'device':updated,'confirmed':bool(updated),'scoped_reads':True})
+            raise ValueError('Invalid endpoint')
         if endpoint=='state' and method=='GET' and not room['categories'] and not navigation_items(room) and not room.get('temperature_sensor') and not room.get('humidity_sensor'):
-            return handler.send_json({'name':room['name'],'categories':[],'room_status':room_readings(room,{})})
-        ha=HA(private)
+            from curnt.services import home_health as health
+            snap=health.fresh_snapshot(Path(path).parent,private)
+            return handler.send_json({'name':room['name'],'categories':room_ambient.category(ambient),'room_status':room_readings(room,{}),'diagnostics':health.room_alerts(snap,room,[])})
+        from curnt.services import home_health as health
+        snapshot=health.fresh_snapshot(Path(path).parent,private)
+        def model_with_health(eid,row):return health.annotate(snapshot,model(eid,row))
+        def diagnostic_failure(code,de,en,http,entity=None):
+            hint=health.diagnostics_for(snapshot,entity) if entity else {}
+            if hint.get('de')=='Batterie schwach':hint={}
+            if not hint and code=='room_device_unavailable' and entity in snapshot.get('optional_power_entities',[]):
+                hint=health.optional_power_hint()
+            if snapshot.get('ha')=='offline':
+                hint={'de':'Home Assistant nicht erreichbar','en':'Home Assistant unavailable'}
+            return handler.send_json({'error':code,'diagnostic':hint or {'de':de,'en':en}},http)
+        try:ha=HA(private)
+        except ValueError:
+            if endpoint=='state' and method=='GET' and ambient: ha=None
+            else: return diagnostic_failure('ha_unavailable','Home Assistant nicht verfügbar','Home Assistant unavailable',503)
         if endpoint=='state' and method=='GET':
-            states=read_many(ha.state, room_entity_ids(room))
+            try:states=read_many(ha.state, room_entity_ids(room))
+            except Exception:
+                if not ambient: return diagnostic_failure('ha_unavailable','Raumstatus nicht abrufbar','Room status unavailable',503)
+                states={}
             direct=navigation_items(room)
             if direct is not None:
                 # Fetch models only for the visible cards, never all historic
@@ -595,7 +673,7 @@ def handle(handler,path,method,private):
                 old_light=next((c for c in room['categories'] if c['kind']=='light'), {})
                 result=[]
                 for kind,eid in direct:
-                    device=model(eid,states.get(eid))
+                    device=model_with_health(eid,states.get(eid))
                     if kind=='light':
                         explicit=tile_data.get((kind,eid),{}).get('color')
                         device['ui_color']=explicit if explicit in LIGHT_COLOR_VALUES else light_color(old_light,eid)
@@ -603,32 +681,38 @@ def handle(handler,path,method,private):
             else:
                 result=[]
                 for cat in room['categories']:
-                    devices=[model(e,states.get(e)) for e in cat['entities']]
+                    devices=[model_with_health(e,states.get(e)) for e in cat['entities']]
                     if cat['kind']=='light':
                         for j,d in enumerate(devices):
                             d['ui_color']=light_color(cat,d['id'],j)
                     result.append({'kind':cat['kind'],'main':cat['main'],'devices':devices})
-            return handler.send_json({'name':room['name'],'categories':result,
+            return handler.send_json({'name':room['name'],'categories':result+room_ambient.category(ambient),
                                       'navigation_mode':'tiles' if direct is not None else 'categories',
-                                      'room_status':room_readings(room,states),'scoped_reads':True})
+                                      'room_status':room_readings(room,states),'diagnostics':health.room_alerts(snapshot,room,room_entity_ids(room)),'scoped_reads':True})
         if endpoint=='entity' and method=='GET':
             kind=(q.get('kind') or [''])[0];eid=(q.get('entity') or [''])[0]
             if not allowed_room_entity(room,kind,eid): raise ValueError('Not allowed')
             row=read_one(ha.state,eid)
-            return handler.send_json({'room':rid,'entity':eid,'device':model(eid,row)})
+            return handler.send_json({'room':rid,'entity':eid,'device':model_with_health(eid,row)})
         if endpoint=='command' and method=='POST':
             kind=data.get('kind'); eid=data.get('entity')
             if not allowed_room_entity(room,kind,eid): raise ValueError('Not allowed')
             # Re-read authorization just before forwarding a single explicit command.
             if authenticate(path,handler.headers.get('Authorization'))[0].get(rid)!=room: raise ValueError('Configuration changed')
-            command(ha,kind,eid,data.get('action'),data.get('value'),data)
+            try:command(ha,kind,eid,data.get('action'),data.get('value'),data)
+            except RoomUnavailable:
+                return diagnostic_failure('room_device_unavailable','Gerät nicht verfügbar. Verbindung prüfen.','Device unavailable. Check connection.',503,eid)
+            except (ValueError,KeyError,TypeError):raise
+            except Exception:
+                # A transport/service error is not proof that the action did not execute.
+                return diagnostic_failure('room_command_unconfirmed','Änderung nicht bestätigt. Verbindung prüfen.','Change unconfirmed. Check connection.',503,eid)
             # The write already succeeded. Read only its target, never retry
             # the write or misrepresent an unavailable confirmation as failure.
             result={'ok':True,'room':rid,'entity':eid,'scoped_reads':True,'confirmed':False}
             try:
                 confirmed=read_one(ha.state,eid)
                 if confirmed is not None:
-                    result['device']=model(eid,confirmed)
+                    result['device']=model_with_health(eid,confirmed)
                     result['confirmed']=command_confirmed(result['device'],data.get('action'),data.get('value'))
             except Exception:
                 pass

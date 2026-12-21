@@ -87,6 +87,10 @@ class WebPostMixin:
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
             from curnt.services.room_reminders import handle
             return handle(self,CONFIG_PATH.parent/'tufty_music.json','POST')
+        if self.path == '/api/tufty/av/command':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+            from curnt.services.av import handle
+            return handle(self,CONFIG_PATH.parent/'tufty_music.json','POST',read_private())
         if self.path == '/api/tufty/timer/command':
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_json({'error': 'master_only'}, 403); return
@@ -138,7 +142,7 @@ class WebPostMixin:
             self.require_csrf(form, session)
             from curnt.edition import is_core
             if is_core():
-                allowed = {'/system/header-weather','/system/dlna-audio','/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/raumfeld-radio','/system/radio-browser','/system/ard-sounds','/system/music-assistant','/system/alexa','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/rooms','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/system/spotify/extra-playlist','/system/spotify/series-settings','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                allowed = {'/system/device-inventory','/av/setup','/system/header-weather','/system/dlna-audio','/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/raumfeld-radio','/system/radio-browser','/system/ard-sounds','/system/music-assistant','/system/alexa','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/apps','/multi/badgeware/media-defaults','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/rooms','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/system/spotify/extra-playlist','/system/spotify/series-settings','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
                 if self.path not in allowed | HUE_PATHS:
                     self.send_error(404)
                     return
@@ -148,6 +152,10 @@ class WebPostMixin:
                         self.send_error(403)
                         return
 
+            if self.path == '/av/setup':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_error(403)
+                from curnt.web_av import post
+                return post(self,CONFIG_PATH.parent/'tufty_music.json',read_private(),session.csrf_token,form)
             if self.path == '/system/agenda':
                 return self.send_error(404)
             if self.path == '/system/header-weather':
@@ -220,7 +228,10 @@ class WebPostMixin:
                 from curnt.services import music_assistant as ma
                 from urllib.error import HTTPError, URLError
                 try:
-                    ma.configure(CONFIG_PATH.parent,_first(form,'enabled','')=='1',_first(form,'url',''),_first(form,'token',''))
+                    if _first(form,'operation','')=='pause':
+                        ma.configure(CONFIG_PATH.parent,False,'','')
+                    else:
+                        ma.configure(CONFIG_PATH.parent,_first(form,'enabled','')=='1',_first(form,'url',''),_first(form,'token',''))
                 except ValueError as exc:
                     reason = str(exc)
                     message = {
@@ -275,8 +286,8 @@ class WebPostMixin:
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                     self.send_error(403);return
                 from curnt.services import raumfeld_multiroom as multiroom
-                multiroom.save(CONFIG_PATH.parent,_first(form,'enabled','')=='1')
-                self.action_redirect('Lautsprechergruppen gespeichert.',page='speakers',kind='success');return
+                multiroom.migrate(CONFIG_PATH.parent)
+                self.action_redirect('Raumfeld-Gruppierung wird automatisch erkannt.',page='speakers',kind='success');return
 
             if self.path in HUE_PATHS:
                 if self.path=='/modules/hue' and is_core():
@@ -316,12 +327,55 @@ class WebPostMixin:
                     # Do not expose auth tokens, HA URLs, or exceptions to clients.
                     self.send_json({"error": "ha_areas_unavailable"}, 503)
                 return
+            if self.path == "/system/device-inventory":
+                if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:return self.send_error(403)
+                from curnt.services import device_registry as registry, silk_discovery, av
+                page=_first(form,"return_page","multi")
+                if page not in {"multi","speakers","printers","ir-bridges","start"}:page="multi"
+                self._curnt_return_page=page
+                path=CONFIG_PATH.parent/"tufty_music.json"
+                op=_first(form,"operation","")
+                if op in ("health_power_add","health_power_remove"):
+                    from curnt.services import home_health
+                    home_health.set_power_policy(path.parent,read_private(),form.get("power_device",[]),op=="health_power_add")
+                    page="start"
+                    message="Erreichbarkeitsregel gespeichert. Diagnose wird bei der nächsten Prüfung aktualisiert."
+                elif op=="scan":
+                    silk_discovery.ensure(path.parent,force=True)
+                    message="Netzwerksuche gestartet. Ergebnisse nach Abschluss aktualisieren."
+                elif op=="ir_scan":
+                    try:client=av.HA(read_private())
+                    except ValueError:raise ValueError("Home Assistant zuerst verbinden.")
+                    result=registry.scan_bridges(path.parent,client)
+                    message="IR-Dienste aktualisiert." if result.get("ok") else "Home Assistant / IR-Dienste nicht erreichbar."
+                elif op=="ir_replace":
+                    count=registry.replace_bridge(path,_first(form,"old",""),_first(form,"new",""),av.HA(read_private()),_first(form,"revision",""))
+                    message=str(count)+" IR-Befehle umgestellt."
+                elif op=="printer_check":
+                    from curnt.services.prusa_runtime import printers
+                    from curnt.services.prusalink import PrusaLink
+                    cfg=printers(path.parent).get(_first(form,"printer_id",""))
+                    if not cfg:raise ValueError("Drucker nicht vorhanden.")
+                    try:
+                        PrusaLink(cfg).state()
+                        message="Drucker "+cfg["name"]+": Statusabfrage erfolgreich."
+                    except (OSError,ValueError,RuntimeError,KeyError):
+                        message="Drucker "+cfg["name"]+": Statusabfrage fehlgeschlagen. URL und Zugangsdaten prüfen."
+                elif op=="remote_replace":
+                    key=_first(form,"badgeware_id","")
+                    registry.replace_remote(path,key,_first(form,"revision",""))
+                    self.action_redirect("Fernbedienung ersetzen: neue Konfiguration aufspielen / erneut koppeln.",page="device",device="badgeware-"+key);return
+                elif op=="cleanup":
+                    count=registry.cleanup(path,_first(form,"revision",""))
+                    message=str(count)+" verwaiste Zuordnungen entfernt."
+                else:raise ValueError("Unbekannte Geräteaktion.")
+                self.action_redirect(message,page=page);return
             if self.path == "/system/prusalink":
                 if store_for(CONFIG_PATH).local_role() not in {"active","standalone"}:
                     self.send_json({"error":"master_only"},403); return
                 from curnt.services.tufty_print_api import configure
                 configure(CONFIG_PATH.parent / "tufty_music.json", None, form)
-                self.action_redirect("PrusaLink gespeichert.", page="integrations"); return
+                self.action_redirect("PrusaLink gespeichert.", page="printers"); return
             if self.path == '/multi/badgeware/update-upload':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
                 from curnt.services import badgeware_update
@@ -339,7 +393,7 @@ class WebPostMixin:
                 if action is None: raise ValueError('Ungültiger Update-Auftrag')
                 action(CONFIG_PATH.parent/'tufty_music.json',key)
                 self.action_redirect('Update-Auftrag gespeichert.',page='device',device='badgeware-'+key); return
-            if self.path in {"/multi/badgeware/add", "/multi/badgeware/remove", "/multi/badgeware/token", "/multi/badgeware/app-package", "/multi/badgeware/application", "/multi/badgeware/device"}:
+            if self.path in {"/multi/badgeware/add", "/multi/badgeware/remove", "/multi/badgeware/token", "/multi/badgeware/app-package", "/multi/badgeware/application", "/multi/badgeware/device", "/multi/badgeware/apps", "/multi/badgeware/media-defaults"}:
                 from curnt.services import badgeware
                 store = store_for(CONFIG_PATH)
                 if store.local_role() not in {"active", "standalone"}:
@@ -347,7 +401,14 @@ class WebPostMixin:
                     return
                 path = CONFIG_PATH.parent / "tufty_music.json"
                 key = _first(form, "badgeware_id", "")
-                if self.path.endswith("/token"):
+                if self.path.endswith("/apps"):
+                    badgeware.configure_app_matrix(path,_first(form,'revision',''),form.get('app',[]))
+                    self.action_redirect("Anwendungen gespeichert.",page="multi",kind="success");return
+                elif self.path.endswith("/media-defaults"):
+                    from curnt.services.tufty_library import CATEGORIES
+                    badgeware.configure_media_defaults(path,[x for x in CATEGORIES if _first(form,'media_'+x,'')=='1'],{x:_first(form,'sort_'+x,'') for x in CATEGORIES},_first(form,'podcast_mode',''))
+                    self.action_redirect("Bibliotheksstandards gespeichert.",page="multi",kind="success");return
+                elif self.path.endswith("/token"):
                     item = badgeware.entries(badgeware.load(path)).get(key)
                     if not item:
                         self.send_json({"error":"not_found"},404)
@@ -396,7 +457,7 @@ class WebPostMixin:
                         from curnt.web_remote_auth import revoke_all
                         revoke_all(path,key)
                     elif "convert_android" in form:
-                        badgeware.convert_to_android(path,key)
+                        raise ValueError("Gerätetyp kann nicht nachträglich geändert werden. Android-Gerät separat hinzufügen.")
                     elif 'header_weather_settings' in form:
                         badgeware.configure_header_weather(path,key,_first(form,'header_weather_enabled','')=='1')
                     elif "personalization_settings" in form:
@@ -412,9 +473,9 @@ class WebPostMixin:
                         sleep_minutes = None
                         if "deep_sleep_settings" in form:
                             sleep_minutes = 0
-                            if _first(form,"deep_sleep_enabled","")=="1":
+                            if _first(form,"deep_sleep_settings","")=="duration" or _first(form,"deep_sleep_enabled","")=="1":
                                 sleep_minutes = int(_first(form,"deep_sleep_minutes",""))
-                                if not 1 <= sleep_minutes <= 1440: raise ValueError("Ungültige Tiefschlafzeit.")
+                                if not 0 <= sleep_minutes <= 1440: raise ValueError("Ungültige Tiefschlafzeit.")
                         badgeware.configure_visuals(path,key,int(_first(form,"display_brightness","")),
                                                    _first(form,"caselights_enabled","")=="1",
                                                    int(_first(form,"caselights_brightness","")),
@@ -474,6 +535,7 @@ class WebPostMixin:
                             categories=[x for x in CATEGORIES if _first(form,'media_'+x,'')=='1'] if active_music else None,
                             sorting={x:_first(form,'sort_'+x,'') for x in CATEGORIES if 'sort_'+x in form} if active_music else None,
                             podcast=_first(form,'podcast_mode','') if 'podcast_mode' in form else None,
+                            media_scope=_first(form,'media_scope','') if 'media_scope' in form else None,
                             insert=_first(form,'dock_insert_action',cfg.get('dock_insert_action','transfer')) if 'dock_mappings' in form else None,
                             remove=_first(form,'dock_remove_action',cfg.get('dock_remove_action','continue')) if 'dock_mappings' in form else None,
                             docks=docks if 'dock_mappings' in form else None,

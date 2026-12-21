@@ -106,8 +106,22 @@ def _start_now(path,room,sid,record,row,d=None,guard=lambda:None):
         meta=('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
               '<item id="'+escape(sid,quote=True)+'" parentID="0" restricted="1"><dc:title>'+escape(row['name'])+'</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:'+mime+':*">'+escape(row['url'])+'</res></item></DIDL-Lite>')
         av(d,'SetAVTransportURI',(('CurrentURI',row['url']),('CurrentURIMetaData',meta)))
+        from curnt.services.raumfeld_live import wait_for
+        def ready():
+            guard()
+            if av(d,'GetMediaInfo').get('CurrentURI')!=row['url']:return None
+            info=av(d,'GetTransportInfo')
+            if info.get('CurrentTransportStatus','OK')!='OK':raise RuntimeError('DLNA transport error')
+            status=info.get('CurrentTransportState')
+            return status if status in ('PLAYING','STOPPED','PAUSED_PLAYBACK') else None
+        status=wait_for(ready,timeout=5,interval=.3,stage='DLNA URI readiness')
         guard()
-        av(d,'Play',(('Speed','1'),))
+        if status!='PLAYING':
+            # Recheck once immediately before writing, never repeat an
+            # uncertain command or restart an already playing renderer.
+            latest=ready()
+            if latest not in ('PLAYING','STOPPED','PAUSED_PLAYBACK'):raise ValueError('DLNA source changed')
+            if latest!='PLAYING':av(d,'Play',(('Speed','1'),))
         data=sessions(path);data[room]={'id':sid,'url':row['url'],'name':row['name'],'udn':record['udn'],'end':row.get('end'),'league':row.get('league',''),'generation':secrets.token_hex(8)}
         atomic_write_json(sessions_path(path),data,mode=0o600)
         with _LOCK:_CACHE.pop((str(path),room),None);_ERRORS.pop((str(path),room),None)

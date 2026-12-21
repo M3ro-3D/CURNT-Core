@@ -51,3 +51,7 @@
 .rc-action svg{width:15px;height:15px}
 @media(min-width:721px) and (max-width:925px){.rc-grid{grid-template-columns:1fr}}
 @media(max-width:480px){.rc-metrics{margin-bottom:16px;padding:12px 0}.rc-metric{padding-inline:10px;gap:6px}.rc-grid{grid-template-columns:1fr}.rc-metric .rc-value strong{font-size:23px}.rc-metric .rc-symbol{width:24px;flex-basis:24px}.rc-metric .rc-symbol svg{width:22px;height:22px}.rc-metric .rc-caption{font-size:11px}}
+.rc-health{margin:0 0 10px;padding:10px 12px;border:1px solid currentColor;border-radius:8px;font-size:.86rem;line-height:1.4;color:#98702d}
+.rc-health.fault{color:#a84444}
+body.dark .rc-health{color:#e2af61}
+body.dark .rc-health.fault{color:#f18a86}

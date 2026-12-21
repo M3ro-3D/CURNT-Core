@@ -88,6 +88,10 @@ class WebGetMixin:
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
             from curnt.services.room_reminders import handle
             return handle(self,CONFIG_PATH.parent/'tufty_music.json','GET')
+        if print_path == '/api/tufty/av/state':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_json({'error':'master_only'},403)
+            from curnt.services.av import handle
+            return handle(self,CONFIG_PATH.parent/'tufty_music.json','GET',read_private())
         if print_path == '/api/tufty/agenda/state':
             return self.send_json({'error':'not_found'},404)
         if print_path == '/agenda':
@@ -119,7 +123,7 @@ class WebGetMixin:
         from curnt.edition import is_core
         if is_core():
             path = urllib.parse.urlparse(self.path).path
-            allowed = {'/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/device-updates', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
+            allowed = {'/av/setup', '/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/device-updates', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
             if path not in allowed and not path.startswith(('/assets/fonts/','/api/tufty/timer/chime/')):
                 self.send_error(404)
                 return
@@ -235,6 +239,10 @@ class WebGetMixin:
         if not session:
             self.send_html(render_login(), 401)
             return
+        if print_path == '/av/setup':
+            if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_error(403)
+            query=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            return self.redirect("/?"+urllib.parse.urlencode({"page":"av","room":(query.get("room") or [""])[0]}))
         if print_path == '/api/silk-discovery':
             if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
                 self.send_json({'error':'master_only'},403);return
@@ -260,17 +268,14 @@ class WebGetMixin:
             if store_for(CONFIG_PATH).local_role() not in {'active', 'standalone'}:
                 self.send_json({'error':'master_only'},403);return
             from curnt.services import tufty_audio_outputs as outputs
-            from curnt.services.tufty_timer_audio import discover, save_speakers
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             source = (query.get('source') or ['raumfeld'])[0]
             if source not in ('raumfeld','ha','cached'):
                 self.send_json({'error':'Unbekannte Audioquelle'},400);return
             try:
                 if source == 'raumfeld':
-                    speakers = discover()
-                    if speakers:
-                        save_speakers(CONFIG_PATH.parent, speakers)
-                    # SSDP network failures do not erase previously saved targets.
+                    from curnt.services.silk_discovery import refresh_raumfeld
+                    refresh_raumfeld(CONFIG_PATH.parent)
                 elif source == 'ha':
                     outputs.refresh_ha(CONFIG_PATH.parent)
                 from curnt.services import dlna_audio

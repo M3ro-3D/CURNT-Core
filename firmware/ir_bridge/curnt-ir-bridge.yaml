@@ -1,0 +1,147 @@
+# ESPHome configuration: classic ESP32 DevKit + M5Stack Unit IR U002
+substitutions:
+  device_name: curnt-ir-bridge
+  friendly_name: CURNT IR Bridge
+  ir_pin: GPIO23
+  ir_rx_pin: GPIO27
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+# Learning is explicitly armed by an authenticated CURNT request. RAM only.
+globals:
+  - id: ir_learning_nonce
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: ir_learning_started
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: ir_capture_nonce
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+  - id: ir_capture_raw
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+
+api:
+  encryption:
+    key: !secret ir_api_key
+  actions:
+    - action: send_pronto
+      variables:
+        data: string
+      then:
+        # A real send disarms any abandoned learning window before transmission.
+        - lambda: 'id(ir_learning_nonce).clear();'
+        - if:
+            condition:
+              lambda: 'return data.size() >= 29 && data.size() <= 10240 && data.rfind("0000 ", 0) == 0;'
+            then:
+              - remote_transmitter.transmit_pronto:
+                  data: !lambda 'return data;'
+
+    - action: learn_pronto
+      variables:
+        nonce: string
+      then:
+        - lambda: |-
+            if (nonce.size() != 38 || nonce.rfind("curnt_", 0) != 0) return;
+            for (size_t i = 6; i < nonce.size(); i++) {
+              const char c = nonce[i];
+              if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return;
+            }
+            id(ir_learning_nonce) = nonce;
+            id(ir_learning_started) = millis();
+    - action: cancel_learning
+      variables:
+        nonce: string
+      then:
+        - lambda: |-
+            if (id(ir_learning_nonce) == nonce) id(ir_learning_nonce).clear();
+
+# Release the nonce even if no IR signal arrives.
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(ir_learning_nonce).empty() &&
+              (uint32_t)(millis() - id(ir_learning_started)) >= 30000U) {
+            id(ir_learning_nonce).clear();
+          }
+
+ota:
+  - platform: esphome
+    password: !secret ir_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+remote_transmitter:
+  pin: ${ir_pin}
+  carrier_duty_percent: 50%
+
+# U002 receiver output has a 5 V pull-up. GPIO27 MUST be connected through
+# a 5 V -> 3.3 V level shifter. With no receiver connected the pin stays high.
+remote_receiver:
+  pin:
+    number: ${ir_rx_pin}
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  filter: 50us
+  idle: 20ms
+  buffer_size: 10kb
+  on_raw:
+    then:
+      - lambda: |-
+          id(ir_capture_raw).clear();
+          if (id(ir_learning_nonce).empty()) return;
+          if ((uint32_t)(millis() - id(ir_learning_started)) >= 30000U) {
+            id(ir_learning_nonce).clear();
+            return;
+          }
+          // Ignore short glitches and repeat-only NEC frames.
+          if (x.size() < 8 || x.size() > 1022) return;
+          std::string raw = "raw:";
+          bool first = true;
+          for (auto v : x) {
+            if (v == 0 || v < -100000 || v > 100000) return;
+            if (!first) raw += ',';
+            first = false;
+            raw += std::to_string(v);
+          }
+          if (raw.size() > 10000) return;
+          id(ir_capture_nonce) = id(ir_learning_nonce);
+          id(ir_learning_nonce).clear();
+          id(ir_capture_raw) = raw;
+      - if:
+          condition:
+            lambda: 'return !id(ir_capture_raw).empty();'
+          then:
+            - homeassistant.event:
+                event: esphome.curnt_ir_learned
+                data:
+                  bridge: ${device_name}
+                data_template:
+                  nonce: "{{ capture_nonce }}"
+                  timings: "{{ capture_timings }}"
+                variables:
+                  capture_nonce: !lambda 'return id(ir_capture_nonce);'
+                  capture_timings: !lambda 'return id(ir_capture_raw);'
+            - lambda: |-
+                id(ir_capture_raw).clear();
+                id(ir_capture_nonce).clear();

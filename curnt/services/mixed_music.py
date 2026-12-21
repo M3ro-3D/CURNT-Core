@@ -149,13 +149,30 @@ def active_native(cfg,private,api):
 
 
 def stop_ma_if_playing(cfg,api,*,allow_unavailable=False):
-    try:service=client(api);other=ma.state(service,target(cfg))
-    except (OSError,RuntimeError):
-        if not allow_unavailable:raise
-        LOG.warning('MA state unavailable during radio handoff');return
-    if other.get('ha_state') in ('playing','buffering'):
-        ma.control(service,target(cfg),'pause')
-    # Unavailable MA queue may mean external Spotify playback, not an active MA session.
+    from curnt.services.raumfeld_live import wait_for
+    requested=target(cfg)
+    service=client(api)
+    player=ma.player_for_target(service,requested,True)
+    if not player:raise ValueError('Music Assistant target unavailable')
+    problem=ma.independent_problem(player)
+    if problem:
+        if 'using another source' in problem:
+            # Fresh player topology confirms that MA is not the queue owner.
+            return
+        raise ValueError(problem)
+    p,q=ma.player_queue(service,requested,True)
+    if q.get('state') in ('playing','buffering'):
+        pid=p['player_id']
+        if q.get('active') is not True or p.get('active_source')!=pid:raise ValueError('Music Assistant queue ownership not confirmed')
+        item=(q.get('current_item') or {}).get('queue_item_id')
+        ma.control(service,requested,'pause')
+        def paused():
+            latest,queue=ma.player_queue(service,requested,True)
+            if latest['player_id']!=pid or latest.get('active_source') not in ('',None,pid):raise ValueError('Music Assistant source changed')
+            if item and (queue.get('current_item') or {}).get('queue_item_id') not in (item,None):raise ValueError('Music Assistant queue changed')
+            return queue.get('state') in ('paused','idle')
+        wait_for(paused,timeout=6,interval=.5,stage='Music Assistant pause')
+    elif q.get('state') not in ('paused','idle'):raise ValueError('Music Assistant playback state unavailable')
 
 
 def guard_scope(cfg,payload,api):
@@ -195,16 +212,26 @@ def command(cfg,private,payload,api):
                 else:row=next((x for x in ma.items(client(api),category,with_identity=True) if x['id']==value),None) if category in api.exposed_categories(cfg) else None
                 if not row or row.get('_provider')!='music_assistant':raise ValueError('Unadvertised Music Assistant item')
                 if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Group change in progress')
-                service=client(api);player,_=ma.player_queue(service,target(cfg),True)
+                service=client(api);player=ma.player_for_target(service,target(cfg),True)
+                if not player:raise ValueError('Music Assistant target unavailable')
                 native=active_native(cfg,private,api)
+                problem=ma.independent_problem(player)
+                if problem and not ('using another source' in problem and native and native.get('playing')):raise ValueError(problem)
                 if native and native.get('playing'):
                     if native.get('audio_source')=='radio':raise ValueError('Pause radio before switching playback')
                     if multiroom.members(native.get('actual_source',native.get('source'))):raise ValueError('Leave playback group before switching source')
                     music=api.bridge(cfg,private);live=music.state()
                     if not live.get('device_id') or live.get('device_id')!=native.get('device_id') or live.get('source')!=api.selected_room(cfg) or not live.get('playing'):raise ValueError('Native playback target changed')
                     music.command('pause',device_id=live['device_id'])
+                    def paused():
+                        latest=raumfeld_live.playback_sample(music)
+                        if latest.get('device_id')!=live['device_id'] or latest.get('source')!=live.get('source') or latest.get('track_id')!=live.get('track_id'):raise ValueError('Native playback changed')
+                        return not latest.get('playing') and latest.get('ha_state') in ('paused','idle')
+                    raumfeld_live.wait_for(paused,timeout=6,interval=.5,stage='Spotify pause before MA')
                 profiles.verify(cfg)
-                ma.submit_play(service,player,row['id'])
+                confirmed,_=ma.player_queue(service,target(cfg),True)
+                if confirmed['player_id']!=player['player_id']:raise ValueError('Music Assistant target changed')
+                ma.submit_play(service,confirmed,row['id'])
                 return {'accepted':True,'confirmed':False,'target':api.selected_room(cfg)}
             # Validate an advertised native item before interrupting MA.
             if category in KINDS:
@@ -237,7 +264,7 @@ def command(cfg,private,payload,api):
             if not spotify_bookmarks.find(api.bridge(cfg,private),payload.get('value')):raise ValueError('Bookmark not found')
             if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Group change in progress')
             stop_ma_if_playing(cfg,api)
-        elif (action in controls or action in ('takeover','join','leave','resume_episode')) and payload.get('audio_source')!='radio':
+        elif (action in controls or action in ('takeover','join','leave','resume_episode','group_join','group_leave','group_volume','group_level')) and payload.get('audio_source')!='radio':
             try:other=ma.state(client(api),target(cfg))
             except (OSError,ValueError,RuntimeError):other={}
             if other.get('ha_state') in ('playing','buffering'):raise ValueError('Audio source changed; refresh playback')

@@ -413,3 +413,54 @@ input.action-pending,select.action-pending{outline:2px solid var(--accent);outli
  #shell[data-page="Music"] .series-card .series-play.action-pending::after{inset:4px;width:auto;height:auto;background:none;box-shadow:none;border:2px solid transparent;border-top-color:currentColor;border-right-color:currentColor}
 }
 @media(prefers-reduced-motion:reduce){button.action-pending::after{animation:none}}
+
+/* CURNT.AV · responsive activity cards; same SILK palette and controls */
+#shell.av-only{grid-template-columns:minmax(0,1fr)}
+#shell.av-only .player{display:none!important}
+.av-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;margin-top:22px;align-items:start}
+.av-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;display:grid;gap:16px;min-width:0}
+.av-head{display:flex;align-items:center;gap:13px}.av-head h2{margin:0;overflow-wrap:anywhere}
+.av-symbol{display:grid;place-items:center;flex:none;width:48px;height:48px;background:var(--soft);border-radius:11px;color:var(--accent);font-size:25px;font-weight:600}
+.av-note{font-size:12px;margin-top:4px}.av-card button{min-height:42px}.av-card .primary{flex:1}
+.av-controls{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px}
+.av-controls p{font-size:13px}.av-source{display:flex;gap:8px;align-items:center}.av-source select{flex:1;min-width:0;max-width:none;padding:9px;border:1px solid var(--line);border-radius:8px}
+body.dark[data-page="AV"]{--accent:#bc9ae9}
+@media(max-width:720px){.av-grid{grid-template-columns:1fr;gap:10px;margin-top:16px}.av-card{padding:15px}.nav button{min-width:0}}
+
+/* CURNT.AV is a compact app, not an edge-to-edge single activity button. */
+body[data-page="AV"] .brand{gap:0}
+body[data-page="AV"] .brand>i{margin-right:8px}
+body[data-page="AV"] .brand #sectionName{padding-left:0;border-left:0;width:auto;flex:0 0 auto;font-size:inherit;letter-spacing:inherit}
+body[data-page="AV"] .brand strong,body[data-page="AV"] .brand #sectionName{font-size:clamp(18px,2vw,25px);font-weight:650;letter-spacing:-.65px}
+.av-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));max-width:1180px}
+.av-card .row-actions{justify-content:flex-start;gap:8px}.av-card .primary{flex:0 1 auto;padding-inline:24px}
+.av-note{color:var(--muted);line-height:1.4}.av-head progress{width:100%;height:5px;accent-color:var(--accent)}
+@media(max-width:720px){.av-grid{grid-template-columns:1fr}.av-card .primary{flex:1}}
+
+/* SILK: Search is one control; content and navigation have different roles. */
+#shell[data-page="Music"] .search-form{padding:9px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:6px}
+#shell[data-page="Music"] .search-form .search{border:0;background:transparent;padding:0;box-shadow:none}
+#shell[data-page="Music"] .search-form .search-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0}
+#shell[data-page="Music"] .search-form .filter-label{max-width:100%;flex:1;display:flex;align-items:center;gap:8px;min-width:0;padding:0 10px;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
+#shell[data-page="Music"] .search-form .filter-label select{flex:1;width:auto;min-width:0;border:0;background:transparent;color:var(--fg);font-weight:600}
+.nav-action{background:transparent!important;color:var(--accent)!important;border:1px solid var(--line)!important;width:max-content;max-width:100%}
+.speaker-toggle{display:grid;place-items:center;min-height:38px;min-width:38px;border:0;border-radius:8px;background:transparent;color:var(--accent);padding:4px}
+.speaker-toggle:disabled{opacity:.65;color:var(--muted)}
+.speaker-toggle i{display:grid;place-items:center}
+.speakers-panel{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0}
+.speakers-panel[hidden]{display:none!important}
+.speakers-panel h3{margin:0 0 8px;font-size:16px}
+.group-speaker{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.group-speaker small{display:block;margin-top:3px}
+.group-action{white-space:nowrap;color:var(--accent)!important;background:transparent!important;border:1px solid var(--line)!important}
+.group-volume{display:flex;align-items:center;gap:8px;padding:6px 0}
+.group-volume span{min-width:45px;max-width:40%;overflow-wrap:anywhere}
+.group-volume input{flex:1;min-width:35px;accent-color:var(--accent)}
+.group-volume small{white-space:nowrap}
+
+/* Bookmark actions: consistent tap targets, destructive action separate. */
+.bookmark-card-actions .secondary-action{min-width:0;min-height:44px;font-size:13px;font-weight:600;white-space:normal;text-align:center;line-height:1.25}
+.bookmark-card-actions .primary{grid-column:1/-1;min-height:44px}
+.bookmark-card-actions .bookmark-remove{grid-column:1/-1;justify-self:end;min-height:40px;padding:8px 10px;border:0;background:transparent;font-size:13px;font-weight:600}
+.bookmark-card-actions [aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--panel)}
+.rc-state.expected-offline{color:var(--muted)}

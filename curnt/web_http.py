@@ -121,7 +121,7 @@ class WebHTTPMixin:
         elif return_page == "module_builder":
             path = "/modules"
         else:
-            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music", "integrations", "rooms", "speakers"}
+            allowed = {"start", "display", "hardware", "buttons", "multi", "system", "device", "modules", "apps", "applications", "applications_print", "applications_room", "applications_timer", "music", "integrations", "rooms", "speakers", "printers", "ir-bridges"}
             if return_page not in allowed:
                 return_page = "start"
             path = "/?" + urllib.parse.urlencode({"page": return_page})
@@ -146,7 +146,7 @@ class WebHTTPMixin:
             if sid and len(sid)<=128 and all(c.isascii() and (c.isalnum() or c in "_-") for c in sid):
                 path += "#speaker-"+sid
             elif getattr(self,"_curnt_speaker_add",False):path += "#speaker-add"
-            elif getattr(self,"path","")=="/system/raumfeld-multiroom":path += "#speaker-groups"
+            elif getattr(self,"path","")=="/system/raumfeld-multiroom":path += "#silk-speaker-list"
             else:path += "#logical-speakers"
         if return_page == "rooms":
             action = getattr(self, "path", "")

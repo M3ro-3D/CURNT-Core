@@ -38,7 +38,7 @@ def render(path,private,csrf,language):
             if valid:options[eid]=str(attrs.get('friendly_name') or eid)+' · '+eid
         if current and current not in options:options[current]=current
         out+='<label>'+t(de,en)+'<select name="weather_'+key+'">'+''.join('<option value="'+e(k)+'"'+(' selected' if k==current else '')+'>'+e(v)+'</option>' for k,v in options.items())+'</select></label>'
-    out+='<label><input type="checkbox" name="weather_fallback" value="1"'+(' checked' if fallback else '')+'> '+t('Bei Sensorausfall Wettertemperatur verwenden','Use weather temperature if sensor unavailable')+'</label><button type="submit">'+t('Speichern','Save')+'</button></form></section>'
+    out+='<details><summary>'+t('Erweiterte Wetteroptionen','Advanced weather options')+'</summary><label><input type="checkbox" name="weather_fallback" value="1"'+(' checked' if fallback else '')+'> '+t('Bei Sensorausfall Wettertemperatur verwenden','Use weather temperature if sensor unavailable')+'</label></details><button type="submit">'+t('Speichern','Save')+'</button></form></section>'
     if not is_core():
         out=out.replace('</form></section>', '<button type="submit" name="weather_inherit" value="1">'+t('Master-Wetterzuordnung übernehmen','Use master weather mapping')+'</button></form></section>')
     if groups:out+='<script>(()=>{const el=document.getElementById("header-weather-group");if(!el)return;el.addEventListener("change",()=>{const fields=JSON.parse(el.dataset.map)[el.value];if(!fields)return;for(const [k,v] of Object.entries(fields)){if(k==="outside_temperature")continue;const select=el.form.elements.namedItem("weather_"+k);if(select&&Array.from(select.options).some(o=>o.value===v))select.value=v;}});})();</script>'

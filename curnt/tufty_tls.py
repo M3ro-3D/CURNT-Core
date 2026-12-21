@@ -21,9 +21,9 @@ IDENTITY = 'curnt-master.local'
 # All clients use this fixed TLS name with that installation's own trusted CA.
 DEVICE_GET = frozenset('/api/tufty/'+p for p in (
     'music/sources','music/playlists','music/state','music/media','music/cover',
-    'room/rooms','room/state','room/entity','room/reminders','print/printers','print/state','print/image','print/files','timer/state','power/state','presto/settings','update/check','update/file'))
+    'av/state','room/rooms','room/state','room/entity','room/reminders','print/printers','print/state','print/image','print/files','timer/state','power/state','presto/settings','update/check','update/file'))
 DEVICE_POST = frozenset('/api/tufty/'+p for p in (
-    'music/command','room/command','room/dock','room/reminders','print/prepare','print/confirm','timer/command','nfc/scan'))
+    'av/command','music/command','room/command','room/dock','room/reminders','print/prepare','print/confirm','timer/command','nfc/scan'))
 BROWSER_GET = frozenset(('/api/tufty/nfc/last','/api/tufty/timer/speakers'))
 
 

@@ -22,9 +22,9 @@ FONTS = {f'/remote/fonts/Sora-{weight}.ttf': (f'Sora-{weight}.ttf','font/ttf')
          for weight in ('Regular','Medium','SemiBold','Bold','ExtraBold')}
 ASSETS.update(FONTS)
 GET = frozenset('/remote/api/'+p for p in (
-    'presto/settings','music/state','music/media','music/cover','room/state','room/rooms',
-    'timer/state','print/state','print/printers'))
-POST = frozenset('/remote/api/'+p for p in ('music/command','room/command','timer/command'))
+    'presto/settings','music/state','music/media','music/cover','room/state','room/rooms','room/entity',
+    'av/state','timer/state','print/state','print/printers'))
+POST = frozenset('/remote/api/'+p for p in ('av/command','music/command','room/command','timer/command'))
 AUTH = frozenset(('/remote/login','/remote/logout','/remote/session'))
 NETWORKS = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8','169.254.0.0/16','::1/128','fc00::/7','fe80::/10'))
 

@@ -41,13 +41,21 @@ def eligible(light, only_on):
             and (light.get('timed_effects') or {}).get('status','no_effect')=='no_effect')
 
 
-def configure(private,room,*,enabled,entity,source,lights,brightness,speed,only_on,restore):
+def configure(private,room,*,enabled,entity,source,lights,brightness,speed,only_on,restore,curnt_room=None):
+    from curnt.services import room_ambient
     with edit(private) as doc:
         if not doc['connection']: raise ValueError('Pair Hue Bridge first.')
+        previous=doc['rooms'].get(room,{})
+        link=previous.get('curnt_room','') if curnt_room is None else curnt_room
+        if link and any(key!=room and cfg.get('curnt_room')==link for key,cfg in doc['rooms'].items()):
+            raise ValueError('A CURNT room can have only one ambient configuration.')
         # Allow disabling a room removed from the bridge inventory.
         if not enabled:
             if room in doc['rooms']:
                 doc['rooms'][room]['enabled']=False
+                if curnt_room is not None:
+                    if link: doc['rooms'][room]['curnt_room']=link
+                    else: doc['rooms'][room].pop('curnt_room',None)
             if room not in doc['inventory']: return
         available=doc['inventory'].get(room)
         if not available: raise ValueError('Unknown Hue room/zone. Refresh Hue inventory.')
@@ -62,13 +70,11 @@ def configure(private,room,*,enabled,entity,source,lights,brightness,speed,only_
         if any(rid not in available['lights'] for rid in lights) or (enabled and not lights):
             if not enabled: return
             raise ValueError('Select compatible lights in the Hue room/zone.')
-        if enabled:
-            for other,c in doc['rooms'].items():
-                if other!=room and c.get('enabled') and set(lights)&set(c.get('lights',[])):
-                    raise ValueError('A light can belong to only one enabled CURNT Ambient room.')
+        if enabled and (room_ambient.conflicts(doc,room,lights) or (not link and any(key!=room and cfg.get('enabled') and set(lights)&set(cfg.get('lights',[])) for key,cfg in doc['rooms'].items()))):
+            raise ValueError('A light can belong to only one enabled CURNT Ambient room.')
         doc['rooms'][room]={'enabled':enabled,'entity':entity,'source':source,'lights':lights,
                            'brightness':brightness,'speed':speed,'only_on':only_on,'restore':restore,
-                           'name':available['name']}
+                           'name':available['name'],**({'curnt_room':link} if link else {})}
 
 
 def playback_status(client,cfg,private_dir=None):
@@ -238,14 +244,14 @@ def controlled(light,rec,rid):
 class HueAmbient:
     def __init__(self,private,client,*,hue_factory=Hue,master_check=None,cover_loader=None):
         self.private=Path(private); self.client=client; self.ha=client
-        self.module_outputs=None; self.prepare_module_outputs=None; self.owners={}
+        self.module_outputs=None; self.prepare_module_outputs=None; self.room_outputs_allowed=lambda: True; self.owners={}
         self.hue_factory=hue_factory
         self.master_check=master_check or self._master
         self.cover_loader=cover_loader or (lambda entity:fetch_cover(client,entity))
         self.recovery_path=self.private/RECOVERY
         self.status_path=runtime_dir(self.private)/'hue_ambient_status.json'
         self.stop_event=threading.Event(); self.wake=threading.Event(); self.thread=None
-        self.records={}; self.live={}; self.blocked=set(); self.hue=None; self.bridge_id=None
+        self.records={}; self.live={}; self.blocked=set(); self.runtime_revisions={}; self.hue=None; self.bridge_id=None
         self.status={}; self._loaded=False; self.retry={}; self.connectivity={}; self.unreachable=set(); self._published_status=None
 
     def _master(self):
@@ -377,7 +383,15 @@ class HueAmbient:
         live['confirmed']=True; self._status(room,'active'); return True
 
     def _enabled(self,doc):
-        if self.module_outputs is not None: return self.module_outputs(doc)
+        if self.module_outputs is not None:
+            if not self.room_outputs_allowed(): return {}
+            outputs=self.module_outputs(doc)
+            owned={light for cfg in outputs.values() for light in cfg.get('lights',[])}
+            for group,cfg in doc['rooms'].items():
+                if cfg.get('curnt_room') and cfg.get('enabled') and group not in outputs and not owned.intersection(cfg.get('lights',[])):
+                    outputs[group]=cfg
+                    owned.update(cfg.get('lights',[]))
+            return outputs
         return {r:c for r,c in doc['rooms'].items() if c.get('enabled') is True}
 
     def _palette(self,entity,count):
@@ -414,6 +428,11 @@ class HueAmbient:
             self.prepare_module_outputs(doc)
             doc=load(self.private)
         enabled=self._enabled(doc)
+        revisions={r:c.get('runtime_revision') for r,c in enabled.items()}
+        for r,revision in revisions.items():
+            if revision and revision!=self.runtime_revisions.get(r):
+                self.blocked.discard(r)
+        self.runtime_revisions=revisions
         self.owners={r:c.get('module','') for r,c in enabled.items()}
         observed={r:playback_status(self.client,c,self.private) for r,c in enabled.items()}
         playing={r:pair[0] for r,pair in observed.items()}
@@ -427,9 +446,9 @@ class HueAmbient:
         for room in list(self.records):
             if room not in self.live or playing.get(room) is None:
                 self._cleanup(room)
-            elif (set(enabled[room]['lights'])!=set(self.live[room]['config']['lights']) or enabled[room]['only_on']!=self.live[room]['config']['only_on']) or (self.module_outputs is None and any(enabled[room][k]!=self.live[room]['config'][k] for k in ('entity','source'))):
+            elif (set(enabled[room]['lights'])!=set(self.live[room]['config']['lights']) or enabled[room]['only_on']!=self.live[room]['config']['only_on']) or ((self.module_outputs is None or enabled[room].get('curnt_room')) and any(enabled[room][k]!=self.live[room]['config'][k] for k in ('entity','source'))):
                 self._cleanup(room)
-                if self.module_outputs is None: self.blocked.add(room)
+                if self.module_outputs is None or enabled[room].get('curnt_room'): self.blocked.add(room)
         if not any(playing.values()) and not self.records:
             self.status={r:observed[r][1] for r in enabled}; self._report(); return
         lights={l['id']:l for l in self.hue.get('light')}

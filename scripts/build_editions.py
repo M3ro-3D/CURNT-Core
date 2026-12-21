@@ -9,7 +9,7 @@ SKIP={'private','cache','preview','logs','venv','.venv','.git','.pytest_cache','
 CORE_SKIP={'audit','docs','examples','flow_browser_fixture.html','firmware','curnt/drivers','curnt/app.py','curnt/app_runtime.py','curnt/app_rendering.py','curnt/app_events.py','curnt/satellite_runtime.py','curnt/boot_splash.py','systemd/curnt-splash.service','systemd/curnt-lighting.service','systemd/curnt-bluetooth-prepare.service','systemd/curnt-multi-node.service','systemd/curnt-satellite-update.service','systemd/curnt-satellite-update.path','tests'}
 # The Core release delivers user help from curnt/web_help.py, not historical
 # root-level RC journals, screenshots or the old browser fixture.
-CORE_ROOT_DOCS={'CURNT_0.8.1_GUIDE.md','INTEGRATIONS.md','INTEGRATIONS.en.md','INTEGRATION_MAINTENANCE.md','RC35_ALEXA_EXPERIMENTAL.md','CORE_EDITION.md','README.md','DEBIAN_X86_64.md',
+CORE_ROOT_DOCS={'CURNT_0.8.1_GUIDE.md','CURNT_0.8.2_GUIDE.md','INTEGRATIONS.md','INTEGRATIONS.en.md','INTEGRATION_MAINTENANCE.md','RC35_ALEXA_EXPERIMENTAL.md','CORE_EDITION.md','README.md','DEBIAN_X86_64.md',
                 'KNOWN_ISSUES.md','THIRD_PARTY_NOTICES.md','LICENSE_AUDIT.md',
                 'STORY.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
 # Public Core documentation contains stable-to-stable notes only. Keep the
@@ -20,6 +20,7 @@ def public_stable_notes(rel):
     return bool(match and tuple(map(int,match.groups())) >= (0,7,1))
 
 def filtered(rel):
+    if rel.startswith('firmware/ir_bridge/'):return False
     if rel.startswith(('docs/core/', 'docs/screenshots/')):
         return False
     if rel.startswith('core_public_docs/'):

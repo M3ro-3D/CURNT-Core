@@ -1,7 +1,7 @@
-# CURNT Presto 0.8.1rc8 — native UI and authenticated app control.
+# CURNT Presto — native UI and authenticated app control.
 import time, math, gc, asyncio, os
 import curnt_ota
-VERSION="0.8.1"
+VERSION="0.8.2"
 from presto import Presto
 from pngdec import PNG
 from curnt_presto_api import read, get, settings as fetch_settings, safe_id, artwork as fetch_artwork
@@ -22,9 +22,9 @@ ASSETS='/curnt_presto_assets/'
 BG=d.create_pen(18,18,18); FG=d.create_pen(245,245,245)
 MUTED=d.create_pen(153,157,164); TRACK=d.create_pen(38,40,43)
 PANEL=d.create_pen(32,34,37)
-RGB=((30,215,96),(52,152,219),(247,119,33),(209,63,79),(100,125,150))
+RGB=((30,215,96),(52,152,219),(247,119,33),(209,63,79),(174,130,232))
 COLORS=[d.create_pen(*c) for c in RGB]
-NAMES=('MUSIC','ROOM','PRINT','TIMER','AGENDA')
+NAMES=('MUSIC','ROOM','PRINT','TIMER','AV')
 png=PNG(d)
 # Static logo only during connection setup.
 try:
@@ -135,7 +135,7 @@ try:
     print('CURNT WiFi power saving off')
 except (AttributeError,ValueError,OSError) as exc:print('CURNT WiFi PM unsupported:',exc)
 page=-1; prior_page=-1; view=0; room_index=0; printer_index=0; room_offset=0; room_selected=None; room_detail=False
-state=[None]*5; received=[0]*5; last_fetch=[None]*5; agenda_offset=0
+state=[None]*5; received=[0]*5; last_fetch=[None]*5; agenda_offset=0; av_selected=None; av_source_offset=0
 room_picker=False; room_switching=False; room_pick_offset=0
 room_override=None; timer_room=""
 config={}; status=''; net_status=''; EN=False; config_ok=False
@@ -156,9 +156,11 @@ MEDIA_TOP=78; MEDIA_BOTTOM=410; MEDIA_ROW=52; MEDIA_TTL=300000
 held_track=None; held_since=None
 cover_key=None; cover_path='/curnt_presto_cover.tmp'; print_key=None; print_path='/curnt_presto_print.tmp'; image_mode='model'; art_pending=False; print_art_pending=False
 last_local_tick=-1; led_started=None; led_phase=0; led_app=-1; ambient=Ambient(); last_led=last_touch; led_sent=[None]*7
-REFRESH_MS=(3000,5000,15000,5000,30000)
+REFRESH_MS=(3000,5000,15000,5000,5000)
 BACKGROUND_MS=(18000,20000,25000,10000,30000)
 # Local command intent survives lagging HA polls, keyed to room and entity.
+ADJUST_IDLE_MS=500
+room_adjust=None
 intent=None; volume_intent=None; volume_pending=None; volume_ack=None; volume_notice=None; command_busy=False; ui_busy=False; dirty=False; boot_message=''; offline_choice=False
 last_retry=last_connect; network_ready=False; boot_phase='wifi'; boot_animation_requested=False
 player_intent=None; player_ack=None; player_notice=None; action_notice=None
@@ -219,6 +221,10 @@ def icon(i,x,y,pen):
         joined_path(((x-20,y-15),(x+20,y-15)),pen,4)
         box(x-6,y-15,12,10,pen);polygon(((x-6,y-5),(x+6,y-5),(x,y+3)),pen)
         joined_path(((x-19,y+15),(x+19,y+15)),pen,4)
+    elif i==4:
+        q=Polygon();q.rectangle(x-29,y-24,58,39,(4,4,4,4),4);d.set_pen(pen);vector.draw(q)
+        polygon(((x-8,y-15),(x-8,y+5),(x+10,y-5)),pen)
+        joined_path(((x,y+15),(x,y+23)),pen,4);joined_path(((x-17,y+23),(x+17,y+23)),pen,4)
     else:
         q=Polygon();q.circle(x,y+3,26,4);d.set_pen(pen);vector.draw(q)
         joined_path(((x,y-23),(x,y-32)),pen,4);joined_path(((x-7,y-32),(x+7,y-32)),pen,4)
@@ -373,15 +379,16 @@ def context_title():
         if (state[3] or {}).get('status')=='running':return tr('Restzeit','Remaining')
         if (state[3] or {}).get('status') in ('alarm','firing'):return tr('Alarm','Alarm')
         return selected_room_name(3) or tr('Gongziel fehlt','Chime output missing') if room_choices(3) else tr('Einstellen','Set time')
-    if page==4:return tr('Termine','Upcoming')
+    if page==4:return room or tr('Raum wählen','Choose room')
     return room
 
 
 def room_header_available():
     if current_notice() or room_picker or confirmation:return False
+    if page==4:return bool(room_choices(4)) and (not config.get('room_id') or len(room_choices(4))>1)
     if page==1:return not room_detail and len(room_choices(1))>1
     if page==3:return view==0 and state[3] is not None and (state[3] or {}).get('status') not in ('running','alarm','firing') and (len(room_choices(3))>1 or bool(timer_room))
-    return bool(config.get('room_name')) and context_title()==config.get('room_name') and len(config.get('rooms',[]))>1 if page==0 else False
+    return bool(config.get('room_name')) and context_title()==config.get('room_name') and len(config.get('rooms',[]))>1 if page in (0,4) else False
 
 
 def home_width():
@@ -423,7 +430,7 @@ def current_notice():
     if page==0 and player_notice is not None and age(player_notice[1])<6000:return (player_notice[0],'','warning')
     if page==0 and (state[0] or {}).get('raumfeld_job')=='failed':return (tr('Gruppenwechsel fehlgeschlagen','Group change failed'),'','warning')
     if status:return (status,'','warning')
-    if action_notice is not None and action_notice[0]==page and age(action_notice[3])<(35000 if action_notice[2]=='progress' else 2400):
+    if action_notice is not None and action_notice[0]==page and age(action_notice[3])<(35000 if action_notice[2]=='progress' else 5000 if action_notice[2]=='warning' else 2400):
         return (action_notice[1],'',action_notice[2])
     return None
 
@@ -472,27 +479,45 @@ def menu_shape(i,dx,dy,radius,inner):
     if radius==202 and inner==74:menu_shapes[key]=(q,edge)
     return q,edge
 
+def menu_slots():
+    slots=[0,1,2,3]
+    if app_enabled(4):
+        for i in (3,2,1,0):
+            if not app_enabled(i):
+                slots[i]=4;break
+    return slots
+
+def av_in_center():
+    return app_enabled(4) and 4 not in menu_slots()
+
 def quadrant(x,y):
     if (x-240)**2+(y-240)**2<74**2 or (x-240)**2+(y-240)**2>210**2: return -1
-    return (0 if x<240 else 1) if y<240 else (3 if x<240 else 2)
+    return menu_slots()[(0 if x<240 else 1) if y<240 else (3 if x<240 else 2)]
 
 def draw_menu_quadrant(i,fraction=1):
     x,y=MENU_CENTERS[i];radius=max(75,round(74+128*fraction));inner=74
     angle=MENU_ANGLES[i];lift=0
     a=math.radians(90-angle);dx=round(lift*math.cos(a));dy=round(lift*math.sin(a))
     q,edge=menu_shape(i,dx,dy,radius,inner)
-    d.set_pen(MENU_FOCUS[i] if app_enabled(i) and highlighted==i else MENU_FILL[i] if app_enabled(i) else PANEL);vector.draw(q)
+    app=menu_slots()[i]
+    d.set_pen(MENU_FOCUS[app] if app_enabled(app) and highlighted==app else MENU_FILL[app] if app_enabled(app) else PANEL);vector.draw(q)
     if radius>10:
-        d.set_pen(COLORS[i] if app_enabled(i) else TRACK);vector.draw(edge)
+        d.set_pen(COLORS[app] if app_enabled(app) else TRACK);vector.draw(edge)
     if fraction>=.78:
         ix=round(240+(x-240)*.97)+dx;iy=round(240+(y-240)*.97)+dy
-        icon(i,ix,iy,COLORS[i] if app_enabled(i) else MUTED)
+        icon(app,ix,iy,COLORS[app] if app_enabled(app) else MUTED)
 
 def menu(fraction=1):
     clear()
     for i in range(4):draw_menu_quadrant(i,fraction)
-    if app_enabled(4):
-        circle(240,240,64,PANEL);text('AGENDA',240,240,19,FG,'center',120,True)
+    if av_in_center():
+        circle(240,240,64,PANEL)
+        q=Polygon();q.circle(240,240,61,3);d.set_pen(COLORS[4]);vector.draw(q)
+        q=Polygon();q.rectangle(215,205,50,33,(4,4,4,4),3);d.set_pen(COLORS[4]);vector.draw(q)
+        polygon(((234,212),(234,231),(250,221)),COLORS[4])
+        joined_path(((240,238),(240,243)),COLORS[4],3)
+        joined_path(((226,243),(254,243)),COLORS[4],3)
+        text('AV',240,263,23,COLORS[4],'center',110,True)
     else:logo('hub',203,203)
     notice=current_notice()
     if notice:notice_panel(*notice,rect=(40,410,400,58))
@@ -597,7 +622,7 @@ def volume_value(s):
 def music_changed(a,b,ignore_volume=False):
     # Compare only visible/interactive state, not volatile clocks or API metadata.
     if a is None or b is None:return a!=b
-    keys=('audio_source','title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','actual_source','radio_can_takeover','radio_station_id','radio_job_action','series','series_supported','radio_query','radio_playlist','radio_discovery','bookmarks','can_bookmark','sleep_timer','can_sleep_timer')
+    keys=('audio_source','title','artist','album','source','sources','playing','track_id','cover_reference','duration','volume','can_volume','repeat','shuffle','can_repeat','can_shuffle','media_categories','podcast_mode','pending_dock_transfer','raumfeld_action','raumfeld_job','group_speakers','group_job','group_source','group_error','group_action','actual_source','radio_can_takeover','radio_station_id','radio_job_action','series','series_supported','radio_query','radio_playlist','radio_discovery','bookmarks','can_bookmark','sleep_timer','can_sleep_timer')
     return any(a.get(k)!=b.get(k) for k in keys if not (ignore_volume and k=='volume'))
 
 def update_artwork(previous, current):
@@ -735,12 +760,14 @@ def clear_player(message=None):
 
 def check_player(s):
     if player_intent is None:return
-    action,target,track,started=player_intent
+    action,target,track,started=player_intent[:4]
+    before=player_intent[4] if len(player_intent)>4 else None
+    pos=s.get('position')
     if target!=config.get('music_target') or s.get('source')!=target:
         clear_player(tr('Wiedergabeziel geändert','Playback target changed'));return
     if player_ack is not None:
-        if action in ('play','pause') and s.get('playing') is (action=='play'):clear_player()
-        elif action in ('next','previous') and s.get('track_id')!=track:clear_player()
+        if action in ('play','pause') and s.get('playing') is (action=='play') and s.get('ha_state') not in ('buffering','unavailable','unknown'):clear_player()
+        elif action in ('next','previous') and s.get('track_id') and (s.get('track_id')!=track or (action=='previous' and isinstance(before,(int,float)) and isinstance(pos,(int,float)) and before-pos>2)):clear_player()
         elif age(player_ack)>=20000:clear_player(tr('Befehl nicht bestätigt','Command not confirmed'))
 
 def control_icons(playing,radio=False):
@@ -941,10 +968,10 @@ def all_media_cats():
     return cats
 
 def media_name(cat):
-    if cat in COMFORT_CATS:return {'comfort':tr('Hörfunktionen','Listening'),'series':tr('Hörspiel-Serien','Audio series'),'radio_find':tr('Radiosong speichern','Save radio song'),'radio_playlists':tr('Playlist wählen','Choose playlist'),'sleep':tr('Sleep-Timer','Sleep timer'),'bookmarks':tr('Weiterhören','Resume listening')}.get(cat,tr('Auswählen','Choose'))
+    if cat in COMFORT_CATS:return {'speakers':tr('Lautsprecher','Speakers'),'comfort':tr('Hörfunktionen','Listening'),'series':tr('Hörspiel-Serien','Audio series'),'radio_find':tr('Radiosong speichern','Save radio song'),'radio_playlists':tr('Playlist wählen','Choose playlist'),'sleep':tr('Sleep-Timer','Sleep timer'),'bookmarks':tr('Weiterhören','Resume listening')}.get(cat,tr('Auswählen','Choose'))
     return {'playlists':tr('Playlists','Playlists'),'podcasts':'Podcasts','artists':tr('Künstler','Artists'),'albums':tr('Alben','Albums'),'tracks':tr('Lieblingssongs','Liked songs'),'episodes':tr('Folgen','Episodes'),'radio':tr('Radiosender','Radio stations'),'football':tr('Fußball live','Live football')}.get(cat,cat or '')
 
-COMFORT_CATS=('comfort','series','series_actions','series_detail','radio_find','radio_dest','radio_playlists','sleep','sleep_options','bookmarks')
+COMFORT_CATS=('speakers','comfort','series','series_actions','series_detail','radio_find','radio_dest','radio_playlists','sleep','sleep_options','bookmarks')
 comfort_scope=None;comfort_track=None;comfort_series=None;comfort_duration=None;comfort_sleep_track=None;comfort_fade=False;comfort_save=False;comfort_query='';comfort_direct=False;media_serial=0
 
 def comfort_supported(s=None):
@@ -968,21 +995,40 @@ def comfort_row(name,action,**kw):
     row.update(kw)
     return row
 
+def sleep_label(job):
+    if job.get('status')=='pausing':return tr('Pause wird bestätigt','Confirming pause')
+    if job.get('status')!='running':return 'Sleep-Timer'
+    if job.get('mode')=='end':return tr('Bis zum Folgenende','Until episode ends')
+    # NTP-synchronised UTC; MicroPython epoch differs between ports.
+    stamp=time.time()+(946684800 if time.gmtime(0)[0]==2000 else 0)
+    sec=max(0,int(job.get('deadline',0)-stamp))
+    return 'Sleep-Timer · %d:%02d'%(sec//60,sec%60)
+
 def comfort_local(cat):
     s=state[0] or {};p=s.get('radio_discovery') or {};job=s.get('sleep_timer') or {}
+    if cat=='speakers':
+        if s.get('group_job')=='pending':return [comfort_row(tr('Lautstärke wird geprüft …','Checking volume …') if s.get('group_action') in ('group_volume','group_level') else tr('Gruppenwechsel läuft …','Changing group …'),'group_wait')]
+        rows=[comfort_row(tr('Lautstärke nicht bestätigt','Volume not confirmed') if s.get('group_action') in ('group_volume','group_level') else tr('Gruppe nicht bestätigt','Group not confirmed'),'group_wait')] if s.get('group_job')=='failed' else []
+        for item in s.get('group_speakers') or []:
+            action=item.get('action')
+            name=item.get('name','')
+            prefix=('✓ ' if item.get('member') else '+ ')
+            label=prefix+name+((' · %s%%'%item['volume']) if 'volume' in item else '')
+            rows.append(comfort_row(label,'group_'+action if action else 'group_wait',id=item.get('target'),group_source=s.get('group_source')))
+        return rows
     if cat=='comfort':
         rows=[]
         if radio_save_available(s):rows.append(comfort_row(tr('Radiosong speichern','Save radio song'),'radio_find'))
         if s.get('series_supported'):rows.append(comfort_row(tr('Hörspiel-Serien','Audio series'),'series'))
         if s.get('can_bookmark'):rows.append(comfort_row(tr('Lesezeichen setzen','Save bookmark'),'bookmark_save'))
         if s.get('bookmarks'):rows.append(comfort_row(tr('Weiterhören','Resume listening'),'bookmarks'))
-        if job.get('status')=='running' or s.get('can_sleep_timer'):rows.append(comfort_row(tr('Sleep-Timer läuft','Sleep timer running') if job.get('status')=='running' else tr('Sleep-Timer','Sleep timer'),'sleep'))
+        if job.get('status') in ('running','pausing') or s.get('can_sleep_timer'):rows.append(comfort_row(sleep_label(job),'sleep'))
         return rows
     if cat=='series':return [dict(x,subtitle=(x.get('current_episode') or {}).get('name','')) for x in s.get('series',[]) if isinstance(x,dict)]
     if cat=='series_actions':
         rows=[]
         if comfort_series and comfort_series.get('current'):
-            rows=[comfort_row(tr('Weiterhören','Resume'),'series_play'),comfort_row(tr('Von vorne','Restart'),'series_restart')]
+            rows=[comfort_row(tr('Weiterhören','Resume'),'series_play'),comfort_row(tr('Aktuelle Folge neu starten','Restart current episode'),'series_restart')]
         return rows+[comfort_row(tr('Folge festlegen','Set episode'),'series_detail')]
     if cat=='radio_dest':
         rows=[];default=s.get('radio_playlist') or {}
@@ -992,8 +1038,9 @@ def comfort_local(cat):
         if p.get('favorite'):rows.append(comfort_row(tr('Lieblingssongs','Liked songs'),'radio_favorite'))
         return rows
     if cat=='sleep':
-        if job.get('status')=='running':return [comfort_row(tr('Timer beenden','Cancel timer'),'sleep_cancel',id=job.get('id'))]
-        rows=[comfort_row(str(n)+' min','sleep_choose',id=n) for n in (15,30,60)]
+        if job.get('status')=='running':return [comfort_row(sleep_label(job),'sleep_info'),comfort_row(tr('15 min ab jetzt','15 min from now') if job.get('mode')=='end' else '+15 min','sleep_extend',id=job.get('id')),comfort_row(tr('Timer beenden','Cancel timer'),'sleep_cancel',id=job.get('id'))]
+        if job.get('status')=='pausing':return [comfort_row(sleep_label(job),'sleep_info')]
+        rows=[comfort_row(str(n)+' min','sleep_choose',id=n) for n in (15,30,45,60)]
         if s.get('can_sleep_end'):rows.append(comfort_row(tr('Bis zum Ende','Until end'),'sleep_choose',id='end'))
         return rows
     if cat=='sleep_options':
@@ -1007,7 +1054,7 @@ def comfort_local(cat):
 def comfort_command(action,**payload):
     global view,status
     if comfort_scope!=comfort_identity() or not all(comfort_scope or ()):status=tr('Raum oder Konto geändert','Room or account changed');return False
-    s=state[0] or {};payload.update(action=action,source=comfort_scope[0],expected_source=comfort_scope[0],expected_account_scope=comfort_scope[1],scoped=True,audio_source=s.get('audio_source'))
+    s=state[0] or {};payload.update(action=action,source=comfort_scope[0],expected_source=comfort_scope[0],expected_account_scope=comfort_scope[1],scoped=True,audio_source=s.get('audio_source'),radio_station_id=s.get('radio_station_id') or s.get('track_id'))
     if queue('music/command',payload):view=0;return True
     return False
 
@@ -1019,6 +1066,10 @@ def comfort_click(item):
         else:media_open(None)
         return
     cat=media_category;act=item.get('action');s=state[0] or {}
+    if cat=='speakers':
+        if act in ('group_join','group_leave') and item.get('group_source')==s.get('group_source') and s.get('group_job')!='pending':
+            comfort_command(act,group_target=item.get('id'),group_source=item.get('group_source'))
+        return
     if cat=='comfort':
         if act=='bookmark_save':comfort_command('bookmark_save',value=s.get('track_id'))
         else:media_open(act)
@@ -1034,7 +1085,9 @@ def comfort_click(item):
         comfort_command('radio_add_favorite' if act=='radio_favorite' else 'radio_add_playlist',category='tracks',value=comfort_track['id'],search_ref=comfort_track['search_ref'],playlist=item.get('id',''))
     elif cat=='bookmarks':comfort_command('bookmark_resume',value=item.get('album_uri'))
     elif cat=='sleep':
-        if act=='sleep_cancel':comfort_command('sleep_cancel',value=item.get('id'))
+        if act=='sleep_info':return
+        if act=='sleep_extend':comfort_command('sleep_extend',value=item.get('id'))
+        elif act=='sleep_cancel':comfort_command('sleep_cancel',value=item.get('id'))
         else:comfort_duration=item['id'];comfort_sleep_track=s.get('track_id');comfort_fade=False;comfort_save=False;media_open('sleep_options')
     elif cat=='sleep_options':
         if act=='sleep_fade':comfort_fade=not comfort_fade;media_open(cat)
@@ -1062,6 +1115,9 @@ def category_row(i):
     step=category_step();return (16,MEDIA_TOP+i*step,432,step-2)
 
 def media_list(partial=False):
+    global media_items
+    if media_category in ('sleep','comfort','speakers'):
+        media_items=comfort_local(media_category) or []
     box(16,MEDIA_TOP,448,MEDIA_BOTTOM-MEDIA_TOP,BG)
     hit_regions[:]=[r for r in hit_regions if r[1]<MEDIA_TOP or r[1]>=MEDIA_BOTTOM]
     if media_category is None:
@@ -1123,6 +1179,7 @@ def media_back():
 def room_identity(dev):return ((state[1] or {}).get('_room_id'),dev.get('id'))
 
 def room_value(dev):
+    if room_adjust is not None and room_adjust[0]==room_identity(dev):return room_adjust[2]
     if intent is not None and intent[0]==room_identity(dev):return intent[1]
     return dev.get('value')
 
@@ -1169,6 +1226,9 @@ def room_grid():
 def room_status_line():
     r=(state[1] or {}).get('room_status') or {};temp=r.get('temperature');hum=r.get('humidity')
     if not room_grid():return
+    hints=(state[1] or {}).get('diagnostics') or []
+    if hints:
+        room_center_text('! '+(hints[0].get('en' if EN else 'de') or ''),240,102,19,FG,430);return
     readings=[]
     if isinstance(temp,(int,float)):
         value='%.1f'%temp
@@ -1287,7 +1347,9 @@ def room_device_icon(kind,x,y,pen,size=38):
 
 
 def device_status(kind,dev):
-    if not dev.get('available'):return tr('Nicht verfügbar','Unavailable')
+    if not dev.get('available'):
+        hint=dev.get('diagnostic') or {}
+        return hint.get('en' if EN else 'de') or tr('Nicht verfügbar','Unavailable')
     if dev.get('mode')=='value' and isinstance(room_value(dev),(int,float)):
         if kind=='light' and dev.get('state')=='off':return tr('Aus','Off')
         value='%g'%round(room_value(dev),1)
@@ -1350,7 +1412,7 @@ def room_cards():
             room_card_targets[rect]=room_card_binding(dev)
         pen=FG if enabled else MUTED
         room_device_icon(kind,cx,y+27,COLORS[1] if enabled else MUTED,36)
-        room_card_title(dev.get('name',''),cx,y+round(h*.49),w-24,pen,24 if w>300 else 22)
+        room_card_title(tr('Coverlicht','Cover lights') if dev.get('ambient') else dev.get('name',''),cx,y+round(h*.49),w-24,pen,24 if w>300 else 22)
         if room_has_switch(kind,dev) and enabled and dev.get('state') in ('on','off'):
             room_tile_switch(cx,y+h-30,dev.get('state')=='on',device_status(kind,dev) if not direct else None)
         else:room_center_text(device_status(kind,dev),cx,y+h-30,32 if enabled else 22,pen,w-24)
@@ -1545,7 +1607,10 @@ def ring_region(partial=False):
 
 def ring_actions():
     if page==0:
-        if (state[0] or {}).get('raumfeld_action')=='leave':
+        if (state[0] or {}).get('group_speakers'):
+            btn(tr('Zurück','Back'),16,420,150,48)
+            btn(tr('Lautsprecher','Speakers'),182,420,282,48,COLORS[0])
+        elif (state[0] or {}).get('raumfeld_action')=='leave':
             btn(tr('Zurück','Back'),16,420,150,48)
             btn(tr('Wiedergabe verlassen','Leave playback'),182,420,282,48,COLORS[0])
         else:btn(tr('Zurück','Back'),115,420,250,42)
@@ -1590,22 +1655,49 @@ def room_picker_screen():
     btn(tr('Zurück','Back'),115,420,250,48)
 
 
-def agenda_screen():
+def av_screen():
     data=state[4]
-    if data is None:text(tr('Termine werden geladen','Loading events'),240,240,24,FG,'center');return
-    rows=data.get('events',[])
-    if not rows:text(tr('Keine anstehenden Termine','No upcoming events') if data.get('configured') else tr('Kalender einrichten','Set up calendars'),240,230,23,FG,'center',440)
-    if data.get('stale'):text(tr('Kalenderdaten veraltet','Calendar data stale'),240,91,16,NOTICE_WARN,'center',440)
-    offset=min(agenda_offset,max(0,len(rows)-5))
-    for i,e in enumerate(rows[offset:offset+5]):
-        y=105+i*59;day=e.get('day','');day=tr('Heute','Today') if day=='today' else tr('Morgen','Tomorrow') if day=='tomorrow' else day
-        try:
-            c=e.get('color','#647d96');pen=d.create_pen(int(c[1:3],16),int(c[3:5],16),int(c[5:7],16))
-        except Exception:pen=COLORS[4]
-        box(17,y,4,50,pen);text(day+' · '+(e.get('time') or tr('Ganztägig','All day'))+' · '+e.get('calendar',''),30,y+14,16,MUTED,width=418)
-        text(e.get('title',''),30,y+37,23,FG,width=425)
-    if offset>0:btn('‹',16,415,100,42)
-    if offset+5<len(rows):btn('›',364,415,100,42)
+    if data is None:text(tr('Aktivitäten werden geladen','Loading activities'),240,240,24,FG,'center');return
+    rows=data.get('activities',[]);last=data.get('last',{})
+    if not rows:text(tr('Raum oben auswählen','Choose room above') if not config.get('room_id') else tr('Keine Aktivitäten eingerichtet','No activities configured'),240,240,24,FG,'center',440);return
+    if view==2:
+        p=data.get('player',{});sources=p.get('sources',[]) if last.get('id')==av_selected and last.get('action')=='start' else []
+        offset=min(av_source_offset,max(0,((len(sources)-1)//4)*4))
+        for i,source in enumerate(sources[offset:offset+4]):
+            btn(source,18,86+i*77,444,62,COLORS[4],True,p.get('source')==source)
+        if not sources:text(tr('Keine Eingänge verfügbar','No inputs available'),240,240,24,FG,'center',440)
+        if offset>0:btn('‹',18,416,90,48)
+        btn(tr('Zurück','Back'),120,416,240,48)
+        if offset+4<len(sources):btn('›',372,416,90,48)
+        return
+    if view==1:
+        row=next((v for v in rows if v.get('id')==av_selected),None)
+        if row is None:text(tr('Aktivität nicht verfügbar','Activity unavailable'),240,200,24,FG,'center',440)
+        else:
+            text(row['name'],240,103,30,FG,'center',440,True)
+            same=last.get('id')==row['id']
+            if same:
+                if last.get('status')=='running':label=tr('Schritt ','Step ')+str(last.get('step',1))+' / '+str(last.get('total',1))+(tr(' · Wartezeit',' · Waiting') if last.get('phase')=='waiting' else '')
+                elif last.get('status')=='failed':label=tr('Abgebrochen bei Schritt ','Failed at step ')+str(last.get('step',1))
+                else:label=tr('Startsequenz übermittelt','Start sequence sent') if last.get('action')=='start' else tr('Endsequenz übermittelt','Stop sequence sent')
+                text(label,240,145,19,MUTED,'center',440)
+            btn(tr('Starten','Start'),18,180,216,64,COLORS[4],not data.get('busy'),same and last.get('action')=='start' and last.get('status')=='sent')
+            if row.get('can_stop'):btn(tr('Beenden','Stop'),246,180,216,64,COLORS[4],not data.get('busy'))
+            p=data.get('player',{}) if same and last.get('action')=='start' and last.get('status')=='sent' else {}
+            if p.get('available'):
+                if p.get('sources'):btn(p.get('source') or tr('Eingang wählen','Choose input'),18,254,444,48)
+                else:text(p.get('source') or p.get('name',''),240,272,23,FG,'center',440,True)
+                if p.get('volume_step') or (p.get('volume_set') and p.get('volume') is not None):
+                    btn('-',18,310,95,58);btn('+',367,310,95,58)
+                    if p.get('volume') is not None:text(str(round(p['volume']*100))+' %',240,340,30,FG,'center')
+        btn(tr('Zurück','Back'),115,416,250,48);return
+    offset=min(agenda_offset,max(0,((len(rows)-1)//4)*4))
+    for i,row in enumerate(rows[offset:offset+4]):
+        y=86+i*77;active=last.get('id')==row['id'] and last.get('action')=='start' and last.get('status')=='sent'
+        btn(row['name'],18,y,444,62,COLORS[4],True,active)
+    if offset>0:btn('‹',18,416,100,48)
+    if offset+4<len(rows):btn('›',362,416,100,48)
+    text(str(offset//4+1)+' / '+str((len(rows)+3)//4),240,441,18,MUTED,'center')
 
 
 def render():
@@ -1630,7 +1722,7 @@ def render():
         for i,k in enumerate((state[2] or {}).get('actions',[])[:3]):btn({'pause':tr('Druck pausieren','Pause print'),'resume':tr('Fortsetzen','Resume'),'cancel':tr('Druck abbrechen','Cancel print')}.get(k,k),65,125+i*75,350,55,COLORS[2])
         btn(tr('Zurück','Back'),115,420,250,42)
     elif page==4:
-        agenda_screen()
+        av_screen()
     elif page==3 and view==1:
         for i,p in enumerate((state[3] or {}).get('presets',[])[:8]):btn(p['name'],30+(i%2)*220,105+(i//2)*72,200,58,COLORS[3])
         btn(tr('Manuell','Manual'),115,420,250,42)
@@ -1639,6 +1731,9 @@ def render():
 
 def errors(exc):
     s=str(exc);print('CURNT API:',type(exc).__name__,s)
+    if '|DIAG|' in s:
+        parts=s.split('|DIAG|',2)
+        if len(parts)==3:return tr(parts[1],parts[2])
     if 'room_not_assigned' in s:return tr('Fester Raum fehlt','Fixed room missing')
     if 'app_not_configured' in s:return tr('App nicht eingerichtet','App not configured')
     if 'no_printer' in s:return tr('Kein Drucker','No printer')
@@ -1679,7 +1774,7 @@ async def refresh(p):
         first=previous is None
         if p==2 and 'printers' in config:data=await background_read(read,p,rid,pi,config['printers'])
         else:data=await background_read(read,p,rid,pi)
-        if not app_enabled(p) or (p==1 and rid!=control_room_id()) or (p==2 and pi!=printer_index):return
+        if not app_enabled(p) or (p==1 and rid!=control_room_id()) or (p==2 and pi!=printer_index) or (p==4 and rid!=config.get('room_id','')):return
         state[p]=data;received[p]=now()
         if p==0 and (previous or {}).get('track_id')!=data.get('track_id'):print('CURNT track state ms',age(last_fetch[p]),'position',data.get('position'))
         if p==1 and room_selected is not None:
@@ -1712,6 +1807,7 @@ async def refresh(p):
         # Refresh the mode controls only when their authoritative values change.
         keys=('source','title','can_shuffle','can_repeat','shuffle','repeat')
         if any((previous or {}).get(k)!=(state[p] or {}).get(k) for k in keys) or previous_status!=status:request_render()
+    if p==page and p==0 and view==2 and media_category in ('sleep','comfort') and (previous or {}).get('sleep_timer')!=(state[p] or {}).get('sleep_timer'):request_render()
     if p==page and not (p==0 and view==2):
         current=state[p]
         if p==0 and previous is not None and current is not None:
@@ -1722,9 +1818,12 @@ async def refresh(p):
 
 
 def select(p):
-    global room_picker,agenda_offset
-    agenda_offset=0
+    global room_picker,agenda_offset,room_adjust
     global page,prior_page,view,status,preview,room_index,fetch_pending,highlighted,led_started,led_phase,led_app,reveal_at,room_detail,room_selected,room_offset,active_known
+    if p!=page:
+        room_adjust=None
+        if volume_pending is not None:clear_volume()
+    agenda_offset=0
     if room_switching:return
     room_picker=False
     if p>=0 and not app_enabled(p):return
@@ -1753,8 +1852,8 @@ def queue(path,payload):
     if not room_switching and pending is None and not command_busy and wlan.isconnected() and config_ok and network_ready:
         pending=(path,payload,page)
         if path=='music/command' and payload.get('action') in ('next','previous','play','pause'):interrupt_background()
-        if path.startswith(('room/','print/','timer/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):
-            status='';action_notice=(page,tr('Befehl wird gesendet …','Sending command …'),'progress',now());request_render()
+        if path.startswith(('room/','print/','timer/','av/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_','group_','shuffle','repeat')):
+            status='';action_notice=(page,tr('Wird ausgeführt …','Working …'),'progress',now());request_render()
         return True
     status=tr('Bitte laufenden Befehl abwarten','Please wait for current command') if network_ready and wlan.isconnected() else tr('Master nicht erreichbar','Master unavailable');request_render()
     return False
@@ -1785,6 +1884,8 @@ def room_reply_matches(payload,dev):
 
 
 def room_command_for(kind,dev,action,value=None):
+    global room_adjust
+    if room_adjust is not None and room_adjust[0]==room_identity(dev):room_adjust=None
     rid=(state[1] or {}).get('_room_id')
     if not dev.get('available') or not rid:return False
     return queue('room/command',{'room':rid,'kind':kind,'entity':dev['id'],'action':action,'value':value,'expected_state':dev.get('state'),'expected_value':dev.get('value')})
@@ -1821,7 +1922,7 @@ def music_command(action,value=None):
             player_feedback_now(player_intent[0]);return False
         if not own_music(s):return False
         if queue('music/command',{'action':action,'value':value,'source':target,'expected_source':target,'scoped':True,'audio_source':s.get('audio_source')}):
-            player_intent=(action,target,s.get('track_id'),now());player_ack=None;player_notice=None
+            player_intent=(action,target,s.get('track_id'),now(),s.get('position'));player_ack=None;player_notice=None
             player_feedback_now(action);return True
         player_notice=(tr('Befehl nicht gesendet','Command not sent'),now());request_render();return False
     if queue('music/command',{'action':action,'value':value,'source':s.get('source'),'expected_source':target,'scoped':True,'audio_source':s.get('audio_source'),'radio_station_id':s.get('radio_station_id') or s.get('track_id')}) and action=='takeover':
@@ -1854,12 +1955,15 @@ def ring_hit(x,y):
     return angle<=270 and (radius-30)**2<=rr<=(radius+30)**2
 
 def release_ring():
-    global preview,intent
+    global preview,intent,room_adjust
     if preview is None:return
     if page==0:music_command('volume',preview)
     elif page==1:
-        dev=active_device()[1];value=quantize(dev,preview)
-        if room_command('set',value):intent=(room_identity(dev),value,now())
+        kind,dev=active_device();value=quantize(dev,preview)
+        rid=room_identity(dev)
+        if isinstance(dev.get('value'),(int,float)) and abs(dev['value']-value)<.001 and intent is None:room_adjust=None
+        elif rid[0] and dev.get('available'):
+            room_adjust=(rid,kind,value,dev.get('state'),dev.get('value'),now())
     preview=None
 
 
@@ -1869,11 +1973,11 @@ def browse():
 
 
 def tap(x,y):
-    global agenda_offset
+    global agenda_offset,av_selected,av_source_offset
     global room_picker,room_switching,room_pick_offset,last_settings,room_override,timer_room,fetch_pending,intent
     global view,timer_unit,preset,timer_seconds,confirmation,image_mode,print_art_pending,media_offset,media_pending,media_category,media_show,room_detail,room_selected,room_offset,media_return_offset,media_error,status,media_start,media_start_ack,media_start_error
     if page<0:
-        if app_enabled(4) and (x-240)**2+(y-240)**2<64**2:select(4);return
+        if av_in_center() and (x-240)**2+(y-240)**2<64**2:select(4);return
         i=quadrant(x,y)
         if i>=0:select(i)
         return
@@ -1884,12 +1988,6 @@ def tap(x,y):
             render()
         return
     if x<home_width() and y<67:select(-1);return
-    if page==4:
-        if y>=415:
-            if x<116:agenda_offset=max(0,agenda_offset-5)
-            elif x>364:agenda_offset=min(max(0,len((state[4] or {}).get('events',[]))-5),agenda_offset+5)
-            render()
-        return
     if room_picker:
         if room_switching:return
         if y>=420:room_picker=False;render();return
@@ -1912,6 +2010,47 @@ def tap(x,y):
         return
     if room_header_available() and x>=home_width() and y<66:
         room_picker=True;room_pick_offset=0;render();return
+    if page==4:
+        data=state[4] or {};rows=data.get('activities',[]);rid=config.get('room_id','')
+        if not rid or data.get('room')!=rid:return
+        if view==2:
+            p=data.get('player',{});last=data.get('last',{})
+            sources=p.get('sources',[]) if last.get('id')==av_selected and last.get('action')=='start' else []
+            if y>=416:
+                if x<108:av_source_offset=max(0,av_source_offset-4)
+                elif x>372:av_source_offset=min(max(0,((len(sources)-1)//4)*4),av_source_offset+4)
+                else:view=1
+                render();return
+            i=(y-86)//77+av_source_offset
+            if y>=86 and button_at(x,y) is not None and 0<=i<len(sources) and not data.get('busy'):
+                queue('av/command',{'room':rid,'id':av_selected,'action':'source','value':sources[i]})
+            return
+        if view==1:
+            if y>=416:view=0;render();return
+            row=next((v for v in rows if v.get('id')==av_selected),None)
+            if row is None or data.get('busy') or button_at(x,y) is None:return
+            action=None;value=None
+            if 180<=y<244:
+                if x<240:action='start'
+                elif row.get('can_stop'):action='stop'
+            elif 254<=y<302 and data.get('last',{}).get('id')==av_selected and data.get('last',{}).get('action')=='start' and data.get('player',{}).get('sources'):
+                av_source_offset=0;view=2;render();return
+            elif 310<=y<368 and (x<=113 or x>=367):
+                p=data.get('player',{});last=data.get('last',{})
+                if last.get('id')==av_selected and last.get('action')=='start' and p.get('available'):
+                    if p.get('volume_step'):action='volume_down' if x<240 else 'volume_up'
+                    elif p.get('volume_set') and p.get('volume') is not None:
+                        action='volume';value=max(0,min(100,round(p['volume']*100)+(-3 if x<240 else 3)))
+            if action:queue('av/command',{'room':rid,'id':av_selected,'action':action,'value':value})
+        else:
+            if y>=416:
+                if x<118:agenda_offset=max(0,agenda_offset-4)
+                elif x>362:agenda_offset=min(max(0,((len(rows)-1)//4)*4),agenda_offset+4)
+                render();return
+            i=(y-86)//77+agenda_offset
+            if y>=86 and button_at(x,y) is not None and 0<=i<len(rows):
+                av_selected=rows[i]['id'];view=1;render()
+        return
     if page==0:
         if media_start is not None:return
         if media_start_error is not None:
@@ -1945,7 +2084,9 @@ def tap(x,y):
                         else:status=tr('Bitte erneut versuchen','Please try again')
             render();return
         if view==1:
-            if (state[0] or {}).get('raumfeld_action')=='leave' and gfx.contains((182,420,282,48),x,y):
+            if (state[0] or {}).get('group_speakers') and gfx.contains((182,420,282,48),x,y):
+                comfort_enter('speakers',True);return
+            elif (state[0] or {}).get('raumfeld_action')=='leave' and gfx.contains((182,420,282,48),x,y):
                 if music_command('leave'):view=0;render()
             elif button_at(x,y) is not None:change_view(-1)
             return
@@ -2059,7 +2200,10 @@ def apply_settings(data):
         room_api.requested_room='' if data.get('room_id')==data.get('default_room_id') else data.get('room_id','')
     if room_switching:
         room_switching=False;room_picker=False;view=0
-    if old.get('room_id')!=data.get('room_id') and music_data is None:state[0]=None;last_fetch[0]=None
+    if old.get('room_id')!=data.get('room_id'):
+        state[4]=None;last_fetch[4]=None
+        if page==4:view=0;fetch_pending=True
+        if music_data is None:state[0]=None;last_fetch[0]=None
 
     if old.get('music_target')!=data.get('music_target') or not data.get('apps',[False]*4)[0]:clear_volume();clear_player()
     scope=data.get('library_scope',media_scope)
@@ -2160,10 +2304,11 @@ def next_due_app():
 
 async def network_tick():
     global held_track,held_since
-    global net_status,last_connect,last_settings,last_ota,booting,reveal_at,splash_anim,config_ok,idle_confirmed,active_known,status,pending,confirmation,fetch_pending,media_pending,media_items,art_pending,cover_key,print_art_pending,print_key,network_ready,boot_message,offline_choice,boot_animation_requested,command_busy,intent,wifi_attempt,takeover_at,media_error,media_offset,time_patch_key,volume_pending,volume_ack,volume_notice
+    global net_status,last_connect,last_settings,last_ota,booting,reveal_at,splash_anim,config_ok,idle_confirmed,active_known,status,pending,confirmation,fetch_pending,media_pending,media_items,art_pending,cover_key,print_art_pending,print_key,network_ready,boot_message,offline_choice,boot_animation_requested,command_busy,intent,wifi_attempt,takeover_at,media_error,media_offset,time_patch_key,volume_pending,volume_ack,volume_notice,room_adjust
     global player_ack,media_start,media_start_ack,media_start_error,room_switching,action_notice,room_followup,settings_revision,art_retry_at
     if globals().get("splash_anim") is not None or globals().get("reveal_at") is not None or (globals().get("boot_animation_requested") and wlan.isconnected() and network_ready):return
     if not wlan.isconnected():
+        if room_adjust is not None:room_adjust=None;request_render()
         if room_switching:
             room_switching=False;room_api.requested_room=config.get('room_id','') if config.get('room_id')!=config.get('default_room_id') else '';request_render()
         network_ready=False;active_known=False;reset_home_idle()
@@ -2218,7 +2363,17 @@ async def network_tick():
             settings_revision='';network_ready=False;active_known=False;reset_home_idle();status=errors(exc);offline_choice=True
             boot_message=tr('Master nicht erreichbar – neuer Versuch','Master unavailable - retrying');request_render();await asyncio.sleep_ms(1500)
         last_settings=now();return
-    if volume_pending is not None and not booting and pending is None:
+    if room_adjust is not None:
+        rid,kind,value,original_state,original_value,edited=room_adjust
+        if page!=1 or room_picker or room_switching or control_room_id()!=rid[0] or age(edited)>30000:
+            room_adjust=None;request_render()
+        elif age(edited)>=ADJUST_IDLE_MS and not ui_busy and pending is None and not command_busy and not booting:
+            current=next((dev for cat in (state[1] or {}).get('categories',[]) for dev in cat.get('devices',[]) if dev.get('id')==rid[1]),None)
+            if not current or not current.get('available'):
+                room_adjust=None;request_render()
+            elif queue('room/command',{'room':rid[0],'kind':kind,'entity':rid[1],'action':'set','value':value,'expected_state':original_state,'expected_value':original_value}):
+                room_adjust=None;intent=(rid,value,now())
+    if volume_pending is not None and not booting and pending is None and not ui_busy and age(volume_pending[2])>=ADJUST_IDLE_MS:
         requested=volume_pending;volume_pending=None;command_busy=True
         target,value,_,audio_source=requested
         try:
@@ -2239,6 +2394,9 @@ async def network_tick():
         path,payload,requested_page=pending;pending=None;command_busy=True
         player_write=path=='music/command' and payload.get('action') in ('play','pause','next','previous')
         media_write=path=='music/command' and payload.get('action')=='play_media'
+        # On touch release, the input loop may not yet have painted its dirty
+        # frame. Complete that render before entering any network operation.
+        if dirty and requested_page==page and not asleep:render()
         started=now()
         if player_write and player_intent is not None:print("CURNT player queue ms",age(player_intent[3]))
         try:
@@ -2254,9 +2412,10 @@ async def network_tick():
                     room_followup=(payload,0,now())
                 elif scoped_room and applied and result.get('confirmed') and intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
             if not scoped_room:last_fetch[requested_page]=None
-            if path.startswith(('room/','print/','timer/')):
+            if path.startswith(('room/','print/','timer/','av/')):
                 if isinstance(result,dict) and result.get('accepted') is False:raise ValueError('Command not accepted')
-                action_notice=(requested_page,tr('Befehl übermittelt','Command delivered'),'success',now()) if path!='print/prepare' else None
+                action_notice=(requested_page,tr('Bestätigt','Confirmed'),'success',now()) if result.get('confirmed') else (requested_page,tr('Status wird geprüft …','Checking status …'),'info',now()) if path!='print/prepare' else None
+                if path=='room/command' and not result.get('confirmed') and payload.get('action')!='activate':action_notice=(requested_page,tr('Warte auf Bestätigung','Waiting for confirmation'),'progress',now())
             if media_write and media_start is not None:
                 if result.get('accepted') is not True:raise ValueError('Media not accepted')
                 media_start_ack=now()
@@ -2265,19 +2424,18 @@ async def network_tick():
             if path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):
                 if result.get('accepted') is not True:raise ValueError('Command not accepted')
                 action_notice=(requested_page,tr('Gespeichert','Saved') if result.get('confirmed') else tr('Wiedergabe wird gestartet','Starting playback'),'success' if result.get('confirmed') else 'info',now())
+            if path=='music/command' and payload.get('action','').startswith(('group_','shuffle','repeat')):
+                action_notice=(requested_page,tr('Status wird geprüft …','Checking status …'),'info',now())
             if player_write:
                 if result.get('accepted') is not True:raise ValueError('Command not accepted')
-                if payload['action'] in ('next','previous'):
-                    clear_player()
-                    # No track-ID change required: previous may restart the
-                    # current track. Poll state independently of command lock.
-                else:player_ack=now()
+                player_ack=now()
                 print('CURNT player command',payload['action'],'ms',age(started))
             if requested_page==page and not scoped_room:fetch_pending=True
             if path=='print/prepare' and requested_page==page:confirmation=(str(result.get('action',''))+' '+str(result.get('name','')), 'print/confirm',{'printer':payload['printer'],'nonce':result['nonce']})
         except Exception as exc:
             status=errors(exc);last_fetch[requested_page]=None
-            if path.startswith(('room/','print/','timer/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_')):action_notice=None
+            if path.startswith(('room/','print/','timer/','av/')) or path=='music/command' and payload.get('action','').startswith(('series_','radio_add_','sleep_','bookmark_','group_','shuffle','repeat')):action_notice=None
+            if path=='room/command':action_notice=(requested_page,status,'warning',now())
             if requested_page==page:fetch_pending=True
             if media_write and media_start is not None:
                 if payload.get('category') in ('radio','football') and str(payload.get('value','')).startswith(('radio-browser:','ard-sounds:')) and not any('HTTP '+str(code) in str(exc) for code in (400,401,403,404,409)):
@@ -2286,7 +2444,10 @@ async def network_tick():
                     media_start=media_start[:6]+(now(),);media_start_ack=now()
                 else:
                     media_start_error=(media_start[1],tr('Wiedergabe nicht bestätigt','Playback not confirmed'));media_start=None;media_start_ack=None
-            if player_write:clear_player(tr('Befehl nicht bestätigt','Command not confirmed'))
+            if player_write:
+                if any('HTTP '+str(code) in str(exc) for code in (400,401,403,404,409,429)) or 'Command not accepted' in str(exc):
+                    clear_player(tr('Befehl nicht bestätigt','Command not confirmed'))
+                elif player_intent is not None:player_ack=now()
             if path=='music/command' and payload.get('action')=='takeover':takeover_at=None
             if path=='music/command' and payload.get('action') in ('join','leave') and state[0] is not None:state[0]['raumfeld_job']='failed'
             if path=='room/command' and intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
@@ -2351,6 +2512,7 @@ async def network_tick():
                 matched=applied and room_reply_matches(payload,result.get('device'))
                 if matched:
                     room_followup=None
+                    action_notice=(1,tr('Änderung bestätigt','Change confirmed'),'success',now())
                     if intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
                 else:room_followup=(payload,attempt+1,now()) if attempt<3 else None
                 if applied and page==1:request_render()
@@ -2358,7 +2520,11 @@ async def network_tick():
             except Exception:room_followup=(payload,attempt+1,now()) if attempt<3 else None
             if attempt==3 and room_followup is None and not matched:
                 if intent is not None and intent[0]==(payload['room'],payload['entity']):intent=None
-                if page==1:status=tr('Status nicht bestätigt','State not confirmed');request_render()
+                if page==1:
+                    dev=next((d for cat in (state[1] or {}).get('categories',[]) for d in cat.get('devices',[]) if d.get('id')==payload['entity']),{})
+                    hint=(dev.get('diagnostic') or {}).get('en' if EN else 'de')
+                    status=hint or tr('Änderung nicht bestätigt','Change not confirmed')
+                    action_notice=(1,status,'warning',now());request_render()
             return
     due=next_due_app()
     if due is not None and (not visible_art_due() or (due==0 and (music_end_window() or (state[0] or {}).get('audio_source')=='radio'))):
@@ -2450,7 +2616,7 @@ def home_activity_sample(p,idle):
             or not network_ready or booting or room_switching or splash_anim is not None
             or reveal_at is not None or ui_busy or pending is not None or command_busy
             or media_start is not None or volume_pending is not None or volume_intent is not None
-            or player_intent is not None or intent is not None or takeover_at is not None
+            or player_intent is not None or intent is not None or room_adjust is not None or takeover_at is not None
             or (state[0] or {}).get('raumfeld_job')=='pending'):
         reset_home_idle();return False
     if home_idle_sample is None or age(home_idle_sample)>HOME_SAMPLE_MAX_MS:
@@ -2467,7 +2633,7 @@ def home_activity_sample(p,idle):
 def power_tick():
     global asleep
     timeout=config.get('idle_seconds',0)
-    if not asleep and not room_switching and timeout and config_ok and active_known and idle_confirmed and not pending and media_start is None and volume_pending is None and volume_intent is None and not command_busy and not confirmation and not booting and splash_anim is None and reveal_at is None and age(last_touch)>=timeout*1000:
+    if not asleep and not room_switching and timeout and config_ok and active_known and idle_confirmed and not pending and media_start is None and volume_pending is None and volume_intent is None and room_adjust is None and not command_busy and not confirmation and not booting and splash_anim is None and reveal_at is None and age(last_touch)>=timeout*1000:
         presto.set_backlight(0);asleep=True;leds(True)
 
 
@@ -2564,7 +2730,7 @@ async def run():
                 if media_start is not None:media_start_check(state[0] or {},False)
                 if player_intent is not None and ((player_ack is not None and age(player_ack)>=20000) or (player_ack is None and age(player_intent[3])>=30000)):
                     clear_player(tr('Befehl nicht bestätigt','Command not confirmed'));request_render()
-                if action_notice is not None and age(action_notice[3])>=(35000 if action_notice[2]=='progress' else 2400):
+                if action_notice is not None and age(action_notice[3])>=(35000 if action_notice[2]=='progress' else 5000 if action_notice[2]=='warning' else 2400):
                     old_page=action_notice[0];action_notice=None
                     if page==old_page:request_render()
                 if player_notice is not None and age(player_notice[1])>=6000:
@@ -2578,7 +2744,8 @@ async def run():
                 power_tick()
                 tick=now()//1000
                 if not asleep and not room_picker and not confirmation and tick!=last_local_tick:
-                    if page==3 and view==0 and (state[3] or {}).get('status')=='running':ring_region(True)
+                    if page==0 and view==2 and media_category in ('sleep','comfort') and ((state[0] or {}).get('sleep_timer') or {}).get('status')=='running':request_render()
+                    elif page==3 and view==0 and (state[3] or {}).get('status')=='running':ring_region(True)
                     elif page==0 and view==0 and active_music() and (state[0] or {}).get('raumfeld_job')!='pending' and takeover_at is None and media_start is None and media_start_error is None:music_tick()
                     last_local_tick=tick
             leds();down=touched;await asyncio.sleep_ms(12)

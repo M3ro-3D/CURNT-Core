@@ -64,13 +64,17 @@ def filtered_search(cfg,private,query,category,api,source):
             for c in cats:
                 rows[c]=[{**x,'catalogue_source':src} for x in api.library_items(cfg,api.bridge(cfg,private),c) if query.casefold() in x['name'].casefold()][:10]
         return rows
-    result={};failed=[]
+    result={};failed=[];rate_limited=None
     with ThreadPoolExecutor(max_workers=min(2,len(sources))) as pool:
         pending={src:pool.submit(fetch,src) for src in sources}
         for src,future in pending.items():
             try:result[src]=future.result()
-            except (OSError,ValueError,RuntimeError):failed.append(src)
-    if not result:raise RuntimeError('Music catalogues unavailable')
+            except (OSError,ValueError,RuntimeError) as exc:
+                failed.append(src)
+                if src=='spotify_direct' and getattr(exc,'code',None)==429:rate_limited=exc
+    if not result:
+        if rate_limited is not None:raise rate_limited
+        raise RuntimeError('Music catalogues unavailable')
     if scope(cfg,api)!=key:raise ValueError('Configuration changed')
     items=[]
     for c in cats:

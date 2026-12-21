@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from curnt.services import raumfeld_radio as radio, radio_browser as rb, raumfeld_live as live
 
 LOG=logging.getLogger(__name__)
-_LOCK=threading.RLock()
+_LOCK=live._lock
 _JOB=None
 _RESULTS={}
 _IDLE={'STOPPED','NO_MEDIA_PRESENT','PAUSED_PLAYBACK'}
@@ -131,16 +131,26 @@ def _confirmed(path,room,expected):
     return None
 
 
+def controller(path,group):
+    cache=live.request_refresh(path)
+    if cache:
+        matches=[c for c,s in live.unique_snapshots(cache[1]) if any(z.get('spotify')!='active' and set(live.names(z))==set(group) for z in s['zones'])]
+        if len(matches)>1:raise ValueError('Raumfeld source controller ambiguous')
+        if len(matches)==1 and isinstance(matches[0],live.ZoneClient):
+            return live.ZoneClient(urlsplit(matches[0].base).hostname)
+    srv=radio.server(path)
+    return live.ZoneClient(urlsplit(srv[1]).hostname)
+
+
 def _operate(path,source,target,expected,action):
     # One explicit job, no repeated mutation on timeout. Verify source and
     # target against current zone membership before changing anything.
     with radio._WRITE:
         takeover,group_action=capabilities(path,expected,target)
         if (action=='takeover' and not takeover) or (action in ('join','leave') and group_action!=action):raise ValueError('Radio integration or target changed')
-        srv=radio.server(path)
-        client=live.ZoneClient(urlsplit(srv[1]).hostname)
-        snapshot=client.snapshot()
         group=members(expected)
+        client=controller(path,group)
+        snapshot=client.snapshot()
         zone=_zone(snapshot,group)
         loc,current=_live(path,source)
         if not _same(current,expected):raise ValueError('Radio playback changed')
@@ -211,7 +221,7 @@ def _operate(path,source,target,expected,action):
         live.wait_for(lambda:radio._transport(loc)('GetTransportInfo').get('CurrentTransportState') in _IDLE,timeout=8)
 
 
-def start(path,key,source,target,station,action,*,private=None):
+def start(path,key,source,target,station,action,*,private=None,allowed=None):
     global _JOB
     # A client may supply a group label on leave; the local cache is indexed
     # by physical room and the actual members are verified by the job.
@@ -233,7 +243,7 @@ def start(path,key,source,target,station,action,*,private=None):
         try:
             if state.get('radio_backend') in ('radio_browser','ard_sounds_ha'):
                 from curnt.services import ha_radio
-                ha_radio.operate(path,state['source'],target,state,action,private or {})
+                ha_radio.operate(path,state['source'],target,state,action,private or {},allowed=allowed)
             else:_operate(path,state['source'],target,state,action)
             result='done'
         except Exception:
@@ -244,3 +254,61 @@ def start(path,key,source,target,station,action,*,private=None):
                 _RESULTS[key]=(time.monotonic(),target,result,action);_JOB=None
     threading.Thread(target=run,daemon=True,name='radio-handoff').start()
     return {'accepted':True,'confirmed':False,'action':action,'target':target}
+
+
+def panel(path,key,state,target,allowed,anchor):
+    """Same speaker panel for verified native radio, never generic DLNA/HA."""
+    group=members(state)
+    if not native(state) or not state.get('playing') or target not in group or not set(group)<=set(allowed):
+        return {}
+    source=','.join(group)
+    cache=live.request_refresh(path)
+    with _LOCK:
+        result=live._results.get(key)
+        if result and (result[5]!=anchor or time.monotonic()-result[0]>=120):result=None
+        pending=live.busy() or busy()
+        info={'group_source':source,'group_job':'pending' if pending else result[2] if result else None,
+              'group_action':result[3] if result else None,'group_error':result[4] if result else None,'group_speakers':[]}
+        if not cache:return info
+        matches=[(snap,z) for _,snap in live.unique_snapshots(cache[1]) for z in snap['zones'] if z.get('spotify')!='active' and set(live.names(z))==set(group)]
+        if len(matches)!=1:return info
+        snap,zone=matches[0]
+        all_rooms=snap['unassigned']+[r for z in snap['zones'] for r in z['rooms']]
+        if type(zone.get('group_level')) is int:info['group_level']=zone['group_level']
+        for name,label in allowed.items():
+            action=capabilities(path,state,name)[1]
+            if action=='join':
+                rooms=[r for r in all_rooms if r['name']==name]
+                if len(rooms)!=1 or live.idle_target_zone(snap,rooms[0]) is None:action=None
+            row={'target':name,'name':label,'member':name in group,'action':action if not pending else None}
+            if name in zone.get('group_volumes',{}):row['volume']=zone['group_volumes'][name]
+            if row['member'] or action:info['group_speakers'].append(row)
+        return info
+
+
+def panel_command(path,key,state,target,allowed,anchor,source,member,action,value):
+    """Reserve the same job slot as Spotify; membership and URI are checked again."""
+    path=str(path);group=members(state)
+    if not native(state) or not state.get('playing') or target not in group or not set(group)<=set(allowed) or not live.same_source(source,group):
+        raise ValueError('Radio playback group changed')
+    if action in ('group_join','group_leave'):
+        if member not in allowed or capabilities(path,state,member)[1]!=action[6:]:raise ValueError('Radio group action unavailable')
+    elif action in ('group_level','group_volume'):
+        if type(value) is not int or not 0<=value<=100 or (action=='group_volume' and member not in group):raise ValueError('Invalid radio group volume')
+    else:raise ValueError('Invalid group action')
+    with _LOCK:
+        if live.busy() or busy():raise ValueError('Group or radio action already running')
+        def work():
+            # Check the playing stream using its current logical renderer.
+            if not _same(_live(path,target)[1],state):raise ValueError('Radio playback changed')
+            client=controller(path,group)
+            if action in ('group_join','group_leave'):
+                _operate(path,state['source'],member,state,action[6:])
+                return client,client.snapshot()
+            with radio._WRITE:
+                if not _same(_live(path,target)[1],state):raise ValueError('Radio playback changed')
+                result=live._volume_transaction(path,None,source,member,value,action=='group_level',client,spotify=False)
+                if not _same(_live(path,target)[1],state):raise ValueError('Radio playback changed')
+                for room in group:radio.request_refresh(path,room)
+                return result
+        return live._launch(path,key,member,action[6:] if action in ('group_join','group_leave') else action,anchor,work,None)

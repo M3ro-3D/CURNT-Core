@@ -120,7 +120,11 @@ def request(endpoint,payload=None):
             data=response.json()
             if isinstance(data,dict) and data.get('error')=='app_not_configured':
                 curnt_ui.apply_language(data);app_not_configured=True
-        if response.status_code!=200: return None
+        if response.status_code!=200:
+            if endpoint=='command':
+                try:return response.json()
+                except Exception:pass
+            return None
         result=response.json()
         return result if isinstance(result,dict) else None
     except Exception: return None
@@ -213,7 +217,8 @@ def finish_confirmations(success):
             del _confirmations[eid]
         elif time.ticks_diff(now,c['due'])>=0:
             c['attempt']+=1
-            if c['attempt']>=len(_CONFIRM_DELAYS): del _confirmations[eid]
+            if c['attempt']>=len(_CONFIRM_DELAYS):
+                del _confirmations[eid];say(curnt_ui.tr('Nicht bestätigt','Not confirmed'))
             else: c['due']=time.ticks_add(now,_CONFIRM_DELAYS[c['attempt']])
 
 
@@ -238,7 +243,11 @@ def fetch_confirmations():
         if apply_device_reply(eid,result) and confirmation_matches(result['device'],c):
             del _confirmations[eid];continue
         c['attempt']+=1
-        if c['attempt']>=len(_CONFIRM_DELAYS):del _confirmations[eid]
+        if c['attempt']>=len(_CONFIRM_DELAYS):
+            del _confirmations[eid]
+            dev=result.get('device',{}) if result else {}
+            hint=dev.get('diagnostic') or {}
+            say(curnt_ui.tr(hint.get('de') or 'Nicht bestätigt',hint.get('en') or 'Not confirmed'))
         else:c['due']=time.ticks_add(time.ticks_ms(),_CONFIRM_DELAYS[c['attempt']])
 
 
@@ -252,7 +261,15 @@ def accept_command_reply(eid,action,value,result):
             else:arm_confirmation(eid,action,value)
             return
         arm_confirmation(eid,action,value)
-    online=False;last_poll=None
+    if not result:online=False
+    last_poll=None
+
+
+def command_notice(result):
+    if result and result.get('ok'):
+        return curnt_ui.tr('Bestätigt','Confirmed') if result.get('confirmed') else curnt_ui.tr('Warte auf Bestätigung','Waiting for confirmation')
+    hint=(result or {}).get('diagnostic') or {}
+    return curnt_ui.tr(hint.get('de') or 'Änderung nicht bestätigt',hint.get('en') or 'Change unconfirmed')
 
 
 def fetch_state():
@@ -268,7 +285,7 @@ def fetch_state():
     previous = categories[focus] if categories else None
     previous_key = (previous['kind'], previous['main']) if previous else None
     _scoped_reads=result.get('scoped_reads') is True
-    categories=result['categories']; room_name=result['name']; room_status=result.get('room_status') or {}; online=True
+    categories=result['categories']; room_name=result['name']; room_status=result.get('room_status') or {}; room_status['diagnostics']=result.get('diagnostics',[]); online=True
     focus=next((i for i,c in enumerate(categories) if (c['kind'], c['main']) == previous_key),0)
     targets={c['kind']:targets[c['kind']] for c in categories if c['kind'] in targets and any(d['id']==targets[c['kind']] for d in c['devices'])}
     finish_confirmations(True)
@@ -306,9 +323,11 @@ def apply():
         if not action: return
         p=dict(entity=d['id'],action=action,value=None,baseline=d.get('value'),state=d['state'])
     if p['entity']!=d['id']: return
+    if page=='dimmer': page='main'
+    say(curnt_ui.tr('Wird ausgeführt …','Working …')); draw(); display.update()
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=p['action'],value=p['value'],expected_state=p['state'],expected_value=p['baseline']))
     accept_command_reply(d['id'],p['action'],p['value'],result)
-    say(curnt_ui.tr('Übernommen', 'Applied') if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status'))
+    say(command_notice(result))
     if page=='dimmer': page='main'
 
 
@@ -324,10 +343,11 @@ def light_command(action):
         return
     if d['state']==('on' if action=='on' else 'off'):
         return
+    say(curnt_ui.tr('Wird ausgeführt …','Working …')); draw(); display.update()
     result=request('command',dict(room=room,kind=categories[focus]['kind'],entity=d['id'],action=action,value=None,
                                   expected_state=d['state'],expected_value=d.get('value')))
     accept_command_reply(d['id'],action,None,result)
-    say((curnt_ui.tr('Eingeschaltet', 'Switched on') if action=='on' else curnt_ui.tr('Ausgeschaltet', 'Switched off')) if result and result.get('ok') else curnt_ui.tr('Status prüfen', 'Check status'))
+    say(command_notice(result))
 
 
 def dimmable_light():
@@ -605,7 +625,10 @@ def draw():
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Auswählen', 'Select'),'');return
     text(room_name or curnt_ui.tr('Raumsteuerung', 'Room control'),8,23,304,24,19)
     # Room measurements always stay in the header, independent of selected category.
-    text(room_measurements(room_status),7,47,306,19,12,MUTED)
+    alerts=room_status.get('diagnostics') or []
+    summary=room_measurements(room_status)
+    if alerts:summary='! '+curnt_ui.tr(alerts[0].get('de',''),alerts[0].get('en',''))
+    text(summary,7,47,306,19,12,MUTED)
     if not categories:
         text(curnt_ui.tr('Keine Funktionen', 'No controls') if online else curnt_ui.tr('CURNT / HA verbinden', 'Connect CURNT / HA') if room else curnt_ui.tr('Räume in CURNT freigeben', 'Enable rooms in CURNT'),8,85,304,60,18,MUTED)
         footer(curnt_ui.tr('A halten: Liste', 'Hold A: List') if len(registry)>1 else '',curnt_ui.tr('Nächster Raum', 'Next room') if len(registry)>1 else '',''); return
@@ -619,7 +642,7 @@ def draw():
         screen.pen=(color.rgb(48,37,30) if kind=='climate' else color.rgb(45,41,28) if kind=='light' else color.rgb(26,35,43)) if focus==i else PANEL
         screen.shape(shape.rounded_rectangle(x+inset,y+inset,w-2*inset,h-2*inset,7))
         icon(kind,x+w//2,y+19,ink,not online)
-        label=(d['name'] if d and ('slot_id' in c or (kind=='light' and len(c['devices'])>1)) else
+        label=(curnt_ui.tr('Coverlicht','Cover lights') if d and d.get('ambient') else d['name'] if d and ('slot_id' in c or (kind=='light' and len(c['devices'])>1)) else
                kind_name(k) if d and d['id']==c['main'] and kind!='scene' else
                (d['name'] if d else kind_name(k)))
         if n==3:
@@ -633,6 +656,7 @@ def draw():
         if d:
             if kind=='climate': sub=curnt_ui.tr('Solltemperatur', 'Target temperature')
             elif kind=='light': sub=curnt_ui.tr('Ein · Aus', 'On · Off') if n==3 else curnt_ui.tr('Hoch Ein · Runter Aus', 'Up On · Down Off')
+            elif d.get('ambient'): sub=curnt_ui.tr('Aktiv','Active') if d.get('ambient_status')=='active' else curnt_ui.tr('Bereit','Ready') if d['state']=='on' else curnt_ui.tr('Aus','Off')
             elif d.get('toggle'): sub=curnt_ui.tr('Ein', 'On') if d['state']=='on' else curnt_ui.tr('Aus', 'Off')
             elif kind=='cover': sub='Position' if d['mode']=='value' else ''
             elif kind=='scene': sub=curnt_ui.tr('B aktivieren', 'B: Activate')
@@ -661,7 +685,7 @@ def draw():
             if i==focus:fill(x-11,105,22,2,ink)
         # Room status stays visible while category details change.
         c=categories[focus];d=selected();ink=device_ink(c,d);screen.pen=EDGE;screen.shape(shape.rounded_rectangle(7,111,306,88,8));screen.pen=PANEL;screen.shape(shape.rounded_rectangle(9,113,302,84,7))
-        label=(d['name'] if d and ('slot_id' in c or (c['kind']=='light' and len(c['devices'])>1)) else
+        label=(curnt_ui.tr('Coverlicht','Cover lights') if d and d.get('ambient') else d['name'] if d and ('slot_id' in c or (c['kind']=='light' and len(c['devices'])>1)) else
                kind_name(KINDS.index(c['kind'])) if d and d['id']==c['main'] else
                d['name'] if d else kind_name(KINDS.index(c['kind'])))
         text(label,12,114,296,22,17,ink)
@@ -680,7 +704,9 @@ def draw():
           curnt_ui.tr('Hoch: Ein · Runter: Aus', 'Up: On · Down: Off') if d and d['id'].startswith('light.') else
           '' if b_selects_room() else curnt_ui.tr('A halten: Raum', 'Hold A: Room') if len(registry)>1 else '')+(' · ' if len(registry)>1 and len(categories[focus]['devices'])>1 else '')+(curnt_ui.tr('B halten: Geräte', 'Hold B: Devices') if len(categories[focus]['devices'])>1 else '')
     hint = hint.strip(' ·')
-    if notice and time.ticks_diff(time.ticks_ms(),notice_at)<2500: hint=notice
+    if d and not d.get('available'):
+        detail=d.get('diagnostic') or {};hint=curnt_ui.tr(detail.get('de') or 'Nicht verfügbar',detail.get('en') or 'Unavailable')
+    if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000: hint=notice
     text(hint,6,196 if n<=3 else 199,308,18 if n<=3 else 16,12,WHITE if b_selects_room() else MUTED)
     footer('<' if n>1 else '',b,'>' if n>1 else '')
 
@@ -910,7 +936,7 @@ def run():
                 _curnt_session.display_off()
             continue
         if api_ready: startup=False
-        visible_notice=bool(notice and time.ticks_diff(now,notice_at)<2500)
+        visible_notice=bool(notice and time.ticks_diff(now,notice_at)<5000)
         redraw=(redraw or last_frame_at is None or visible_notice != last_frame_notice
                 or time.ticks_diff(now,last_frame_at)>=60000)
         if startup:

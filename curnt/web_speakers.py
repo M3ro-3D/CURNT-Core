@@ -2,7 +2,7 @@
 from html import escape
 import json
 from pathlib import Path
-from curnt.services import badgeware, dlna_audio, radio_browser, raumfeld_multiroom
+from curnt.services import badgeware, dlna_audio, radio_browser
 from curnt.services.tufty_audio_outputs import cached_outputs
 from curnt.web_unified_audio import render as speaker_editor
 from curnt.web_help import help_trigger
@@ -11,17 +11,26 @@ from curnt.web_silk_workspace import icon,trigger,field_search,dialog
 def render(path,csrf,language='de',ha_states=(),ha_enabled=False):
     path=Path(path);en=language=='en';t=lambda de,eng:eng if en else de;e=lambda value:escape(str(value),quote=True)
     hidden='<input type="hidden" name="csrf_token" value="'+e(csrf)+'"><input type="hidden" name="return_page" value="speakers">'
-    items=cached_outputs(path)+dlna_audio.cached(path)
+    from curnt.services import silk_discovery
+    snapshot=silk_discovery.read(path);identities=snapshot.get('audio_identity',{})
+    items=sorted(cached_outputs(path)+dlna_audio.cached(path),key=lambda x:(x.get('name','').casefold(),x.get('location','')))
+    technical=[]
     out='<section class="silk-speaker-page silk-workspace"><div class="silk-workspace-header"><h2>'+t('Lautsprecher','Speakers')+'</h2><div class="silk-toolbar">'+field_search('silk-speaker-list',t('Lautsprecher filtern','Filter speakers'))+'<button type="button" class="silk-action" id="speaker-discover">'+icon('search')+t('Geräte suchen','Find devices')+'</button>'+trigger('speaker-add',t('Hinzufügen','Add'),'add',True)+'</div></div>'
     out+='<p class="hint" id="speaker-discover-status" role="status" aria-live="polite"></p>'
     out+=speaker_editor(path,csrf,language,ha_states=ha_states,heading=False)
-    out+='<div class="silk-toolbar">'+trigger('speaker-groups',t('Multiroom','Multiroom'),'music')+trigger('speaker-help',t('Geräte fehlen?','Missing devices?'),'search')+trigger('audio-output-list',t('Erweitert','Advanced'),'plug')+'</div>'
-    out+=dialog('speaker-groups',t('Gemeinsam hören','Listen together'),'<form method="post" action="/system/raumfeld-multiroom">'+hidden+'<label class="speaker-setting"><span>'+t('Raumfeld-Lautsprecher in Spotify gruppieren','Group Raumfeld speakers in Spotify')+'</span><input type="checkbox" name="enabled" value="1"'+(' checked' if raumfeld_multiroom.enabled(path) else '')+'></label><p class="hint">'+t('Erlaubt, laufender Musik in weiteren Räumen beizutreten.','Allows more rooms to join currently playing music.')+'</p><button>'+t('Speichern','Save')+'</button></form>',language)
+    out+='<div class="silk-toolbar">'+trigger('speaker-help',t('Geräte fehlen?','Missing devices?'),'search')+trigger('audio-output-list',t('Erweitert','Advanced'),'plug')+'</div>'
     out+=dialog('speaker-help',t('Geräte fehlen?','Missing devices?'),'<p>'+t('Schalte den Lautsprecher ein und suche erneut. Schalte für Steckdosen Home Assistant frei und aktualisiere die Geräteliste. Spotify Connect-Geräte müssen in Spotify sichtbar sein.','Turn on the speaker and search again. For sockets, connect Home Assistant and refresh the device list. Spotify Connect devices must be visible in Spotify.')+'</p><form method="post" action="/diagnostics/reload">'+hidden+'<button class="secondary">'+t('Home-Assistant-Geräteliste aktualisieren','Refresh Home Assistant device list')+'</button></form><p><a href="/?page=integrations#ha-integration">'+t('Home Assistant verbinden','Connect Home Assistant')+'</a> · <a href="/?page=integrations#spotify-system">'+t('Spotify-Konten','Spotify accounts')+'</a></p>',language)
     out+=help_trigger('audio-compatibility',t('Kompatibilität & Einrichtung','Compatibility & setup'))
     advanced='<div class="speaker-toolbar"><button type="button" class="secondary" data-scan="raumfeld">'+t('Raumfeld suchen','Find Raumfeld')+'</button><button type="button" class="secondary" data-scan="ha">'+t('Home Assistant laden','Load Home Assistant')+'</button><button type="button" class="secondary" data-scan="dlna">'+t('DLNA suchen','Find DLNA')+'</button><button type="button" class="secondary" data-scan="dlna_clear">'+t('DLNA-Suchergebnisse löschen','Clear DLNA results')+'</button></div><div class="speaker-inventory">'
     for item in items:
+        loc=item.get('location','')
+        if item.get('source')=='raumfeld' and (silk_discovery.virtual_renderer(snapshot,loc,identities.get(loc,'')) or snapshot.get('at') and not any(r.get('url')==loc for r in snapshot.get('devices',[]))):
+            technical.append(item);continue
         advanced+='<details><summary>'+e(item.get('name',''))+' <small>'+e({'ha':'Home Assistant','dlna':'DLNA'}.get(item.get('source'),'Raumfeld'))+'</small></summary><code>'+e(item.get('location',''))+'</code></details>'
+    if technical:
+        advanced+='<details><summary>'+t('Technische / zuletzt erkannte Raumfeld-Ziele','Technical / last seen Raumfeld targets')+' ('+str(len(technical))+')</summary>'
+        for item in technical:advanced+='<details><summary>'+e(item.get('name',''))+'</summary><code>'+e(item.get('location',''))+'</code></details>'
+        advanced+='</details>'
     out+=dialog('audio-output-list',t('Erweiterte Geräteerkennung','Advanced device discovery'),advanced+'</div>'+radio_browser.render_output_aliases(path,csrf,language).replace('name="return_page" value="integrations"','name="return_page" value="speakers"'),language,wide=True)+'</section>'
     out+=STYLE+SCRIPT.replace('__CSRF__',json.dumps(csrf).replace('<',r'\u003c')).replace('__SCAN_SOURCES__',json.dumps(['raumfeld']+(['ha'] if ha_enabled else [])+['dlna']))
     return out

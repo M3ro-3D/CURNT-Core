@@ -20,6 +20,8 @@ from curnt.services.tufty_library import uri_valid
 LOG = logging.getLogger(__name__)
 MAX_SERIES = 30
 END_WINDOW = 2500  # milliseconds; Spotify has no atomic stop-at-end operation
+SERIES_END_WINDOW = 5000  # last chapter, only for bounded natural-end confirmation
+END_CONFIRM_DELAY = 1.5
 START_GRACE = 25
 MAX_GAP = 20
 
@@ -61,8 +63,9 @@ def set_enabled(token_path, value):
         atomic_write_json(settings_path(token_path), {'enabled': value}, mode=0o600)
         if not value:
             doc = _read(runtime)
-            if 'run' in doc:
-                doc.pop('run')
+            if 'run' in doc or 'paused_run' in doc:
+                doc.pop('run',None)
+                doc.pop('paused_run',None)
                 atomic_write_json(runtime, doc, mode=0o600)
 
 
@@ -103,8 +106,16 @@ def active(private_dir):
     try:
         doc = _read(runtime_dir(private_dir) / 'spotify_listening.json')
         auth = direct.credentials(Path(private_dir) / 'spotify_direct_tokens.json')
-        return bool(doc.get('authorization_id') == auth.get('authorization_id') and
-                    ((enabled(Path(private_dir) / 'spotify_direct_tokens.json') and doc.get('run')) or (doc.get('sleep') or {}).get('status') in ('running', 'pausing')))
+        if doc.get('authorization_id')!=auth.get('authorization_id'):return False
+        resume=False
+        if doc.get('paused_run'):
+            mark=_read(runtime_dir(private_dir)/'spotify_listening_intent.json')
+            resume=(mark.get('authorization_id')==auth.get('authorization_id')
+                    and mark.get('action')=='/me/player/play'
+                    and mark.get('at',0)>=doc['paused_run']['paused_at']
+                    and 0<=time.time()-mark['at']<=START_GRACE)
+        return bool((enabled(Path(private_dir)/'spotify_direct_tokens.json') and (doc.get('run') or resume))
+                    or (doc.get('sleep') or {}).get('status') in ('running','pausing'))
     except (OSError, ValueError):
         return False
 
@@ -139,11 +150,45 @@ def _sorted(row):
     return sorted(row['episodes'], key=lambda x: x['number'])
 
 
+def _public_series(rows):
+    return [{'id':r['id'],'name':r['name'],'current':r['current'],'count':len(r['episodes']),'finished':r.get('finished',False),
+             'current_episode':next((e for e in r['episodes'] if e['album_uri']==r['current']),None)}
+            for r in rows.values()]
+
+
 def public_series(p):
     with direct.token_lock(runtime_path(p)):
-        return [{'id':r['id'],'name':r['name'],'current':r['current'],'count':len(r['episodes']),'finished':r.get('finished',False),
-                 'current_episode':next((e for e in r['episodes'] if e['album_uri']==r['current']),None)}
-                for r in library(p).values()]
+        return _public_series(library(p))
+
+
+def _recency(value):
+    import math
+    return value if type(value) in (int,float) and math.isfinite(value) and value > 0 else 0
+
+
+def series_suggestion(rows, saved_bookmarks=()):
+    """One account-scoped suggestion; never start playback or query Spotify."""
+    candidates = []
+    for row in rows.values():
+        episodes = row['episodes']
+        ep = next((e for e in episodes if e['album_uri']==row['current']), None)
+        if row.get('finished') or not ep or ep.get('completed'):
+            continue
+        def heard(e):
+            return max(_recency(e.get('last_listened_at')), _recency(e.get('completed_at')),
+                       _recency((e.get('position') or {}).get('saved_at')))
+        last = max((heard(e) for e in episodes), default=0)
+        completed = max((e for e in episodes if e.get('completed') and _recency(e.get('completed_at'))),
+                        key=lambda e:e['completed_at'], default=None)
+        pos = ep.get('position')
+        bookmark = next((b for b in saved_bookmarks if b.get('album_uri')==ep['album_uri']), None)
+        if bookmark and _recency(bookmark.get('saved_at')) > max(_recency(ep.get('restart_at')), _recency((pos or {}).get('saved_at'))):
+            pos = bookmark
+        candidates.append(((last, any(e.get('completed') for e in episodes)), {'series_id': row['id'], 'name': row['name'],
+            'album_uri':ep['album_uri'], 'episode_name':ep['name'], 'number':ep['number'],
+            'resume':bool(pos), 'position':pos,
+            'last_completed_album':completed['album_uri'] if completed else None}))
+    return max(candidates, key=lambda item:item[0])[1] if candidates else None
 
 
 def detail(p, series_id):
@@ -252,23 +297,83 @@ def _same(job, payload):
                 payload.get('device_id') and _context(payload) == job['context'])
 
 
+def _clear_series_run(doc, series, album=None):
+    for key in ('run','paused_run'):
+        run=doc.get(key) or {}
+        if run.get('series')==series and (album is None or run.get('context')==album):
+            doc.pop(key,None)
+
 def _finish_series(p, doc, rows, row, ep):
     ep['completed'] = True
+    ep['completed_at'] = time.time()
     ep.pop('position', None)
     later = [e for e in _sorted(row) if e['number'] > ep['number']]
     row['current'] = later[0]['album_uri'] if later else None
     row['finished']=not later
-    if (doc.get('run') or {}).get('series')==row['id']:doc.pop('run', None)
+    _clear_series_run(doc,row['id'])
     save_library(p, rows)
+
+
+def playback_intent(token_path, method, path):
+    """Persist only explicit timeline-changing writes, never tokens/URI/body.
+    Record the intent even if Spotify's reply is ambiguous. A late stop/skip
+    requested by CURNT must not be mistaken for natural completion."""
+    endpoint=path.split('?',1)[0]
+    if (method,endpoint) not in {
+        ('PUT','/me/player/play'),('PUT','/me/player/pause'),
+        ('PUT','/me/player/seek'),('PUT','/me/player'),
+        ('POST','/me/player/next'),('POST','/me/player/previous'),
+        ('PUT','/me/player/shuffle'),('PUT','/me/player/repeat'),
+    }: return
+    from curnt.services.spotify_runtime import runtime_dir
+    try:
+        auth=direct.credentials(token_path).get('authorization_id')
+        if auth:
+            atomic_write_json(runtime_dir(Path(token_path).parent)/'spotify_listening_intent.json',
+                              {'authorization_id':auth,'at':time.time(),'id':secrets.token_hex(8),'action':endpoint},mode=0o600)
+    except (OSError,ValueError,RuntimeError):
+        LOG.warning('Spotify listening intent could not be recorded')
+
+def _intent(p):
+    try:
+        mark=_read(runtime_path(p).with_name('spotify_listening_intent.json'))
+        return mark.get('id') if mark.get('authorization_id')==bookmarks.identity(p) else None
+    except (OSError,ValueError,RuntimeError): return None
+
+def _terminal_sample(run,payload,sample,good,same_device):
+    if payload.get('playing') is not False: return None
+    # Spotify Connect can clear both item and active device when an album ends.
+    # This is NOT a transport error: state() marks a valid empty player result.
+    if payload.get('context_missing') is True and not sample and not payload.get('device_id') and not payload.get('source'):
+        return 'idle'
+    if good and same_device and payload.get('shuffle') is False and payload.get('repeat')=='off' and sample.get('track_uri')==run['tracks'][-1]:
+        if sample['duration_ms']-sample['position_ms']<=300: return 'finished'
+        if sample['position_ms']<=300: return 'reset'
+    return None
 
 
 def _series_observe(p, doc, payload, now):
     run = doc.get('run')
-    if not run:
-        return None
     if not enabled(p.token_path):
         doc.pop('run', None)
+        doc.pop('paused_run',None)
         return None
+    if not run:
+        paused=doc.get('paused_run')
+        if not paused:return None
+        if not 0<=now-paused['paused_at']<=7*86400:
+            doc.pop('paused_run',None)
+            return None
+        if payload.get('playing') is not True:return None
+        sample=_sample(payload)
+        doc.pop('paused_run',None)
+        if not (_same(paused,payload) and sample.get('album_uri')==paused['context']
+                and sample.get('track_uri') in paused['tracks']
+                and payload.get('shuffle') is False and payload.get('repeat')=='off'):
+            return None
+        run={k:paused[k] for k in ('series','context','device','target','tracks')}
+        run['started']=now
+        doc['run']=run
     rows = library(p)
     row = rows.get(run['series'])
     ep = next((x for x in row['episodes'] if x['album_uri'] == run['context']), None) if row else None
@@ -288,34 +393,73 @@ def _series_observe(p, doc, payload, now):
         _finish_series(p,doc,rows,row,ep)
         return None
     previous = run.get('last')
-    # Only a final, actually playing chapter close to its end, followed after
-    # the expected boundary by another confirmed sample on that exact device.
-    # An idle/no-device sample, a long gap, repeat/shuffle, or early skip never counts.
-    if previous and same_device and previous.get('last') and previous.get('playing'):
-        delta = now - previous['at']
-        remaining = previous['remaining']
-        if (0 <= remaining <= END_WINDOW and remaining/1000 <= delta <= MAX_GAP
-            and payload.get('shuffle') is False and payload.get('repeat') == 'off'
-            and ((good and sample['track_uri'] == run['tracks'][-1] and not payload.get('playing') and sample['duration_ms']-sample['position_ms'] <= 300)
-                 or (not good and sample and _context(payload) != run['context']))):
-            _finish_series(p, doc, rows, row, ep)
+    intent = _intent(p)
+    pending = run.get('end_candidate')
+    terminal = _terminal_sample(run,payload,sample,good,same_device)
+    if pending:
+        # Never turn an ambiguous device loss into a completion after a long
+        # outage, manual command, another playing item, or a stale restart.
+        age=now-pending['at']
+        if (terminal and 0<=age<=MAX_GAP and intent==pending.get('intent')
+                and terminal in ('idle','reset','finished')):
+            if age<END_CONFIRM_DELAY: return max(.5,END_CONFIRM_DELAY-age)
+            _finish_series(p,doc,rows,row,ep)
+            return None
+        run.pop('end_candidate',None)
+        if terminal or not good:
+            doc.pop('run',None)
+            return None
+    if previous and previous.get('last') and previous.get('playing'):
+        delta = now-previous['at']
+        remaining=previous['remaining']
+        # Existing jobs without an intent field need a fresh playing sample
+        # before any automatic completion after upgrading.
+        unchanged='intent' in previous and previous.get('intent')==intent
+        natural=0<=remaining<=SERIES_END_WINDOW and remaining/1000<=delta<=MAX_GAP and unchanged
+        if natural and terminal=='finished':
+            _finish_series(p,doc,rows,row,ep)
+            return None
+        if natural and terminal in ('idle','reset'):
+            run['end_candidate']={'at':now,'intent':intent}
+            return END_CONFIRM_DELAY
+        if (0<=remaining<=END_WINDOW and remaining/1000<=delta<=MAX_GAP
+                and unchanged and same_device and payload.get('shuffle') is False
+                and payload.get('repeat')=='off' and not good and sample
+                and _context(payload)!=run['context']):
+            _finish_series(p,doc,rows,row,ep)
             return None
     if not good or payload.get('shuffle') is not False or payload.get('repeat') != 'off':
         doc.pop('run', None)
         return None
+    if terminal=='reset' and previous and previous.get('last') and previous.get('playing'):
+        # The Connect playhead may reset after a stop; do not overwrite the
+        # actual saved position with a synthetic zero on an uncertain end.
+        doc.pop('run',None)
+        return None
+    first_playing = not run.get('seen_playing') and payload.get('playing') is True
+    if payload.get('playing') is True:run['seen_playing'] = True
     run['seen'] = True
     remaining = sample['duration_ms'] - sample['position_ms']
     last = sample['track_uri'] == run['tracks'][-1]
     pos = _position(sample)
     prev_pos = ep.get('position') or {}
+    changed = False
     if (pos['saved_at'] > prev_pos.get('saved_at', 0) and
         (pos['track_uri'] != prev_pos.get('track_uri') or not payload.get('playing') or
-         pos['saved_at'] - prev_pos.get('saved_at', 0) >= 30 or (last and remaining <= END_WINDOW))):
+         pos['saved_at'] - prev_pos.get('saved_at', 0) >= 30 or (last and remaining <= SERIES_END_WINDOW))):
         ep['position'] = pos
-        save_library(p, rows)
-    run['last'] = {'at': now, 'remaining': remaining, 'last': last, 'playing': payload.get('playing') is True}
+        changed = True
+    if payload.get('playing') is True and (first_playing or changed):
+        ep['last_listened_at'] = now
+        changed = True
+    if changed:save_library(p, rows)
+    run['last'] = {'at': now, 'remaining': remaining, 'last': last, 'playing': payload.get('playing') is True,'intent':intent}
     if not payload.get('playing'):
-        # The saved position is sufficient; a new explicit start resumes it.
+        # Keep a bounded, exact-device resume hint, without polling a paused
+        # secondary account indefinitely or maintaining end evidence.
+        if run.get('seen_playing'):
+            doc['paused_run']={k:run[k] for k in ('series','context','device','target','tracks')}
+            doc['paused_run']['paused_at']=now
         doc.pop('run', None)
         return None
     if last and remaining <= 12000:
@@ -438,8 +582,9 @@ def unavailable(p,reason):
         now=time.time();changed=False
         hard=reason in ('rate_limited','quota_exceeded','authorization_failed','not_authorized')
         run=doc.get('run')
-        if run and (hard or now-(run.get('last') or {}).get('at',run['started'])>MAX_GAP):
+        if run and (hard or run.get('end_candidate') or now-(run.get('last') or {}).get('at',run['started'])>MAX_GAP):
             doc.pop('run');changed=True
+        if reason in ('authorization_failed','not_authorized') and doc.pop('paused_run',None):changed=True
         job=doc.get('sleep') or {}
         if job.get('status') in ('running','pausing') and (hard or now-job.get('last_seen',0)>MAX_GAP):
             _status(job,'error','Spotify nicht verlässlich erreichbar; keine weitere Wiedergabeaktion.')
@@ -449,7 +594,13 @@ def unavailable(p,reason):
 
 def state(cfg, p, data, target):
     data['series_supported'] = enabled(p.token_path)
-    data['series'] = public_series(p) if data['series_supported'] else []
+    data['series'] = []
+    data['series_suggestion'] = None
+    if data['series_supported']:
+        with direct.token_lock(runtime_path(p)):
+            rows = library(p)
+            data['series'] = _public_series(rows)
+            data['series_suggestion'] = series_suggestion(rows, data.get('bookmarks') or [])
     doc = jobs(p)
     job = doc.get('sleep') or {}
     if job.get('target') == target:
@@ -519,7 +670,7 @@ def execute(cfg, private, payload, api):
                 raise ValueError('Reihe nicht gefunden')
             if action == 'series_remove':
                 rows.pop(row['id'])
-                if (doc.get('run') or {}).get('series') == row['id']:doc.pop('run')
+                _clear_series_run(doc,row['id'])
                 save_jobs(p,doc);save_library(p, rows)
             else:
                 album = payload.get('album_uri') if action in ('series_select','series_remove_episode') else row['current']
@@ -529,7 +680,7 @@ def execute(cfg, private, payload, api):
                 if action == 'series_select':
                     row['current'] = album
                     row['finished']=False
-                    if (doc.get('run') or {}).get('series') == row['id']:doc.pop('run')
+                    _clear_series_run(doc,row['id'])
                     save_library(p,rows);save_jobs(p,doc)
                 elif action == 'series_remove_episode':
                     row['episodes'].remove(ep)
@@ -539,9 +690,7 @@ def execute(cfg, private, payload, api):
                     if not row['episodes']:
                         row['current'] = None
                         row['finished'] = False
-                    run = doc.get('run') or {}
-                    if run.get('series') == row['id'] and run.get('context') == album:
-                        doc.pop('run', None)
+                    _clear_series_run(doc,row['id'],album)
                     save_jobs(p,doc);save_library(p,rows)
                 elif action == 'series_complete':
                     if payload.get('album_uri') != album:raise ValueError('Folge wurde geändert')
@@ -551,7 +700,6 @@ def execute(cfg, private, payload, api):
                     if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Audio-Gruppenwechsel läuft')
                     radio = raumfeld_radio.state(Path(api.SETTINGS).parent,api.radio_target(cfg))
                     if radio and radio.get('playing'):raise ValueError('Radio zuerst pausieren')
-                    device = _validated_target(p,target)
                     tracks = album_tracks(p,album)
                     stored = ep.get('position')
                     bm = bookmarks.find(p,album)
@@ -563,13 +711,18 @@ def execute(cfg, private, payload, api):
                     spotify_profiles.verify(cfg)
                     if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Audio-Gruppenwechsel läuft')
                     if mixed_music.enabled(cfg,api):mixed_music.stop_ma_if_playing(cfg,api)
-                    p.command('shuffle',False,device_id=device);p.command('repeat','off',device_id=device)
-                    p._api('/me/player/play?'+urlencode({'device_id':device}),'PUT',body)
+                    from contextlib import nullcontext
+                    preparation=p.playback_target(target,exact=True) if callable(getattr(type(p),'playback_target',None)) else nullcontext((_validated_target(p,target),None))
+                    with preparation as (device,_):
+                        from curnt.services.spotify_direct import ordered_start
+                        ordered_start(p,device,body)
+                    raumfeld_radio.invalidate(Path(api.SETTINGS).parent,api.radio_target(cfg))
                     ep['completed']=False
                     if restart:
                         ep.pop('position',None)
                         ep['restart_at']=time.time()
                     save_library(p,rows)
+                    doc.pop('paused_run',None)
                     doc['run']={'series':row['id'],'context':album,'device':device,'target':target,'tracks':tracks,'started':time.time()}
                     if (doc.get('sleep') or {}).get('status') in ('running','pausing'):_status(doc['sleep'],'cancelled','Neue Folge gestartet.')
                     save_jobs(p,doc)
@@ -580,9 +733,25 @@ def execute(cfg, private, payload, api):
             if job.get('id') != payload.get('value') or job.get('target') != target or job.get('status') != 'running':
                 raise ValueError('Sleep-Timer wurde geändert oder Pause bereits gesendet')
             _status(job,'cancelled','Sleep-Timer beendet.');save_jobs(p,doc)
+        elif action == 'sleep_extend':
+            job = doc.get('sleep') or {}
+            now = time.time()
+            if job.get('id') != payload.get('value') or job.get('target') != target or job.get('status') != 'running':
+                raise ValueError('Sleep-Timer wurde geändert oder Pause bereits gesendet')
+            if not 0 <= now-job.get('last_seen',0) <= MAX_GAP:
+                raise ValueError('Wiedergabe nicht verlässlich erreichbar')
+            if job['mode'] != 'end' and job.get('deadline',0) <= now:
+                raise ValueError('Sleep-Timer läuft bereits ab')
+            # Update the existing, room-bound job atomically. No playback write
+            # or new Spotify request; its existing observer validates the context.
+            deadline = (now if job['mode']=='end' else job['deadline']) + 900
+            if deadline-now > 4*3600:
+                raise ValueError('Maximal vier Stunden Restzeit')
+            job.update(mode='extended',deadline=deadline)
+            save_jobs(p,doc)
         elif action == 'sleep_start':
             mode = payload.get('value')
-            if type(mode) is not int and mode != 'end' or mode not in (15,30,60,'end'):
+            if type(mode) is not int and mode != 'end' or mode not in (15,30,45,60,'end'):
                 raise ValueError('Ungültige Sleep-Timer-Dauer')
             if type(payload.get('fade')) is not bool or type(payload.get('save')) is not bool:
                 raise ValueError('Sleep-Timer-Einstellungen bestätigen')

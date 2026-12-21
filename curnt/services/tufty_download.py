@@ -18,6 +18,7 @@ APP_LABELS = {
     'curnt_room': 'ROOM CONTROL',
     'curnt_timer': 'TIMER',
     'curnt_hub': 'CURNT HUB',
+    'curnt_av': 'AV',
 }
 FONT_OTA_PATH = "system/assets/fonts/CURNT-Sora-Medium.af"
 FONT_USB_PATH = "assets/fonts/CURNT-Sora-Medium.af"
@@ -42,6 +43,9 @@ def enabled_apps(doc: dict, key: str) -> tuple[str, ...]:
         selected.append('curnt_timer')
     if 'curnt_timer' in selected and len(selected) > 1:
         selected.append('curnt_hub')
+    if badgeware.hardware_type(item) in ('presto','android'):
+        from curnt.services.av import enabled
+        if enabled(doc,key,item):selected.append('curnt_av')
     return tuple(selected)
 
 

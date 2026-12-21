@@ -1,4 +1,4 @@
-"""Opt-in room membership for Raumfeld's comma-separated Spotify source names.
+"""Capability-driven room membership for Raumfeld's comma-separated Spotify source names.
 Logical room names never replace the actual provider address for writes.
 """
 import json
@@ -12,20 +12,30 @@ def path_for(private_dir=None):
     return root / 'tufty_music.json'
 
 def enabled(private_dir=None):
-    try:
-        return json.loads(path_for(private_dir).read_text(encoding='utf-8')).get(KEY) is True
-    except (OSError,ValueError,AttributeError):
-        return False
+    """Use local discovery evidence, not a user permission or a network probe."""
+    from curnt.services import silk_discovery, tufty_timer_audio
+    root=path_for(private_dir).parent
+    if root.parent.name=='spotify-accounts':root=root.parent.parent
+    snapshot=silk_discovery.read(root)
+    return bool((snapshot.get('raumfeld_topology') or {}).get('rooms') or
+                any(d.get('kind')=='raumfeld' for d in snapshot.get('devices',[]) if isinstance(d,dict)) or
+                tufty_timer_audio.cached_speakers(root))
 
-def save(private_dir, value):
+def migrate(private_dir):
+    """Remove obsolete permission; preserve independent radio preference."""
     from curnt.services import badgeware
     from curnt.atomic_io import atomic_write_json
-    if type(value) is not bool: raise ValueError('Invalid multiroom setting')
     path=path_for(private_dir)
+    if KEY not in badgeware.load(path):return
     with badgeware.locked(path) as doc:
-        doc.setdefault("raumfeld_radio",doc.get(KEY,False) is True)
-        doc[KEY]=value
-        atomic_write_json(path,doc,mode=0o600)
+        if KEY in doc:
+            doc.pop(KEY)
+            atomic_write_json(path,doc,mode=0o600)
+
+def save(private_dir, value):
+    # Compatibility for older open forms: never restore the obsolete key.
+    if type(value) is not bool:raise ValueError('Invalid multiroom setting')
+    migrate(private_dir)
 
 def members(source):
     if not isinstance(source,str) or ',' not in source:return ()

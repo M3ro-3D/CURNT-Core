@@ -1,4 +1,4 @@
-"""Room-scoped chime editor; speaker discovery remains under Integrations."""
+"""Room-scoped chime editor; speaker discovery is centrally under Devices."""
 from html import escape
 from curnt.services import badgeware
 

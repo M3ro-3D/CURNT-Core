@@ -15,6 +15,10 @@ def url(key, page='device'):
         raise ValueError('Invalid Badgeware page')
     return '/?' + urlencode({'page': page, 'device': PREFIX + key})
 
+def app_matrix_link(key, language='de'):
+    label='Manage apps' if language=='en' else 'Apps verwalten'
+    return '<div class="bw-app-access"><a class="button secondary" href="/?page=multi#app-matrix-'+esc(key)+'">'+label+'</a></div>'
+
 def items(path):
     try:
         return badgeware.entries(badgeware.load(path))
@@ -52,6 +56,40 @@ def tab_items(path, selected=''):
 def tabs(path, selected=''):
     return ''.join(tab_items(path, selected))
 
+def app_matrix_panel(path,doc,hidden,language):
+    from pathlib import Path
+    from curnt.services.tufty_library import CATEGORIES
+    en=language=='en'
+    def t(de,eng):return esc(eng if en else de)
+    matrix=badgeware.app_matrix(doc,Path(path))
+    states=badgeware.entries(doc)
+    labels={'music':'Music','room':'Room','timer':'Timer','print':'Print','av':'AV'}
+    if not matrix:return ''
+    out='<details id="app-matrix" class="silk-card" style="margin-top:16px"><summary>'+t('Anwendungen verwalten','Manage applications')+'</summary><form method="post" action="/multi/badgeware/apps">'+hidden+'<input type="hidden" name="revision" value="'+badgeware.matrix_revision(matrix)+'"><div style="overflow-x:auto"><table class="silk-app-matrix"><thead><tr><th>'+t('Gerät','Device')+'</th>'+''.join('<th>'+v+'</th>' for v in labels.values())+'</tr></thead><tbody>'
+    for key,row in matrix.items():
+        name=states[key]['name']
+        out+='<tr id="app-matrix-'+esc(key)+'"><th scope="row"><a href="'+esc(url(key,'applications'))+'">'+esc(name)+'</a></th>'
+        for app,(active,editable) in row.items():
+            label=esc(name+' · '+labels[app])
+            if editable:control='<input type="checkbox" name="app" value="'+esc(key+'|'+app)+'" aria-label="'+label+'"'+(' checked' if active else '')+'>'
+            else:control='<span title="'+t('Bereits fest eingerichtet' if active else 'Zuerst einrichten oder nicht unterstützt','Already configured' if active else 'Set up first or not supported')+'">'+('✓' if active else '—')+'</span>'
+            out+='<td>'+control+'</td>'
+        out+='</tr>'
+    out+='</tbody></table></div><p class="hint">'+t('Raumfreigaben, Konten und Druckersteuerung werden hier nicht erteilt. Nicht verfügbare Apps zuerst am Gerät einrichten.','Room permissions, accounts and printer control are not granted here. Set up unavailable apps on the device first.')+'</p><button>'+t('Anwendungen speichern','Save applications')+'</button></form></details>'
+    prefs=doc.get('music_preferences') or {}
+    cats=badgeware.media_categories({'music_preferences':prefs},'defaults')
+    sorts=badgeware.media_sort({'music_preferences':prefs},'defaults')
+    pod=badgeware.podcast_mode({'music_preferences':prefs},'defaults')
+    category_labels={'playlists':('Playlists','Playlists'),'podcasts':('Podcasts','Podcasts'),'artists':('Künstler','Artists'),'albums':('Alben','Albums'),'tracks':('Lieblingssongs','Liked songs')}
+    sort_labels={'spotify':('Bibliotheksreihenfolge','Library order'),'alphabetical':('Alphabetisch','Alphabetical'),'recent':('Zuletzt gehört','Recently played')}
+    out+='<details id="music-defaults" class="silk-card" style="margin-top:12px"><summary>'+t('Standard-Musikbibliothek','Default music library')+'</summary><form method="post" action="/multi/badgeware/media-defaults">'+hidden+'<p class="hint">'+t('Gilt für Geräte ohne eigene Bibliothekseinstellungen. Konten, Musikquelle und Player-Layout bleiben gerätespezifisch.','Applies to devices without custom library settings. Accounts, music source and player layout stay device-specific.')+'</p><div style="overflow-x:auto"><table class="silk-app-matrix"><thead><tr><th>'+t('Bibliothek','Library')+'</th><th>'+t('Anzeigen','Show')+'</th><th>'+t('Sortierung','Sort')+'</th></tr></thead><tbody>'
+    for cat in CATEGORIES:
+        label=t(*category_labels[cat])
+        out+='<tr><th scope="row">'+label+'</th><td>'+('✓' if cat=='playlists' else '<input type="checkbox" name="media_'+cat+'" value="1" aria-label="'+label+'"'+(' checked' if cat in cats else '')+'>')+'</td><td><select name="sort_'+cat+'" aria-label="'+t('Sortierung','Sort')+' · '+label+'">'+''.join('<option value="'+v+'"'+(' selected' if sorts[cat]==v else '')+'>'+t(*labels)+'</option>' for v,labels in sort_labels.items())+'</select></td></tr>'
+    out+='</tbody></table></div><label>'+t('Podcast-Wiedergabe','Podcast playback')+' <select name="podcast_mode"><option value="episodes"'+(' selected' if pod=='episodes' else '')+'>'+t('Folge auswählen','Choose episode')+'</option><option value="latest"'+(' selected' if pod=='latest' else '')+'>'+t('Neueste Folge starten','Play latest episode')+'</option></select></label><div><button>'+t('Standards speichern','Save defaults')+'</button></div></form></details>'
+    out+='<script>(()=>{const open=()=>{const el=document.getElementById(location.hash.slice(1));if(el&&["app-matrix","music-defaults"].includes(el.id)){el.open=true;el.scrollIntoView({block:"nearest"});}else if(el&&el.id.startsWith("app-matrix-")){const panel=document.getElementById("app-matrix");if(panel){panel.open=true;el.scrollIntoView({block:"center",inline:"nearest"});}}};open();window.addEventListener("hashchange",open);window.addEventListener("pageshow",()=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(open))));})();</script><style>.silk-app-matrix{width:100%;border-collapse:collapse;font-size:.88rem;margin:10px 0}.silk-app-matrix th,.silk-app-matrix td{padding:9px 8px;border-bottom:1px solid var(--line,#ccc);text-align:center;white-space:nowrap}.silk-app-matrix tr:target{background:#e8e8df;outline:2px solid #66665f;outline-offset:-2px}.bw-app-access{display:flex;justify-content:flex-end;margin:0 0 12px}.silk-app-matrix th:first-child{text-align:left;white-space:normal}.silk-app-matrix select{min-width:120px}.silk-app-matrix input[type=checkbox]{width:auto;margin:0}.silk-card>summary{cursor:pointer;font-weight:600}.silk-card form{margin:10px 0 0}</style>'
+    return out
+
 def render(path, csrf, language='de'):
     en = language == 'en'
     def t(de, eng): return esc(eng if en else de)
@@ -68,9 +106,17 @@ def render(path, csrf, language='de'):
         apps=[APP_LABELS[a] for a in enabled_apps(doc,key) if a!='curnt_hub']
         tags=''.join('<span class="silk-tag">'+esc(a.title())+'</span>' for a in apps) or '<span class="silk-tag">'+t('Keine Anwendung','No application')+'</span>'
         ident='remove-device-'+key
-        rows.append('<article class="silk-card" data-badgeware-id="'+esc(key)+'" data-silk-card="'+esc(item['name']+' '+hardware_name(item))+'"><div class="silk-card-head">'+hardware_icon(item)+'<div><div class="silk-card-title">'+esc(item['name'])+'</div><div class="silk-card-meta">'+esc(hardware_name(item))+'</div></div></div><div class="silk-app-tags">'+tags+'</div><div class="silk-card-actions"><a class="silk-link-button" href="'+esc(url(key,'device'))+'">'+icon('edit')+t('Gerät','Device')+'</a><a class="silk-link-button" href="'+esc(url(key,'applications'))+'">'+t('Apps','Apps')+'</a>'+'<button type="button" class="silk-action silk-danger" data-silk-open="'+esc(ident)+'">'+t('Entfernen','Remove')+'</button>'+'</div></article>')
-        dialogs.append(dialog(ident,item['name'],'<form method="post" action="/multi/badgeware/remove" onsubmit="return confirm(&#39;'+t('Dieses Gerät wirklich entfernen?','Remove this device?')+'&#39;)">'+hidden+'<input type="hidden" name="badgeware_id" value="'+esc(key)+'"><p class="hint">'+t('Geräteprofil und Zugriffsberechtigung entfernen.','Remove this device profile and access permission.')+'</p><button class="danger">'+t('Gerät entfernen','Remove device')+'</button></form>',language))
-    cards='<section id="badgeware-devices" class="silk-workspace"><div class="silk-workspace-header"><h2>'+t('Fernbedienungen','Remotes')+'</h2><div class="silk-toolbar">'+field_search('silk-device-list',t('Geräte filtern','Filter devices'))+trigger('silk-new-remote',t('Hinzufügen','Add'),'add',True)+'</div></div><div id="silk-device-list" class="silk-card-grid">'+''.join(rows)+'</div>'+('' if rows else '<p class="silk-empty">'+t('Noch keine Fernbedienung eingerichtet.','No remotes set up.')+'</p>')+''.join(dialogs)+'</section>'
+        from curnt.services import device_registry as registry
+        rid=badgeware.resolved_fixed_room(doc,key)
+        room=(doc.get('room_control_rooms') or {}).get(rid,{}).get('name')
+        state=t('Profil eingerichtet','Profile configured')
+        fields='<dl class="silk-card-data"><dt>'+t('Standardraum','Default room')+'</dt><dd>'+esc(room or t('Nicht festgelegt','Not set'))+'</dd><dt>'+t('Status','Status')+'</dt><dd>'+state+'</dd></dl>'
+        rows.append('<article class="silk-card" data-badgeware-id="'+esc(key)+'" data-silk-card="'+esc(item['name']+' '+hardware_name(item)+' '+(room or ''))+'"><div class="silk-card-head">'+hardware_icon(item)+'<div><div class="silk-card-title">'+esc(item['name'])+'</div><div class="silk-card-meta">'+esc(hardware_name(item))+'</div></div></div>'+fields+'<div class="silk-app-tags">'+tags+'</div><div class="silk-card-actions"><a class="silk-link-button" href="'+esc(url(key,'device'))+'">'+icon('edit')+t('Gerät','Device')+'</a><a class="silk-link-button" href="'+esc(url(key,'applications'))+'">'+t('Apps','Apps')+'</a>'+trigger(ident,t('Verwalten','Manage'),'device')+'</div></article>')
+        content='<form method="post" action="/multi/badgeware/remove" onsubmit="return confirm(&#39;'+t('Dieses Gerät wirklich entfernen?','Remove this device?')+'&#39;)">'+hidden+'<input type="hidden" name="badgeware_id" value="'+esc(key)+'"><p class="hint">'+t('Geräteprofil und Zugriffsberechtigung entfernen.','Remove this device profile and access permission.')+'</p><p>'+t('Anwendungen: ','Applications: ')+esc(', '.join(apps) or '–')+'</p><button class="silk-action silk-danger">'+t('Gerät entfernen','Remove device')+'</button></form>'
+        if not item.get('web_remote'):
+            content+='<hr><form method="post" action="/system/device-inventory" onsubmit="return confirm(&#39;'+t('Alten Gerätezugang widerrufen?','Revoke old device access?')+'&#39;)">'+hidden+'<input type="hidden" name="badgeware_id" value="'+esc(key)+'"><input type="hidden" name="revision" value="'+registry.revision([key,item['token']])+'"><p>'+t('Beim Ersetzen bleiben Raum, Apps und Freigaben erhalten. Das alte Gerät verliert den Zugang; das neue muss erneut gekoppelt werden.','Replacement retains room, apps and permissions. The old device loses access; pair the new one again.')+'</p><button name="operation" value="remote_replace">'+t('Gerät ersetzen','Replace device')+'</button></form>'
+        dialogs.append(dialog(ident,item['name'],content,language))
+    cards='<section id="badgeware-devices" class="silk-workspace"><div class="silk-workspace-header"><h2>'+t('Fernbedienungen','Remotes')+'</h2><div class="silk-toolbar">'+field_search('silk-device-list',t('Geräte filtern','Filter devices'))+trigger('silk-new-remote',t('Hinzufügen','Add'),'add',True)+'</div></div><div id="silk-device-list" class="silk-card-grid">'+''.join(rows)+'</div>'+('' if rows else '<p class="silk-empty">'+t('Noch keine Fernbedienung eingerichtet.','No remotes set up.')+'</p>')+''.join(dialogs)+app_matrix_panel(path,doc,hidden,language)+'</section>'
     form=dialog('silk-new-remote',t('Fernbedienung hinzufügen','Add remote'),form.replace('id="multi-badgeware" hidden','id="multi-badgeware"').replace('<h4>'+t('Fernbedienung hinzufügen','Add remote')+'</h4>',''),language)
     return form, cards
 
@@ -201,7 +247,7 @@ def device_body(path, key, csrf, language='de', message=''):
     from curnt.services.tufty_download import enabled_apps, APP_LABELS
     selected_apps = enabled_apps(doc, key)
     if not selected_apps:
-        out += '<p class="bw-app-notice" role="status">' + t('Aktiviere zuerst mindestens eine App unter Anwendungen.', 'Enable at least one app under Applications first.') + ' <a href="' + esc(url(key, 'applications')) + '">' + t('Zur App-Konfiguration', 'Configure apps') + '</a></p>'
+        out += '<p class="bw-app-notice" role="status">' + t('Aktiviere zuerst mindestens eine App in der zentralen App-Auswahl.', 'Enable at least one app in the central app matrix first.') + ' <a href="' + esc('/?page=multi#app-matrix-'+key) + '">' + t('Zur App-Konfiguration', 'Configure apps') + '</a></p>'
     if is_web:
         from curnt.web_remote_auth import active_count
         out += '<p class="bw-status">'+t('Apps und Räume freigeben, dann Benutzername und Passwort festlegen. HTTP nur im vertrauenswürdigen Heimnetz.','Enable apps and rooms, then set the username and password. Use HTTP only on your trusted home network.')+'</p><p><a href="/remote" target="_blank" rel="noopener noreferrer">'+t('Web Remote öffnen','Open Web Remote')+'</a></p>'
@@ -223,8 +269,6 @@ def device_body(path, key, csrf, language='de', message=''):
         if is_android: out += '<div class="bw-actions"><button type="button" class="secondary" data-android-config>'+t('Konfigurationsdatei herunterladen','Download configuration file')+'</button></div>'
         out += ('<details class="bw-code" hidden>' if is_android else '<details class="bw-code">')+'<summary>' + t('Dateiinhalt anzeigen / kopieren', 'Show / copy file contents') + '</summary><label for="badgeware-credentials-' + esc(key) + '">curnt_shared_config.py</label><textarea readonly id="badgeware-credentials-' + esc(key) + '" rows="5" spellcheck="false" data-badgeware-config></textarea><div class="bw-actions"><button type="button" class="secondary" data-badgeware-copy disabled>' + t('Kopieren', 'Copy') + '</button></div></details><p class="bw-status" data-badgeware-error role="status"></p></div></div>'
     out+='</details>'
-    if hardware_type(item)=='presto':
-        out += '<details><summary>'+t('Profil in Android umwandeln','Convert profile to Android')+'</summary><form method="post" action="/multi/badgeware/device">'+hidden+'<input type="hidden" name="convert_android" value="1"><p class="bw-status">'+t('Dieses Profil wird bereits von einem Smartphone verwendet?','This profile is already used by a phone?')+'</p><button type="submit">'+t('In Android-Gerät umwandeln','Convert to Android device')+'</button></form></details>'
     # Compact read-only device version status; OTA endpoints and policy unchanged.
     if not is_android:
         from curnt.services import badgeware_update as updates
@@ -296,10 +340,8 @@ def device_body(path, key, csrf, language='de', message=''):
     out += '</div>'
     if not is_presto:
         sleep_minutes = badgeware.deep_sleep_minutes(doc, key)
-        out += '<div class="bw-group"><h4>' + t('Energieverwaltung', 'Power management') + '</h4><input type="hidden" name="deep_sleep_settings" value="1">'
-        out += '<div class="bw-inline-settings">' + row(t('Automatischer Tiefschlaf', 'Automatic deep sleep'), check('deep_sleep_enabled', t('Aktiviert', 'Enabled'), bool(sleep_minutes)))
-        out += row(t('Inaktivitätsdauer (Minuten)', 'Inactivity timeout (minutes)'), '<input type="number" name="deep_sleep_minutes" min="1" max="1440" step="1" required value="' + str(sleep_minutes or 15) + '">')
-        out += '</div>'
+        out += '<div class="bw-group"><h4>' + t('Energieverwaltung', 'Power management') + '</h4><input type="hidden" name="deep_sleep_settings" value="duration">'
+        out += row(t('Tiefschlaf nach (Minuten; 0 = nie)', 'Deep sleep after (minutes; 0 = never)'), '<input type="number" name="deep_sleep_minutes" min="0" max="1440" step="1" required value="' + str(sleep_minutes) + '">')
         out += '</div>'
     if not is_presto:
         out += '<div class="bw-group"><h4>' + t('NFC und Zubehör', 'NFC and accessories') + '</h4>'
@@ -323,6 +365,8 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
     active = item.get('application', 'curnt_music') == 'curnt_music'
     from curnt.services import spotify_profiles as profiles
     profile=item.get('spotify_profile','default')
+    available=[v for v in profiles.SLOTS if profiles.configured(v,path.parent)]
+    if not active and 'spotify_profile' not in item and len(available)==1:profile=available[0]
     connected=profiles.configured(profile,path.parent)
     hidden = f'<input type="hidden" name="csrf_token" value="{esc(csrf)}"><input type="hidden" name="badgeware_id" value="{esc(key)}">'
     def select(name, current, choices, label):
@@ -336,13 +380,14 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
     ma_configured=ma.enabled(path.parent)
     from curnt.services import alexa
     alexa_options=[('alexa','Amazon Alexa (experimentell)','Amazon Alexa (experimental)')] if (is_android or is_presto) and (alexa.enabled(path.parent) or provider=='alexa') else []
-    combined=is_android and provider=='spotify_direct' and item.get('combined_music',ma_configured)
+    combined=is_android and provider=='spotify_direct' and ma_configured and item.get('combined_music',True)
     entity = str(cfg.get('entity_id') or '')
     out += '<div class="bw-music-top'+(' bw-music-single' if is_android else '')+'"><div class="bw-group bw-music-source"><div class="bw-source-head"><h4>' + t('Musikdienste', 'Music services') + '</h4>'
     out += '</div>'
-    out += row(t('Musikquelle', 'Music source'), select('music_provider', ('all' if combined else provider), ([('all','Alle (Spotify + Music Assistant)','All (Spotify + Music Assistant)')] if is_android else []) + [('spotify_direct', 'Spotify', 'Spotify'), ('home_assistant', 'Spotify über Home Assistant', 'Spotify via Home Assistant'), ('radio_browser','Nur Internetradio','Internet radio only'), ('music_assistant','Music Assistant (experimentell)','Music Assistant (experimental)')]+alexa_options, t('Datenquelle', 'Source')))
+    out += row(t('Musikquelle', 'Music source'), select('music_provider', ('all' if combined else provider), ([('all','Alle (Spotify + Music Assistant)','All (Spotify + Music Assistant)')] if is_android and ma_configured else []) + [('spotify_direct', 'Spotify', 'Spotify'), ('home_assistant', 'Spotify über Home Assistant', 'Spotify via Home Assistant'), ('radio_browser','Nur Internetradio','Internet radio only'), ('music_assistant','Music Assistant (experimentell)','Music Assistant (experimental)')]+alexa_options, t('Datenquelle', 'Source')))
     account_options=''.join('<option value="'+v+'"'+(' selected' if profile==v else '')+'>'+esc(profiles.display_label(v,path.parent,language))+(' · '+t('nicht verbunden','not connected') if not profiles.configured(v,path.parent) else '')+'</option>' for v in profiles.SLOTS if v==profile or profiles.configured(v,path.parent))
-    out += '<div id="spotify-account" data-direct-music-source'+(' hidden' if provider!='spotify_direct' else '')+'>'+row(t('Spotify-Konto','Spotify account'),'<select name="spotify_profile">'+account_options+'</select>')+'<p class="bw-source-status"><a href="/?page=integrations#spotify-system">'+t('Spotify-Konten verwalten / hinzufügen','Manage / add Spotify accounts')+'</a></p></div>'
+    account_control=('<span>'+esc(profiles.display_label(profile,path.parent,language))+'</span><input type="hidden" name="spotify_profile" value="'+esc(profile)+'">') if available==[profile] else '<select name="spotify_profile">'+account_options+'</select>'
+    out += '<div id="spotify-account" data-direct-music-source'+(' hidden' if provider!='spotify_direct' else '')+'>'+row(t('Spotify-Konto','Spotify account'),account_control)+'<p class="bw-source-status"><a href="/?page=integrations#spotify-system">'+t('Spotify-Konten verwalten / hinzufügen','Manage / add Spotify accounts')+'</a></p></div>'
     ha_options=[]
     for state in ha_states or ():
         eid=state.get('entity_id','');attrs=state.get('attributes') or {}
@@ -365,6 +410,10 @@ def application_body(path, key, csrf, language='de', message='', *, ha_states=()
             current = sorts[category] if any(o[0] == sorts[category] for o in opts) else 'spotify'
             return select('sort_' + category, current, opts, t('Sortierung', 'Sort order') + ' · ' + label)
         out += '<div class="bw-group bw-media-group"><h4>' + t('Medienauswahl', 'Media selection') + '</h4>'
+        custom=badgeware.media_custom(doc,key)
+        out += row(t('Bibliothekseinstellungen','Library settings'),select('media_scope','custom' if custom else 'inherit',[('inherit','Gemeinsamer Standard','Shared defaults'),('custom','Für dieses Gerät','For this device')],t('Bibliothekseinstellungen','Library settings')),'<a href="/?page=multi#music-defaults">'+t('Standards bearbeiten','Edit defaults')+'</a>')
+        out += '<style>#bw-music-all:has(select[name=media_scope] option[value=inherit]:checked) .bw-media-table{display:none}</style>'
+
         out += '<div class="bw-media-table"><div class="bw-media-table-head"><span>'+t('Bibliothek','Library')+'</span><span>'+t('Anzeigen','Show')+'</span><span>'+t('Sortierung','Sort order')+'</span></div>'
         for category,de,eng in [('playlists','Playlists','Playlists'),('podcasts','Podcasts (experimentell)','Podcasts (experimental)'),('artists','Gefolgte Künstler','Followed artists'),('albums','Gespeicherte Alben','Saved albums'),('tracks','Lieblingssongs','Liked songs')]:
             if provider=='music_assistant' and category=='podcasts':continue

@@ -58,7 +58,9 @@ html.curnt-flow-ui .flow-register-frame .silk-workspace-header{display:flex;just
 .silk-workspace-header h2{font-size:1.6rem!important;line-height:1.2}
 #silk-room-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))!important;align-items:stretch;gap:14px}
 #silk-room-list>.silk-card{display:flex;flex-direction:column;min-height:174px;padding:18px!important;box-shadow:none;border:1px solid var(--silk-rule);background:var(--silk-surface)}
-#silk-room-list .silk-card-data{grid-template-columns:minmax(68px,.75fr) minmax(0,1.4fr);gap:8px}
+#silk-room-list .silk-card-data{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:8px 12px;align-items:start}
+#silk-room-list .silk-card-data :is(dt,dd){min-width:0;overflow-wrap:anywhere;white-space:normal;line-height:1.45}
+#silk-room-list .silk-card-title{min-width:0;overflow-wrap:anywhere}
 #silk-room-list .silk-card-actions{margin-top:auto}
 #silk-room-list .silk-card-head{margin-bottom:10px}
 #silk-speaker-list,#silk-device-list,#integrations-page .integration-group>.silk-card-grid{display:block!important;border-top:1px solid var(--silk-rule)}

@@ -18,3 +18,11 @@ Developer-only music tracing is off in stable builds. For targeted diagnosis, us
 ## 0.8.1 stable release preparation
 
 85 selected Python regression tests passed (including isolated local HTTP requests, account/room scope, listening features, SILK configuration and simulated native display geometry). Both JavaScript DOM/feedback contract tests passed; the main Python trees and remote JS were syntax-checked. Both native device ZIPs were checked for integrity, release identity and absence of separately provisioned credentials. Physical Presto/Tufty rendering and OTA, actual master installation, live provider playback and Android SDK compilation were not performed during this final packaging pass. Some older pytest-based tests are not executable in this environment because pytest is unavailable. The private Android source package is not part of this public release.
+
+## 0.8.2 stable release preparation
+
+The final stable package is based on the rc21 Master/Tufty/Presto implementation. Native Raumfeld has real-world testing history; **all other multiroom systems are UNTESTED on physical hardware**, regardless of simulated results. No physical speaker, IR, device OTA or Android SDK/Gradle test was available during final packaging. The Android source package is private. See the release notes for test scope.
+
+270 automated Python unittest cases passed; 24 additional modules blocked by missing pytest/BeautifulSoup. Global search DOM tests passed for German/English Core/Main. Tufty/Presto public archives and OTA parsers verified. Private Android Java syntax and JVM helper tests passed, not an APK build. Browser render acceptance remains open.
+
+The isolated Core HTTP acceptance script could not run because websocket-client is not installed in the packaging environment. This is separate from the successful isolated HTTP tests within the unittest suite.

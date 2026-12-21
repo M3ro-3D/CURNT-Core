@@ -99,7 +99,7 @@ def disconnect(private):
     with edit(private) as doc:
         from curnt.edition import is_core
         enabled = (any(c.get('enabled') for c in doc['rooms'].values()) if is_core() or not doc.get('module_migration_done') else any(c.get('enabled') for mods in doc.get('outputs',{}).values() for c in mods.values()))
-        if enabled or (not is_core() and any(c.get('enabled') for mods in doc.get('outputs',{}).values() for c in mods.values())) or (Path(private)/RECOVERY).exists():
+        if enabled or any(c.get('enabled') and c.get('curnt_room') for c in doc['rooms'].values()) or (not is_core() and any(c.get('enabled') for mods in doc.get('outputs',{}).values() for c in mods.values())) or (Path(private)/RECOVERY).exists():
             raise ValueError('Disable all Room Ambient rooms and wait for cleanup first.')
         doc.update(connection={},inventory={},rooms={},outputs={},module_migration_done=False)
 

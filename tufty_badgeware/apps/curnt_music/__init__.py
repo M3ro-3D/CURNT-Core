@@ -82,10 +82,11 @@ player_key = None
 input_blocked = False
 volume_initial = volume_pending = None
 volume_source = None
+group_visible=None
 OFF_MS = 180000
 POLL_MS = 10000
 # Additional reads of the master cache, not direct Spotify requests.
-COMMAND_POLL_MS = (1200, 4000, 7000)
+COMMAND_POLL_MS = (0, 900, 2500, 5000, 9000)
 command_poll_start = None
 command_poll_index = 0
 player_feedback = None  # action, source, prior track, started (monotonic)
@@ -329,10 +330,12 @@ def poll():
     # HA position/duration may transition between null and numbers. Strict
     # type(None) checking would otherwise silently discard valid progress.
     was_takeover = takeover_available()
-    old_group=(state.get("raumfeld_action"),state.get("raumfeld_job"))
-    for field in ("raumfeld_action","raumfeld_job","actual_source","radio_job_action"):
+    old_group=(state.get("raumfeld_action"),state.get("raumfeld_job"),state.get("raumfeld_reason"))
+    old_speakers=(state.get("group_source"),state.get("group_job"),state.get("group_speakers"))
+    for field in ("raumfeld_action","raumfeld_job","raumfeld_reason","actual_source","radio_job_action","group_source","group_speakers","group_job","group_action","group_error","account_scope"):
         state[field]=data.get(field)
-    if old_group!=(state.get("raumfeld_action"),state.get("raumfeld_job")):
+    if old_speakers!=(state.get("group_source"),state.get("group_job"),state.get("group_speakers")):last_draw=None
+    if old_group!=(state.get("raumfeld_action"),state.get("raumfeld_job"),state.get("raumfeld_reason")):
         last_draw=None
         if state.get("raumfeld_job") in ("done","failed") and old_group[1]!=state.get("raumfeld_job"):
             if state.get('radio_job_action')=='takeover':
@@ -364,19 +367,29 @@ def poll():
         state['playing'] = data['playing']
     for field in ('shuffle','repeat','volume','can_shuffle','can_repeat','can_volume'):
         state[field] = data.get(field)
-    if page == 'volume' and (not state.get('can_volume') or state.get('source') != volume_source):
+    if page in ('volume','group') and (not state.get('can_volume') or state.get('source') != volume_source):
         page = 'player'
     state['resume_episode'] = data.get('track_id') if data.get('resume_available') is True and not state['playing'] else None
     state['ha_state'] = data.get('ha_state')
     state['speaker_start'] = data.get('speaker_start')
     state['track_id'] = data.get('track_id')
+    feedback_finished = False
     if player_feedback is not None:
-        action, source, prior, started = player_feedback
+        action, source, prior, started = player_feedback[:4]
+        before = player_feedback[4] if len(player_feedback)>4 else None
+        pos = data.get('position')
         confirmed = (state.get('source') == source and (
-            data.get('playing') is (action == 'play') if action in ('play','pause')
-            else bool(data.get('track_id') and data.get('track_id') != prior)))
-        if confirmed or state.get('source') != source:
+            data.get('playing') is (action == 'play') and data.get('ha_state') not in ('buffering','unknown','unavailable') if action in ('play','pause')
+            else bool(data.get('track_id') and (data.get('track_id') != prior or
+                (action == 'previous' and isinstance(before,(int,float)) and isinstance(pos,(int,float)) and before-pos>2)))))
+        if confirmed:
             player_feedback = None
+            notice, notice_at = '', None
+            last_draw = None
+            feedback_finished = action in ('play','pause')
+        elif state.get('source') and state.get('source') != source:
+            player_feedback = None
+            notice, notice_at = curnt_ui.tr('Wiedergabeziel geändert','Playback target changed'), time.ticks_ms()
             last_draw = None
     old_sample = state.get('position_updated_at')
     for field in ('duration', 'position', 'position_updated_at'):
@@ -458,6 +471,8 @@ def poll():
         index = 0
         last_draw = None
     # Artwork is requested only on a changed URL or a bounded retry.
+    if feedback_finished:
+        flush_feedback()
     if data.get('display_mode') in ('cover', 'text', 'full_cover'):
         state['display_mode'] = data['display_mode']
     mode = state.get('display_mode', 'cover')
@@ -515,8 +530,15 @@ def update_cover(reference, mode='cover'):
           'ms; image', image_ms, 'ms')
 
 
+def flush_feedback():
+    # Use the same documented, working no-argument display transfer as the
+    # main render loop. Never silently swallow a failed pre-command transfer.
+    draw_player_frame()
+    display.update()
+
+
 def command(action, value=None, **target):
-    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page, player_feedback
+    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page, player_feedback, menu_message
     if not SERVER_URL:
         status = curnt_ui.tr('Demo: kein Master', 'Demo: no master')
         return
@@ -529,32 +551,37 @@ def command(action, value=None, **target):
         payload['expected_source'] = state.get('source')
         payload['audio_source'] = state.get('audio_source')
     payload.update(target)
-    if state.get('audio_source')=='radio' and action in ('takeover','join','leave','select_source'):
+    if state.get('audio_source')=='radio' and action in ('takeover','join','leave','select_source','group_join','group_leave'):
         payload.update(audio_source='radio',radio_station_id=state.get('radio_station_id') or state.get('track_id'),expected_source=state.get('selected_target'))
     if action in ("join","leave") or (action=='takeover' and state.get('audio_source')=='radio'):
         payload["expected_source"]=state.get("selected_target")
         payload["source"]=state.get("actual_source") or state.get("source")
         state["raumfeld_job"]="pending";state['radio_job_action']=action if state.get('audio_source')=='radio' else None;last_draw=None;page="player"
-        draw()
-        try:display.update(True)
-        except Exception:pass
     feedback_action = action in ('play','pause','next','previous') and page == 'player' and not home_view()
     if feedback_action:
         if player_feedback is not None:
             return
-        player_feedback = (action,state.get('source'),state.get('track_id'),time.ticks_ms())
+        player_feedback = (action,state.get('source'),state.get('track_id'),time.ticks_ms(),state.get('position'))
         last_draw = None
-        draw()
-        try:display.update(True)
-        except Exception:pass
+    # Automatic docking synchronisation is not a user gesture.
+    user_action = action not in ('dock','undock','release_dock') or target.get('observe_only') is False
+    if user_action:
+        notice = curnt_ui.tr('Wird ausgeführt …','Working …')
+        notice_at = time.ticks_ms()
+        if page != 'player':menu_message = notice
+        flush_feedback()
+        last_draw = None
     result = request("/api/tufty/music/command", payload)
+    if user_action and page != 'player':menu_message = ''
     if (action in ("join","leave") or (action=="takeover" and state.get("audio_source")=="radio")) and not (isinstance(result,dict) and result.get("ok") is True):state["raumfeld_job"]="failed"
     accepted = isinstance(result, dict) and result.get('ok') is True
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
-    if feedback_action and not accepted:
+    if feedback_action and rejected:
         player_feedback = None
         last_draw = None
-    status = curnt_ui.tr('Befehl gesendet', 'Command sent') if accepted else (curnt_ui.tr('Befehl fehlgeschlagen', 'Command failed') if rejected else 'Bestätigung fehlt')
+    status = (curnt_ui.tr('Status wird geprüft …','Checking status …') if accepted else
+              curnt_ui.tr('Befehl abgelehnt','Command rejected') if rejected else
+              curnt_ui.tr('Bestätigung ausstehend','Confirmation pending') if feedback_action else 'Bestätigung fehlt')
     if accepted:
         # Only an acknowledged physical dock transfer owns this transition.
         # The provider's read cache can still show the previous room. Do not
@@ -586,7 +613,7 @@ def command(action, value=None, **target):
     # NFC tags can be present as soon as the Music Remote opens. A successful
     # automatic dock/undock report is internal synchronization, not feedback to
     # a button press. Do not mask the idle onboarding labels with the generic
-    # 'Befehl gesendet' notice. Still surface failures to the user.
+    # command-status notice. Still surface failures to the user.
     if accepted and action in ('dock', 'undock', 'release_dock'):
         notice, notice_at = '', None
     else:
@@ -947,6 +974,8 @@ def draw_volume():
     rounded(20,148,280,14,7,PANEL)
     if volume_pending:
         rounded(20,148,int(280*volume_pending/100),14,7,GREEN)
+    if state.get('group_speakers'):
+        draw_aligned(curnt_ui.tr('↑↓ Lautsprecher','↑↓ Speakers'),10,172,300,30,14,GREEN)
     center_label('A -2%',CONTROL_A_X,218,20,14)
     center_label('B OK' if volume_pending!=volume_initial else curnt_ui.tr('B Zurück', 'B Back'),CONTROL_B_X,218,20,14,GREEN)
     center_label('C +2%',CONTROL_C_X,218,20,14)
@@ -1090,6 +1119,19 @@ def draw_idle_controls():
     draw_chevron(IDLE_C_HINT_X, 233, half_width=14, shoulder_y=217, arm=16)
 
 
+def join_reason_text():
+    reasons={
+        'checking':('Multiroom wird geprüft …','Checking multiroom …'),
+        'busy':('Gruppenwechsel läuft','Changing group'),
+        'unreachable':('Raumfeld nicht erreichbar','Raumfeld unavailable'),
+        'ambiguous':('Raumzuordnung mehrdeutig','Ambiguous room mapping'),
+        'other_playback':('Anderer Raum aktiv oder unklar','Other playback active or unknown'),
+        'native_zone_busy':('Raumfeld-Zone belegt oder unklar','Native zone busy or unknown'),
+        'group_unavailable':('Beitritt derzeit nicht möglich','Cannot join right now'),
+        'room_unknown':('Raum nicht erkannt','Room not found')}
+    msg=reasons.get(state.get('raumfeld_reason'))
+    return curnt_ui.tr(*msg) if msg else ''
+
 def draw_home(now):
     if state.get('speaker_start')=='pending':
         draw_key_hint(curnt_ui.tr('Lautsprecher startet …','Starting speaker …'),160,102,35,18,slot_width=300)
@@ -1106,8 +1148,8 @@ def draw_home(now):
         draw_key_hint(state.get('selected_target',''),160,30,23,14,slot_width=300)
         for i, title in enumerate((curnt_ui.tr('Musik auswählen', 'Choose music'),curnt_ui.tr('Musik übernehmen', 'Take over music'))):
             y = 60 + i*65
-            rounded(12,y,296,58,7,GREEN if index == i else PANEL)
-            if index == i:
+            rounded(12,y,296,58,7,GREEN if min(index,1) == i else PANEL)
+            if min(index,1) == i:
                 rounded(14,y+2,292,54,6,BG)
             draw_key_hint(title,160,y+(4 if i else 15),25,18,slot_width=272)
             if i == 1:
@@ -1115,17 +1157,21 @@ def draw_home(now):
         center_label(curnt_ui.tr('Auswählen', 'Select'),CONTROL_B_X,218,20,13,GREEN)
         if notice_at is not None and time.ticks_diff(now,notice_at)<3500:
             label(curnt_ui.tr('Bestätigung fehlt','Confirmation missing') if notice=='Bestätigung fehlt' else notice,12,187,296,22,12,MUTED)
+        elif join_reason_text():
+            draw_metadata('join_reason',join_reason_text(),12,186,296,29,13,10,2,now,MUTED,True)
         return
     actions=home_actions()
-    if len(actions)>1:
+    if len(actions)>1 or (foreign_playback() and join_reason_text()):
         draw_key_hint(state.get('selected_target','')+'  ·  '+state.get('source',''),160,30,23,13,slot_width=300)
         h=45 if len(actions)==3 else 58
         for i,(action,title) in enumerate(actions):
             y=58+i*(h+5)
-            rounded(12,y,296,h,7,GREEN if index == i else PANEL)
-            if index==i:rounded(14,y+2,292,h-4,6,BG)
+            rounded(12,y,296,h,7,GREEN if min(index,len(actions)-1) == i else PANEL)
+            if min(index,len(actions)-1)==i:rounded(14,y+2,292,h-4,6,BG)
             draw_key_hint(title,160,y+max(2,(h-25)//2),25,17,slot_width=272)
         center_label(curnt_ui.tr('Auswählen','Select'),CONTROL_B_X,218,20,13,GREEN)
+        if len(actions)==1 and join_reason_text():
+            draw_metadata('join_reason',join_reason_text(),12,135,296,48,15,12,2,now,MUTED,True)
         if state.get('raumfeld_job')=='failed' and notice_at is not None and time.ticks_diff(now,notice_at)<3500:
             label(curnt_ui.tr('Gruppenwechsel fehlgeschlagen','Group change failed'),12,202,296,16,11,RED)
         return
@@ -1202,7 +1248,7 @@ def draw_player_controls(full_background=False):
     fill(CONTROL_A_X-10, 208, 3, 18, WHITE)
     triangle(CONTROL_A_X-6, 208, 16, 18, True)
     feedback_action = player_feedback[0] if player_feedback else None
-    disc(CONTROL_B_X, 217, 17, WHITE)
+    disc(CONTROL_B_X, 217, 17, GREEN if player_key == BUTTON_B else WHITE)
     if feedback_action in ('play','pause'):
         player_hourglass(CONTROL_B_X,217,BG)
     elif state['playing'] and state.get('audio_source')=='radio':
@@ -1214,9 +1260,9 @@ def draw_player_controls(full_background=False):
         triangle(CONTROL_B_X-5, 208, 13, 18, False, BG)
     triangle(CONTROL_C_X-10, 208, 16, 18)
     fill(CONTROL_C_X+7, 208, 3, 18, WHITE)
-    if feedback_action == 'previous':
+    if feedback_action == 'previous' or player_key == BUTTON_A:
         fill(CONTROL_A_X-9,232,18,2,GREEN)
-    elif feedback_action == 'next':
+    elif feedback_action == 'next' or player_key == BUTTON_C:
         fill(CONTROL_C_X-9,232,18,2,GREEN)
 
 
@@ -1269,6 +1315,24 @@ def draw():
         draw_player_controls(full_background)
     elif page == 'volume':
         draw_volume()
+    elif page == 'group':
+        global group_visible
+        rows=state.get('group_speakers') or []
+        group_visible=(state.get('group_source'),[(r.get('target'),r.get('action')) for r in rows])
+        draw_aligned(curnt_ui.tr('Lautsprecher','Speakers'),10,29,300,25,19)
+        if state.get('group_job')=='pending':
+            draw_aligned(curnt_ui.tr('Lautstärke wird geprüft','Checking volume') if state.get('group_action') in ('group_volume','group_level') else curnt_ui.tr('Gruppenwechsel läuft','Changing group'),10,83,300,65,16,GREEN)
+        elif not rows:draw_aligned(curnt_ui.tr('Gruppe nicht bestätigt','Group not confirmed') if state.get('group_job')=='failed' else curnt_ui.tr('Keine Lautsprecher','No speakers'),10,83,300,65,16,MUTED)
+        else:
+            start=max(0,min(index-1,len(rows)-4))
+            for i in range(start,min(len(rows),start+4)):
+                r=rows[i];y=65+(i-start)*32
+                selected=i==index
+                if selected:rounded(10,y,300,29,4,GREEN)
+                name=('✓ ' if r.get('member') else '+ ')+r.get('name','')
+                marquee(name,16,y,288,29,14,now if selected else 0,BG if selected else WHITE,row_center=y+14)
+        center_label(curnt_ui.tr('A Zurück','A Back'),CONTROL_A_X,218,20,14)
+        center_label(curnt_ui.tr('B Ändern','B Change'),CONTROL_B_X,218,20,14,GREEN)
     else:
         items = room_choices if page in ('sources', 'transfer') else state.get('episodes', []) if page == 'episodes' else state['library_items']
         category = state.get('menu_category', 'playlists')
@@ -1322,7 +1386,7 @@ def _full_cover_key(now):
             connected, state.get('ha_state'), state.get('resume_episode'),
             state.get('playing'), state.get('title'), state.get('artist'),
             state.get('album'), state.get('source'), state.get('duration'),
-            state.get('shuffle'), state.get('repeat'), player_feedback,
+            state.get('shuffle'), state.get('repeat'), player_feedback, player_key,
             notice if show_notice else None, status if not connected else None,
             battery_state(now))
 
@@ -1440,11 +1504,7 @@ def load_media(category, show=None):
         state['library_items'] = []
         title = media_label(category)
     menu_message = title + curnt_ui.tr(' werden geladen...', ' loading...')
-    draw()
-    try:
-        display.update(True)
-    except (NameError, AttributeError, TypeError):
-        pass
+    flush_feedback()
     if state.get('media_categories'):
         path = '/api/tufty/music/media?category=' + ('episodes&show=' + show if show else category)
         result = request(path)
@@ -1488,11 +1548,7 @@ def load_rooms(mode):
         selected_media = None
     room_choices = []
     page, index, menu_message = mode, 0, curnt_ui.tr('Räume werden geladen...', 'Loading rooms...')
-    draw()
-    try:
-        display.update(True)
-    except (NameError, AttributeError, TypeError):
-        pass
+    flush_feedback()
     result = request('/api/tufty/music/sources' + ('?category='+state.get('menu_category')+'&station='+str((selected_media or {}).get('id','')).replace(':','%3A').replace('/','%2F') if mode=='sources' and state.get('menu_category') in ('radio','football') else ('?category=radio' if mode=='transfer' and state.get('audio_source')=='radio' else '')))
     rooms = result.get('sources') if isinstance(result, dict) else None
     room_choices = [room for room in rooms if isinstance(room, str) and room] if isinstance(rooms, list) else []
@@ -1506,12 +1562,28 @@ def load_rooms(mode):
 def handle_button(key):
     global page, index, media_index, selected_media, room_choices, menu_message, volume_pending
     if page == 'volume':
+        if key in (BUTTON_UP,BUTTON_DOWN) and state.get('group_speakers'):
+            page,index='group',0;return
         if key == BUTTON_A: volume_pending = max(0,volume_pending-2)
         elif key == BUTTON_C: volume_pending = min(100,volume_pending+2)
         elif key == BUTTON_B:
             page = 'player'
             if volume_pending != volume_initial and connected and state.get('can_volume') and state.get('source') == volume_source:
                 command('volume',volume_pending,source=volume_source)
+        return
+    if page=='group':
+        rows=state.get('group_speakers') or []
+        if key==BUTTON_A:page,index='volume',0;return
+        if not rows or state.get('group_job')=='pending':return
+        if key==BUTTON_UP:index=(index-1)%len(rows)
+        elif key==BUTTON_DOWN:index=(index+1)%len(rows)
+        elif key==BUTTON_B:
+            r=rows[min(index,len(rows)-1)];source=state.get('group_source');act=r.get('action')
+            if group_visible!=(source,[(v.get('target'),v.get('action')) for v in rows]):return
+            target=state.get('selected_target')
+            if act in ('join','leave') and target and state.get('account_scope'):
+                if command('group_'+act,source=target,expected_source=target,expected_account_scope=state.get('account_scope'),group_source=source,group_target=r.get('target')):
+                    state['group_job']='pending'
         return
     if page == 'player' and NFC_ENABLED and nfc_read_uid is not None and (nfc_sync_only or (nfc_pending_uid and nfc_pending_sync)):
         return
@@ -1523,14 +1595,14 @@ def handle_button(key):
             if key in (BUTTON_UP,BUTTON_DOWN):
                 index = 1 - int(index == 1)
             elif key == BUTTON_B:
-                if index == 1:
+                if min(index,1) == 1:
                     command('takeover', source=state['source'])
                     index = 0
                 else:
                     load_media((state.get('media_categories') or ['playlists'])[0])
             return
-        actions=home_actions() if state.get('raumfeld_action')=='join' else []
-        if len(actions)>1:
+        actions=home_actions() if state.get('raumfeld_action')=='join' or (foreign_playback() and join_reason_text()) else []
+        if actions:
             if key==BUTTON_UP:index=(index-1)%len(actions)
             elif key==BUTTON_DOWN:index=(index+1)%len(actions)
             elif key==BUTTON_B:
@@ -1662,7 +1734,7 @@ def long_feedback_available(key):
 
 
 def handle_input(now, startup):
-    global player_started, player_key, input_blocked, last_action, screen_off, last_light_level
+    global player_started, player_key, input_blocked, last_action, screen_off, last_light_level, last_draw
     keys = (BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN)
     buttons = [x for x in keys if badge.pressed(x)]
     held = [x for x in keys if badge.held(x)]
@@ -1693,6 +1765,11 @@ def handle_input(now, startup):
     if player_key is None and buttons:
         player_key, player_started = buttons[0], now
         hold_leds.observe(player_key if long_feedback_available(player_key) else None,now)
+        # A long press is still ambiguous here. Highlight the physical control
+        # without sending playback or showing a misleading hourglass.
+        if not home_view() and player_key in (BUTTON_A,BUTTON_B,BUTTON_C):
+            flush_feedback()
+            last_draw = None
         return True
     if player_key is None:
         hold_leds.cancel()

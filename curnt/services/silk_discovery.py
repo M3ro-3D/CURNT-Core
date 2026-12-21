@@ -11,6 +11,7 @@ LOG=logging.getLogger(__name__)
 CACHE='silk_discovery.json'
 TYPES={'_home-assistant._tcp.local.':'home_assistant','_mass._tcp.local.':'music_assistant','_music-assistant._tcp.local.':'music_assistant','_hue._tcp.local.':'hue','_prusalink._tcp.local.':'prusa','_sonos._tcp.local.':'sonos'}
 LOCK=threading.Lock()
+SCAN_LOCK=threading.RLock()
 RUNNING=set()
 LAST={}
 INTERVAL=300
@@ -118,7 +119,65 @@ def read(path):
         d=json.loads((Path(path)/CACHE).read_text());return d if isinstance(d,dict) else {}
     except (OSError,ValueError):return {}
 
+def raumfeld_topology(devices):
+    """Read-only identification of physical renderers, not virtual zone URLs."""
+    from curnt.services.raumfeld_live import ZoneClient
+    from curnt.services.unified_audio import uuid_value
+    hosts=sorted({local_ip(r.get('ip')) for r in devices if r.get('kind')=='raumfeld'}-{''})[:12]
+    def probe(host):
+        try:
+            snap=ZoneClient(host).snapshot()
+            rooms=snap['unassigned']+[r for z in snap['zones'] for r in z['rooms']]
+            pairs=[(uuid_value(uid),r['name']) for r in rooms for uid in r['renderers']]
+            if snap['mode'].lower() not in ('singleroom','multiroom') or not rooms or any(not r['renderers'] or not r['name'] or not uuid_value(r['udn']) for r in rooms) or any(not uid for uid,_ in pairs) or len({uid for uid,_ in pairs})!=len(pairs):return None
+            return host,dict(pairs)
+        except Exception:return None
+    physical={};conflicts=set();confirmed=[]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for result in pool.map(probe,hosts):
+            if not result:continue
+            host,pairs=result;confirmed.append(host)
+            for uid,name in pairs.items():
+                if uid in physical and physical[uid]!=name:conflicts.add(uid)
+                physical[uid]=name
+    return {'hosts':confirmed,'rooms':{uid:name for uid,name in physical.items() if uid not in conflicts}}
+
+def physical_room(snapshot,location,identity=''):
+    from curnt.services.unified_audio import uuid_value
+    topology=snapshot.get('raumfeld_topology') or {}
+    return (topology.get('rooms') or {}).get(uuid_value(identity),'')
+    
+def virtual_renderer(snapshot,location,identity):
+    topology=snapshot.get('raumfeld_topology') or {}
+    return bool(identity and urlsplit(location).hostname in topology.get('hosts',[]) and not physical_room(snapshot,location,identity))
+
+def _identities(previous,devices):
+    identities=dict(previous.get('audio_identity',{}))
+    for r in devices:
+        if r.get('kind')=='raumfeld' and r.get('avtransport') and r.get('url'):
+            identities.setdefault(r['url'],r['id'])
+    return dict(list(identities.items())[-240:])
+
+def refresh_raumfeld(path):
+    """Manual and periodic discovery must publish the same inventory."""
+    from curnt.services.unified_audio import refresh_groups
+    path=Path(path)
+    with SCAN_LOCK:
+        previous=read(path)
+        found=ssdp()
+        if not any(r.get('kind')=='raumfeld' and r.get('avtransport') for r in found):raise RuntimeError('Keine Raumfeld-Lautsprecher gefunden; Zuordnungen bleiben erhalten')
+        topology=raumfeld_topology(found)
+        devices=consolidate([r for r in previous.get('devices',[]) if r.get('protocol')!='SSDP']+found)
+        repairs=reconcile_audio(path,devices,previous.get('audio_identity',{}),topology)
+        data={**previous,'devices':devices,'audio_identity':_identities(previous,devices),'raumfeld_topology':topology,'repairs':repairs,'at':int(time.time()),'errors':[e for e in previous.get('errors',[]) if e not in ('SSDP','audio inventory')]}
+        atomic_write_json(path/CACHE,data,mode=0o600)
+        refresh_groups(path,data)
+        return data
+
 def scan(path):
+    with SCAN_LOCK:return _scan(path)
+
+def _scan(path):
     path=Path(path);rows=[];errors=[]
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs={n:pool.submit(f) for n,f in [('SSDP',ssdp),('mDNS',mdns)]}
@@ -135,8 +194,9 @@ def scan(path):
         except (OSError,ValueError,RuntimeError):ma_rows=previous.get('ma_players',[]) if previous.get('ma_scope')==ma_scope else [];ma_status='offline'
     devices=consolidate(rows)
     repairs=[]
+    topology=previous.get('raumfeld_topology',{}) if 'SSDP' in errors else raumfeld_topology(devices)
     if 'SSDP' not in errors:
-        try:repairs=reconcile_audio(path,devices,previous.get('audio_identity',{}))
+        try:repairs=reconcile_audio(path,devices,previous.get('audio_identity',{}),topology)
         except (OSError,ValueError,RuntimeError) as exc:LOG.warning('Audio inventory: %s',type(exc).__name__);errors.append('audio inventory')
     history=previous.get('ma_identity_history',previous.get('ma_players',[])) if previous.get('ma_scope')==ma_scope else []
     if ma_status=='ok':
@@ -144,11 +204,7 @@ def scan(path):
         current_ids={r['identity'] for r in ma_rows if r.get('identity')}
         history=list({r['value']:r for r in [*[x for x in history if x.get('identity') not in current_ids],*ma_rows] if r.get('identity')}.values())[-200:]
     elif ma_status=='offline':history=previous.get('ma_identity_history',[])
-    identities=dict(previous.get('audio_identity',{}))
-    for r in devices:
-        if r.get('kind')=='raumfeld' and r.get('avtransport') and r.get('url'):
-            identities.setdefault(r['url'],r['id'])
-    data={'audio_identity':dict(list(identities.items())[-200:]),'repairs':repairs,'at':int(time.time()),'devices':devices,'errors':errors,'ma_players':ma_rows,'ma_status':ma_status,'ma_scope':ma_scope or previous.get('ma_scope',''),'ma_identity_history':history}
+    data={'audio_identity':_identities(previous,devices),'raumfeld_topology':topology,'repairs':repairs,'at':int(time.time()),'devices':devices,'errors':errors,'ma_players':ma_rows,'ma_status':ma_status,'ma_scope':ma_scope or previous.get('ma_scope',''),'ma_identity_history':history}
     try: data.update(ha_inventory(path,previous))
     except (OSError,ValueError,RuntimeError) as exc: LOG.warning('HA inventory: %s',type(exc).__name__)
     atomic_write_json(path/CACHE,data,mode=0o600)
@@ -156,29 +212,42 @@ def scan(path):
     refresh_groups(path,data)
     return data
 
-def reconcile_audio(path,devices,identities):
+def reconcile_audio(path,devices,identities,topology=None):
     """Repair native endpoint only when the old and new identity are proven identical.
     Configured room names and active timer runs are not changed.
     """
     from curnt.services import badgeware,tufty_timer_audio as audio
-    live={};by_url={}
+    live={};seen={};observations=[]
     for r in devices:
         if r.get('kind')!='raumfeld' or not r.get('avtransport'):continue
         try:url=audio.validate_location(r['url'])
         except (KeyError,ValueError,TypeError):continue
-        uid=r['id'].casefold();by_url[url]=uid
-        if identities.get(url,uid).casefold()==uid:live.setdefault(uid,{})[url]=r
+        uid=r['id'].casefold();seen.setdefault(url,set()).add(uid)
+        observations.append((url,uid,r))
+    by_url={url:next(iter(ids)) for url,ids in seen.items() if len(ids)==1}
+    for url,uid,r in observations:
+        if by_url.get(url)==uid and identities.get(url,uid).casefold()==uid:live.setdefault(uid,{})[url]=r
+    snap={'raumfeld_topology':topology or {}}
     path=Path(path);registry=path/'tufty_music.json'
     with badgeware.locked(registry) as doc:
         saved=audio.cached_speakers(path); remap={}; updated={}; repairs=[]
+        def references(obj):
+            if isinstance(obj,dict):
+                for v in obj.values():yield from references(v)
+            elif isinstance(obj,(list,tuple)):
+                for v in obj:yield from references(v)
+            elif isinstance(obj,str) and obj.startswith('http://'):yield obj
+        referenced=set(references(doc))
         for row in saved:
             old=row['location'];uid=identities.get(old,'').casefold()
             choices=live.get(uid,{})
-            if by_url.get(old)!=uid and len(choices)==1:
+            if by_url.get(old)!=uid and len(choices)==1 and not virtual_renderer(snap,next(iter(choices)),uid):
                 new=next(iter(choices));remap[old]=new;repairs.append(row['name']);updated[new]={'name':choices[new]['name'],'location':new}
-            else:updated[old]=row
-        for uid,choices in live.items():
-            if len(choices)==1 and len(updated)<20:
+            elif not live or old in referenced or old in by_url:updated[old]=row
+        # Prefer physical endpoints; never let temporary zone descriptions crowd them out.
+        ordered=sorted(live.items(),key=lambda item:(not any(physical_room(snap,u,item[0]) for u in item[1]),all(virtual_renderer(snap,u,item[0]) for u in item[1]),item[0]))
+        for uid,choices in ordered:
+            if len(choices)==1 and len(updated)<64:
                 url,r=next(iter(choices.items()));updated.setdefault(url,{'name':r['name'],'location':url})
         if remap:
             # Exact reference replacement in known persistent configuration only.
@@ -188,7 +257,12 @@ def reconcile_audio(path,devices,identities):
                 for rid,target in (doc.get(key) or {}).items():
                     if isinstance(target,str) and target in remap:doc[key][rid]=remap[target];changed=True
             if changed:atomic_write_json(registry,doc,mode=0o600)
-        if list(updated.values())!=saved:audio.save_speakers(path,list(updated.values()))
+            remaining=set(references(doc))
+            for row in saved:
+                if row['location'] in remaining:updated.setdefault(row['location'],row)
+        referenced=set(references(doc))
+        result=sorted(updated.values(),key=lambda row:row['location'] not in referenced)
+        if result!=saved:audio.save_speakers(path,result)
     return repairs
 
 
@@ -266,7 +340,12 @@ def start_worker(path,is_master):
         while True:
             try:
                 if is_master():
+                    from curnt.services import raumfeld_multiroom
+                    raumfeld_multiroom.migrate(path)
                     ensure(path)
+                    from curnt.services import home_health
+                    try:home_health.tick(path)
+                    except Exception as exc:LOG.warning('Home health: %s',type(exc).__name__)
                     from curnt.services import alexa
                     alexa.schedule(path,'discover')
             except Exception as exc:LOG.warning('Discovery role check: %s',type(exc).__name__)
@@ -274,10 +353,10 @@ def start_worker(path,is_master):
     threading.Thread(target=run,name='curnt-lan-discovery',daemon=True).start()
 
 
-def ensure(path):
+def ensure(path, *, force=False):
     path=Path(path);key=str(path.resolve())
     with LOCK:
-        if key in RUNNING or time.monotonic()-LAST.get(key,-INTERVAL)<INTERVAL:return
+        if key in RUNNING or (not force and time.monotonic()-LAST.get(key,-INTERVAL)<INTERVAL):return
         RUNNING.add(key);LAST[key]=time.monotonic()
     def run():
         try:scan(path)
@@ -342,7 +421,8 @@ def problems(path,snapshot):
 def render(path,language='de',snapshot=None):
     path=Path(path);snap=read(path) if snapshot is None else snapshot;en=language=='en';t=lambda d,e:e if en else d;esc=lambda x:html.escape(str(x),quote=True)
     rows=problems(path,snap);devices=snap.get('devices',[])
-    out='<section class="silk-discovery" id="silk-discovery"><h2>'+t('Hinweise & Entdeckungen','Alerts & discoveries')+'</h2>'; shown=0
+    from curnt.services.home_health import render as home_health_panel
+    out='<section id="silk-discovery">'+home_health_panel(path,language)+'<section class="silk-discovery"><h2>'+t('Hinweise & Entdeckungen','Alerts & discoveries')+'</h2>'; shown=0
     for name,de,eng,link in rows:
         out+='<div class="silk-discovery-row"><span class="silk-discovery-warning">!</span><div><strong>'+esc(name)+'</strong><small>'+esc(t(de,eng))+'</small></div><a href="'+esc(link)+'">'+t('Beheben','Resolve')+'</a></div>'
     from curnt.services import music_assistant as ma,hue_bridge
@@ -374,11 +454,12 @@ def render(path,language='de',snapshot=None):
             if k!='hue':
                 u=urlsplit(value)
                 if u.hostname!=ip or u.scheme not in ('http','https') or u.path not in ('','/') or u.username or u.password: value=''
-            link='/?'+urlencode({'page':'integrations','discovery_field':field,'discovery_value':value})+'#'+anchor
+            link='/?'+urlencode({'page':'printers' if k=='prusa' else 'integrations','discovery_field':field,'discovery_value':value})+'#'+('printer-add' if k=='prusa' else anchor)
             desc=t('Dienst gefunden','Service discovered');action=t('Einrichten','Set up')
         else:
             if k not in labels:continue
             if ('raumfeld_chime',d.get('url')) in assigned or ua.uuid_value(d.get('id')) in assigned_uuids:continue
+            if k=='raumfeld' and virtual_renderer(snap,d.get('url',''),d.get('id')):continue
             title=name if k!='sonos' else 'Sonos';desc=labels[k]+(' · '+t('Nur erkannt – Steuerung nicht geprüft','Discovered only – control not verified') if k!='raumfeld' else '')
             link='/?page=speakers';action=t('Audioausgabe','Audio outputs') if k=='raumfeld' else t('Kompatibilität','Compatibility')
         shown+=1
@@ -390,6 +471,6 @@ def render(path,language='de',snapshot=None):
     if not snap:out+='<p class="hint">'+t('CURNT sucht nach Geräten und Diensten in deinem Netzwerk.','CURNT is looking for devices and services on your network.')+'</p>'
     elif not rows and not shown:out+='<p class="hint">'+t('Keine neuen Geräte erkannt.','No new devices discovered.')+'</p>'
     if snap.get('errors'):out+='<p class="hint">'+t('Netzwerkerkennung teilweise nicht verfügbar.','Network discovery partially unavailable.')+' '+esc(', '.join(snap['errors']))+'</p>'
-    return out+'</section>'
+    return out+'</section></section>'
 
-PREFILL_JS='''<script>(()=>{const p=new URLSearchParams(location.search), f=p.get('discovery_field'),v=p.get('discovery_value');if(!v||!['home_assistant_url','url','hue_ip','printer_url'].includes(f))return;const el=document.getElementById(location.hash.slice(1));if(!el)return;try{const u=new URL(f==='hue_ip'?'http://'+v:v),a=u.hostname.split('.').map(Number);if(a.length!==4||a.some(x=>!Number.isInteger(x)||x<0||x>255)||!(a[0]===10||a[0]===172&&a[1]>=16&&a[1]<=31||a[0]===192&&a[1]===168)||!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)return;}catch(e){return;}const field=Array.from(el.querySelectorAll('input')).find(x=>x.name===f&&!x.value);if(field){for(let node=field;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;if(f==='home_assistant_url'){const on=el.querySelector('[name=home_assistant_enabled]');if(on)on.checked=true;}field.value=v;field.dispatchEvent(new Event('input',{bubbles:true}));}})();</script>'''
+PREFILL_JS='''<script>(()=>{const p=new URLSearchParams(location.search), f=p.get('discovery_field'),v=p.get('discovery_value');if(!v||!['home_assistant_url','url','hue_ip','printer_url'].includes(f))return;const el=document.getElementById(location.hash.slice(1));if(!el)return;if(el.tagName==='DIALOG'&&!el.open)el.showModal();try{const u=new URL(f==='hue_ip'?'http://'+v:v),a=u.hostname.split('.').map(Number);if(a.length!==4||a.some(x=>!Number.isInteger(x)||x<0||x>255)||!(a[0]===10||a[0]===172&&a[1]>=16&&a[1]<=31||a[0]===192&&a[1]===168)||!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)return;}catch(e){return;}const field=Array.from(el.querySelectorAll('input')).find(x=>x.name===f&&!x.value);if(field){for(let node=field;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;if(f==='home_assistant_url'){const on=el.querySelector('[name=home_assistant_enabled]');if(on)on.checked=true;}field.value=v;field.dispatchEvent(new Event('input',{bubbles:true}));}})();</script>'''

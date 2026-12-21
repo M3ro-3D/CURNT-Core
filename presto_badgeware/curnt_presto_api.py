@@ -17,7 +17,7 @@ async def get(path, payload=None, binary=False):
         raise OSError('WLAN nicht erreichbar')
     if time.localtime()[0] < 2025:
         raise OSError("Device clock not synchronized")
-    headers={'Authorization':'Bearer '+cfg.API_TOKEN,'Content-Type':'application/json','X-CURNT-Presto':'1'}
+    headers={'Authorization':'Bearer '+cfg.API_TOKEN,'Content-Type':'application/json','X-CURNT-Presto':'1','X-CURNT-AV':'1'}
     if requested_room:headers['X-CURNT-Room']=safe_id(requested_room)
     r = await request(cfg.SERVER_URL, '/api/tufty/'+path, payload,headers,cfg.TLS_CA_DER_B64)
     try:
@@ -26,7 +26,9 @@ async def get(path, payload=None, binary=False):
             except Exception: error=''
             if error=='app_not_configured': raise ValueError('app_not_configured')
         if r.status_code != 200:
-            try: detail=r.json().get('error','')
+            try:
+                doc=r.json();detail=doc.get('error','');hint=doc.get('diagnostic') or {}
+                if hint.get('de') and hint.get('en'):detail+=' |DIAG|'+hint['de']+'|DIAG|'+hint['en']
             except Exception: detail=''
             raise ValueError('Master HTTP %s: %s' % (r.status_code,detail))
         return unpack_artwork(r.content) if binary else r.json()
@@ -58,7 +60,7 @@ async def artwork(path):
         return await get(path)  # mixed-version master
 
 async def settings(page,revision=''):
-    path='presto/settings?app='+('menu' if page<0 else ('music','room','print','timer','agenda')[page]+'&return_home=1')
+    path='presto/settings?app='+('menu' if page<0 else ('music','room','print','timer','av')[page]+'&return_home=1')
     if revision:path+='&revision='+safe_id(revision)
     return await get(path)
 
@@ -75,5 +77,7 @@ async def read(page, room_id='', printer_index=0, printers=None):
         pid=safe_id(printers[printer_index%len(printers)]['id'])
         data=await get('print/state?printer='+pid);data['_printer_id']=pid;data['_printers']=printers
         return data
-    if page==4:return await get('agenda/state')
+    if page==4:
+        if not room_id:return {'activities':[]}
+        return await get('av/state?room='+safe_id(room_id))
     return await get('timer/state')

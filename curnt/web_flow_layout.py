@@ -168,4 +168,19 @@ html.curnt-flow-ui .curnt-frame-top .frame-tabs a.active{anchor-name:--flow-tab}
 
 
 
+
+/* On phones navigation scrolls horizontally; no connector crosses labels. */
+@media(max-width:780px){
+ html.curnt-flow-ui .device-tabs:has(.badgeware-tab){overflow-x:auto;overflow-y:hidden;justify-content:safe center;align-items:stretch;scrollbar-width:thin;gap:6px;padding:2px 0 5px}
+ html.curnt-flow-ui .device-tabs:has(.badgeware-tab) .device-tab{flex:0 0 auto;min-width:88px;max-width:220px;min-height:48px;white-space:nowrap;overflow-wrap:normal;word-break:normal;padding:7px 10px;font-size:.73rem}
+ html.curnt-flow-ui .device-tabs .device-tab:not(:last-child)::after{display:none}
+ html.curnt-flow-ui .primary-nav[data-silk-global="1"]{flex-wrap:nowrap;justify-content:safe center;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;gap:6px;margin-top:8px}
+ html.curnt-flow-ui .primary-nav[data-silk-global="1"] a{flex:0 0 auto;min-height:36px;height:auto;padding:7px 10px}
+ html.curnt-flow-ui .curnt-css-bridge{display:none!important}
+ .flow-register-frame .silk-home-shortcut{gap:6px}
+}
+@media(max-width:600px){
+ html.curnt-flow-ui .primary-nav[data-silk-global="1"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:visible}
+ html.curnt-flow-ui .primary-nav[data-silk-global="1"] a{justify-content:center;text-align:center;min-width:0;padding:7px 4px;white-space:nowrap;font-size:.81rem}
+}
 '''

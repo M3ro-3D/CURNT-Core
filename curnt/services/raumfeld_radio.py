@@ -35,10 +35,11 @@ _TRANSPORTS = {}
 
 
 def enabled(path):
-    from curnt.services.raumfeld_multiroom import path_for
+    from curnt.services import raumfeld_multiroom as multiroom
+    from curnt.services import badgeware
     try:
-        doc=json.loads(path_for(path).read_text())
-        return doc.get('raumfeld_radio',doc.get('raumfeld_multiroom',False)) is True
+        doc=badgeware.load(multiroom.path_for(path))
+        return (doc['raumfeld_radio'] if 'raumfeld_radio' in doc else multiroom.enabled(path)) is True
     except (OSError,ValueError,AttributeError):return False
 
 def save_options(path,radio,artwork):
@@ -64,15 +65,19 @@ def _room_name(row):
 def known_rooms(path):
     # Native room aliases, not HA/DLNA device names. Ambiguous physical
     # endpoints are not selectable; the live zone lookup still validates writes.
+    from curnt.services import silk_discovery as discovery
+    snap=discovery.read(path);identities=snap.get('audio_identity',{})
     rows=audio.cached_speakers(path);rooms={}
     for r in rows:
-        name=_room_name(r)
+        loc=r['location'];uid=identities.get(loc,'')
+        if discovery.virtual_renderer(snap,loc,uid):continue
+        name=discovery.physical_room(snap,loc,uid) or _room_name(r)
         if name and ',' not in name:rooms.setdefault(name,[]).append(r)
-    result=[]
+    result=list(set((snap.get('raumfeld_topology') or {}).get('rooms',{}).values()))
     for name,matches in rooms.items():
         physical={r['location'] for r in matches if r['name'].startswith('Speaker ')}
         if len(physical)==1 or not physical and len({r['location'] for r in matches})==1:result.append(name)
-    return sorted(result)
+    return sorted(set(result))
 
 
 def native_room_for_endpoint(path,location):
@@ -81,12 +86,13 @@ def native_room_for_endpoint(path,location):
     matches=[r for r in rows if r['location']==location]
     if len(matches)!=1:return ''
     name=_room_name(matches[0])
-    if name not in known_rooms(path):return ''
-    from curnt.services.silk_discovery import read
-    snapshot=read(path);remembered=(snapshot.get('audio_identity') or {}).get(location,'')
+    from curnt.services import silk_discovery as discovery
+    snapshot=discovery.read(path);remembered=(snapshot.get('audio_identity') or {}).get(location,'')
     actual={d.get('id','').casefold() for d in snapshot.get('devices',[]) if d.get('url')==location and d.get('kind')=='raumfeld'}-{''}
     if len(actual)>1 or remembered and actual and actual!={remembered.casefold()}:return ''
-    return name
+    uid=remembered or next(iter(actual),'')
+    if discovery.virtual_renderer(snapshot,location,uid):return ''
+    return discovery.physical_room(snapshot,location,uid) or (name if name in known_rooms(path) else '')
 
 
 def all_rooms(path):
@@ -110,13 +116,19 @@ def xml(raw):
     except ET.ParseError as exc: raise ValueError('Invalid Raumfeld XML') from exc
 
 
-def service_from_description(location, prefix):
+def service_from_description(location, prefix, *, expected_udn=None):
     location = audio.validate_location(location)
     root = xml(audio._safe_open(location, timeout=2))
     device = root.find('.//{*}device')
     if device is None or not any(v in (device.findtext('{*}manufacturer') or '').lower() for v in ('raumfeld','teufel')):
         raise ValueError('Not a Raumfeld device')
-    for node in device.findall('.//{*}service'):
+    if expected_udn is not None:
+        matching=[d for d in root.iter() if d.tag.rsplit('}',1)[-1]=='device' and (d.findtext('{*}UDN') or '').casefold()==expected_udn.casefold()]
+        if len(matching)!=1:raise ValueError('Lautsprecheridentität nicht eindeutig')
+        device=matching[0]
+        nodes=device.findall('./{*}serviceList/{*}service')
+    else:nodes=device.findall('.//{*}service')
+    for node in nodes:
         kind = node.findtext('{*}serviceType') or ''
         if kind.startswith(prefix):
             control = audio.validate_location(urljoin(location, node.findtext('{*}controlURL') or ''))
@@ -248,8 +260,10 @@ def _transport(location):
     return call
 
 
-def _volume(location, value=None):
-    _,control,kind=service_from_description(location,'urn:schemas-upnp-org:service:RenderingControl:')
+def _volume(location, value=None, *, expected_udn=None):
+    udn,control,kind=service_from_description(location,'urn:schemas-upnp-org:service:RenderingControl:',expected_udn=expected_udn) if expected_udn is not None else service_from_description(location,'urn:schemas-upnp-org:service:RenderingControl:')
+    if expected_udn is not None and (udn or '').casefold()!=expected_udn.casefold():
+        raise ValueError('Lautsprecheridentität geändert')
     params=(('InstanceID',0),('Channel','Master'))
     if value is not None:
         if type(value) is not int or not 0<=value<=100:raise ValueError('Invalid volume')

@@ -303,4 +303,18 @@ html.curnt-flow-ui .module-flow-map>.module-row .module-copy small{font-size:.77
 .silk-new-remote{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
 .silk-new-remote>label:first-child{max-width:220px}
 .silk-new-remote>label:nth-child(2){max-width:340px}
+
+/* Real buttons and link-buttons share legible foregrounds in all states. */
+.flow-register-frame a.button:not(.danger),.flow-register-frame a.button:not(.danger):link,.flow-register-frame a.button:not(.danger):visited{color:#fff;background:var(--ink);font-weight:550}
+.flow-register-frame a.button.secondary:not(.danger),.flow-register-frame a.button.secondary:not(.danger):link,.flow-register-frame a.button.secondary:not(.danger):visited{background:var(--silk-action);color:#fff}
+.flow-register-frame a.button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.flow-register-frame input[type=file]{font:inherit;font-size:.82rem;max-width:100%;padding:7px;border-radius:var(--silk-radius);background:var(--paper)}
+.flow-register-frame input[type=file]::file-selector-button{font:inherit;color:var(--ink);background:var(--option);border:1px solid var(--line);border-radius:var(--silk-radius);padding:7px 10px;margin-right:8px;cursor:pointer}
+.silk-power-policy-form{display:grid;gap:6px;margin:12px 0}
+.silk-power-policy-form .silk-discovery-row{grid-template-columns:20px minmax(0,1fr) auto}
+.silk-power-policy-form>button{justify-self:start}
+
+.silk-power-device-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;max-height:260px;overflow:auto}
+.silk-power-device-list label{display:flex;align-items:center;gap:8px;min-height:36px;font-size:.82rem;margin:0}
+@media(max-width:600px){.silk-power-device-list{grid-template-columns:1fr}}
 """

@@ -212,11 +212,12 @@ def open_files(path):
 def prepare(action,target):
     global pending,armed,page
     chosen=pid(); current=state.get('state')
+    say(curnt_ui.tr('Wird geprüft …','Checking …')); draw(); display.update()
     result=request('prepare',{'printer':chosen,'action':action,'target':target,'state':current})
     if not result or not result.get('nonce'): say(curnt_ui.tr('Aktion nicht verfügbar', 'Action unavailable')); return
     if result.get('action')!=action: say(curnt_ui.tr('Aktion abgelehnt', 'Action rejected')); return
     pending={'nonce':result['nonce'],'action':action,'printer':chosen,'printer_name':result['printer'],'name':result['name'],'at':time.ticks_ms(),'ttl':min(15000,int(result['expires_in'])*1000)}
-    armed=False; page='confirm'
+    armed=False; page='confirm'; say(''); draw(); display.update()
 
 
 def confirm():
@@ -224,6 +225,7 @@ def confirm():
     p=pending; pending=None; armed=False; page='monitor'
     if not p: return
     if time.ticks_diff(time.ticks_ms(),p['at'])>=p['ttl'] or p['printer']!=pid(): say(curnt_ui.tr('Bestätigung abgelaufen', 'Confirmation expired')); return
+    say(curnt_ui.tr('Wird ausgeführt …','Working …')); draw(); display.update()
     result=request('confirm',{'printer':p['printer'],'nonce':p['nonce']})
     if result and result.get('ok') is True: say(curnt_ui.tr('Befehl angenommen', 'Command accepted'))
     elif result and result.get('outcome')=='rejected': say(curnt_ui.tr('Befehl abgelehnt', 'Command rejected'))
@@ -308,7 +310,7 @@ def draw():
             if start+i==index: fill(6,y,308,26,PANEL)
             label(action_label(item['action']) if item.get('action') in LABELS else curnt_ui.tr('Druckdateien','Print files') if item.get('action')=='files' else item['label'],13,y,294,26,16,ORANGE if start+i==index else WHITE)
         if not menu: centered(curnt_ui.tr('Keine Dateien', 'No files'),95,32,18,MUTED)
-        footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Auswählen', 'Select'),''); return
+        footer(curnt_ui.tr('Zurück', 'Back'),notice if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000 else curnt_ui.tr('Auswählen', 'Select'),''); return
     if full:
         if not picture(0,25,320,183): centered(curnt_ui.tr('Kein Bild verfügbar', 'No image available'),91,42,19,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Bildquelle', 'Image source'),''); return

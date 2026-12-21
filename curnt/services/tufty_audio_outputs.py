@@ -56,12 +56,13 @@ def _media_features(state):
         return 0
 
 
-def catalogue(states):
+def catalogue(states, domains=None):
     """Return *possible* MP3 targets (not an MP3-playback guarantee)."""
     if isinstance(states, dict):
         states = states.values()
     result = []
     seen = set()
+    domains = domains or {}
     for state in states:
         if not isinstance(state, dict):
             continue
@@ -69,7 +70,7 @@ def catalogue(states):
         if not isinstance(eid, str) or not HA_ID.fullmatch(eid) or eid in seen:
             continue
         features = _media_features(state)
-        if not features & PLAY_MEDIA:
+        if not features & PLAY_MEDIA or domains.get(eid) in NON_URL_DOMAINS:
             continue
         attrs = state.get('attributes') or {}
         name = str(attrs.get('friendly_name') or eid).strip()[:100] or eid
@@ -138,11 +139,15 @@ def cached_ha_from_items(items):
 
 
 # Explicit HA discovery only. No added periodic requests or native discovery.
-GROUP_DOMAINS={'sonos','heos','linkplay','musiccast','bluesound','music_assistant'}
+GROUP_DOMAINS={'sonos','heos','linkplay','musiccast','yamaha_musiccast','bluesound','music_assistant'}
+# Alexa media requests are provider/search phrases, not arbitrary audio URLs.
+NON_URL_DOMAINS={'alexa_devices','alexa_media','spotify'}
+DOMAIN_FILE='ha_audio_domains.json'
+GROUPING=524288
 GROUP_FILE='ha_audio_group_domains.json'
 
 
-def discover_group_domains(client, ids, extra_domains=()):
+def discover_domains(client, ids):
     ids=[eid for eid in ids if HA_ID.fullmatch(eid)]
     if not ids:return {}
     template=('{% set ns = namespace(out={}) %}{% for eid in '+json.dumps(ids)+' %}'
@@ -152,7 +157,37 @@ def discover_group_domains(client, ids, extra_domains=()):
     try: result=client.request('/api/template',{'template':template})
     except Exception:return {}
     if not isinstance(result,dict):return {}
-    return {eid:domain for eid,domain in result.items() if eid in ids and isinstance(domain,str) and domain in (GROUP_DOMAINS | set(extra_domains))}
+    return {eid:domain for eid,domain in result.items() if eid in ids and isinstance(domain,str) and re.fullmatch(r'[a-z0-9_]{1,100}',domain)}
+
+def discover_group_domains(client, ids, extra_domains=()):
+    return {eid:d for eid,d in discover_domains(client,ids).items() if d in GROUP_DOMAINS | set(extra_domains)}
+
+def normalize_uri(uri, domain):
+    if domain=='sonos' and isinstance(uri,str) and uri.startswith('x-rincon-mp3radio://'):
+        underlying=uri[len('x-rincon-mp3radio://'):]
+        if underlying.startswith(('https://','http://')):return underlying
+    return uri
+
+def media_type(client, eid, url, *, direct=False, domain=None):
+    if domain is None:domain=discover_domains(client,[eid]).get(eid)
+    if domain in NON_URL_DOMAINS:raise ValueError('This audio output does not support direct stream URLs')
+    if domain=='heos':
+        if len(url)>255:raise ValueError('HEOS audio URL exceeds 255 characters')
+        return 'url'
+    return 'audio/mpeg' if direct else 'music'
+
+def independent_state(state):
+    eid=state.get('entity_id')
+    value=(state.get('attributes') or {}).get('group_members')
+    if value is None:return not bool(_media_features(state)&GROUPING)
+    return isinstance(value,list) and (value==[] or value==[eid])
+
+def provider_domains(path):
+    try:
+        data=json.loads((Path(path)/DOMAIN_FILE).read_text())
+        return {k:v for k,v in data.items() if HA_ID.fullmatch(k) and isinstance(v,str)}
+    except (OSError,ValueError,AttributeError):return {}
+
 
 
 def group_domains(path):
@@ -166,10 +201,13 @@ def refresh_ha(private_dir, *, ha=None):
     client = ha if ha is not None else _ha()
     # Successful zero results must clear stale HA candidates; failed requests
     # must leave the existing cache alone.
-    records=save_ha(private_dir, catalogue(client.states()))
+    states=client.states()
+    candidates=catalogue(states)
+    domains=discover_domains(client,[r['location'][len(HA_PREFIX):] for r in candidates])
+    records=save_ha(private_dir,catalogue(states,domains))
     from curnt.atomic_io import atomic_write_json
-    domains=discover_group_domains(client,[r['location'][len(HA_PREFIX):] for r in records])
-    atomic_write_json(Path(private_dir)/GROUP_FILE,domains,mode=0o600)
+    atomic_write_json(Path(private_dir)/DOMAIN_FILE,domains,mode=0o600)
+    atomic_write_json(Path(private_dir)/GROUP_FILE,{k:v for k,v in domains.items() if v in GROUP_DOMAINS},mode=0o600)
     return records
 
 
@@ -229,13 +267,19 @@ def play(target, url, *, ha=None):
         return {'mode':'upnp'}
     client,state = _ha_state(target,ha=ha)
     mode = 'announce' if _media_features(state) & MEDIA_ANNOUNCE else 'direct'
-    if mode == 'direct' and state.get('state') not in ('idle','off','standby'):
+    if mode == 'direct' and (state.get('state') not in ('idle','off','standby') or not independent_state(state)):
         raise ValueError('MP3-Ausgabe würde laufende Musik unterbrechen; keine sichere Wiederherstellung möglich')
-    baseline = playback_identity(state)
+    eid=validate_target(target)[len(HA_PREFIX):]
+    kind=media_type(client,eid,url,direct=mode=='direct')
+    # Recheck after the provider lookup, immediately before sending.
+    latest=client.state(eid)
+    if latest.get('entity_id')!=eid or latest.get('state') in ('unknown','unavailable') or not _media_features(latest)&PLAY_MEDIA or (mode=='announce' and not _media_features(latest)&MEDIA_ANNOUNCE) or (mode=='direct' and (latest.get('state') not in ('idle','off','standby') or not independent_state(latest))):
+        raise ValueError('Audio state changed')
+    baseline = playback_identity(latest)
     client.service('media_player','play_media',{
         'entity_id': validate_target(target)[len(HA_PREFIX):],
         'media_content_id': url,
-        'media_content_type': 'music' if mode=='announce' else 'audio/mpeg',
+        'media_content_type': kind,
         **({'announce':True} if mode=='announce' else {})})
     return {'mode':mode,'baseline':baseline}
 
@@ -250,7 +294,7 @@ def owned(target,url,*,mode='upnp',baseline=None,ha=None):
         # An announcement overlays media; the original identity should stay
         # unchanged. Do not send further alarms if a user changed it.
         return isinstance(baseline,dict) and live == baseline
-    return live['uri'] == url
+    return independent_state(state) and live['uri'] == url
 
 
 def stop_if_ours(target,url,*,mode='upnp',ha=None):
@@ -260,7 +304,7 @@ def stop_if_ours(target,url,*,mode='upnp',ha=None):
         # Stopping Sonos here could stop the user's underlying music.
         return False
     client,state = _ha_state(target,ha=ha)
-    if playback_identity(state)['uri'] != url:
+    if not independent_state(state) or playback_identity(state)['uri'] != url:
         return False
     client.service('media_player','media_stop',
                    {'entity_id':validate_target(target)[len(HA_PREFIX):]})

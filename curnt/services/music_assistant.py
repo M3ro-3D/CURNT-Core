@@ -325,10 +325,11 @@ def render(path,csrf,language):
     c=load(path);esc=lambda x:html.escape(str(x),quote=True)
     en=language=='en';t=lambda de,en_:en_ if en else de
     return ('<form method="post" action="/system/music-assistant"><input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="return_page" value="integrations">'
-        '<label><input type="checkbox" name="enabled" value="1"'+(' checked' if c.get('enabled') is True else '')+'>'+t('Aktivieren','Enable')+'</label>'
+        '<input type="hidden" name="enabled" value="1">'
         '<label>'+t('Music-Assistant-Adresse','Music Assistant address')+' <input name="url" type="url" value="'+esc(c.get('url',''))+'" placeholder="http://192.168.1.10:8095"></label>'
         '<label>'+t('Music-Assistant-Token','Music Assistant token')+' <input name="token" type="password" autocomplete="new-password" placeholder="'+t('Leer = unverändert' if c.get('token') else 'Token erforderlich','Blank = unchanged' if c.get('token') else 'Token required')+'"></label>'
         '<p class="hint">'+t('Eigene Music-Assistant-Adresse und eigener Token (kein HA-Token).','Use the Music Assistant address and its own token (not the HA token).')+'</p>'+
         ('<p role="alert" class="hint" style="color:var(--danger,#934343)">'+t('Konfiguration unvollständig: Adresse und Token prüfen.','Incomplete configuration: check address and token.')+'</p>' if c.get('enabled') is True and not enabled(path) else '')+
-        '<button type="submit">'+t('Verbindung prüfen & speichern','Test connection & save')+'</button></form>'
+        '<button type="submit">'+t('Verbindung prüfen & speichern','Test connection & save')+'</button></form>'+
+        ('<form method="post" action="/system/music-assistant"><input type="hidden" name="csrf_token" value="'+esc(csrf)+'"><input type="hidden" name="return_page" value="integrations"><input type="hidden" name="operation" value="pause"><button class="secondary">'+t('Verbindung pausieren','Pause connection')+'</button></form>' if c.get('enabled') is True else '')+
         '<p class="hint">'+t('Zuletzt erkannte Einzelplayer: ','Last detected individual players: ')+esc(', '.join(saved_names(path)) or '—')+'</p>')

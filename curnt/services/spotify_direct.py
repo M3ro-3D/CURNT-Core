@@ -10,6 +10,9 @@ import fcntl
 from contextlib import contextmanager
 import os
 import time
+import math
+import threading
+import hashlib
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -72,6 +75,63 @@ def quota_exceeded(body):
     return isinstance(error, dict) and error.get('reason') == 'QUOTA_EXCEEDED'
 
 
+# Shared, bounded transport cooldown: polling and interactive catalogue
+# requests for the same Spotify bearer respect the same Retry-After.
+_RATE_LOCK = threading.Lock()
+_RATE_LIMITS = {}
+
+def retry_after_seconds(exc):
+    try:
+        n = float(exc.headers.get('Retry-After'))
+        return max(1, math.ceil(n)) if math.isfinite(n) and n >= 0 else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+def rate_limit_reply(exc):
+    seconds = retry_after_seconds(exc)
+    if seconds is None:
+        return {'error':'Spotify HTTP 429: Anfragelimit erreicht. Spotify nennt keine Wartezeit. Bitte später erneut versuchen.'}
+    minutes = math.ceil(seconds/60)
+    duration = f'{minutes} min' if seconds >= 60 else f'{seconds} s'
+    local = getattr(exc,'curnt_local_backoff',False)
+    return {'error':f'Spotify HTTP 429: Anfragelimit erreicht. Bitte in {duration} erneut versuchen.' + (' (CURNT-Schutzpause)' if local else ' (Spotify-Vorgabe)'), 'retry_after':seconds}
+
+def _cooldown_key(url, token):
+    return hashlib.sha256(token.encode()).digest() if token and url.startswith(API+'/') else None
+
+def _check_cooldown(url, key):
+    if key is None:return
+    with _RATE_LOCK:
+        now = time.monotonic()
+        for k,entry in list(_RATE_LIMITS.items()):
+            if entry[0] <= now:_RATE_LIMITS.pop(k,None)
+        entry = _RATE_LIMITS.get(key)
+    if entry:
+        from email.message import Message
+        headers = Message();headers['Retry-After']=str(max(1,math.ceil(entry[0]-now)))
+        exc = HTTPError(url,429,'Spotify rate limit',headers,None)
+        exc.curnt_local_backoff=entry[1]
+        exc.spotify_quota_exceeded=entry[2]
+        raise exc
+
+def _record_cooldown(key, exc):
+    if key is None:return
+    seconds = retry_after_seconds(exc)
+    local = seconds is None
+    quota = getattr(exc,'spotify_quota_exceeded',False)
+    if seconds is None:seconds = 3600 if quota else 30
+    if local:
+        # Distinguish our fallback from a provider-supplied delay.
+        from email.message import Message
+        if exc.headers is None:exc.headers=Message()
+        if 'Retry-After' in exc.headers:del exc.headers['Retry-After']
+        exc.headers['Retry-After']=str(seconds)
+        exc.curnt_local_backoff=True
+    with _RATE_LOCK:
+        deadline=time.monotonic()+seconds
+        old=_RATE_LIMITS.get(key)
+        if old is None or old[0]<deadline:_RATE_LIMITS[key]=(deadline,local,quota)
+
 def _json_request(url, method='GET', token=None, data=None, form=False, *, observe=None):
     headers = {'Accept':'application/json'}
     if token:
@@ -84,6 +144,8 @@ def _json_request(url, method='GET', token=None, data=None, form=False, *, obser
         else:
             body = json.dumps(data).encode('utf-8')
             headers['Content-Type'] = 'application/json'
+    key = _cooldown_key(url,token)
+    _check_cooldown(url,key)
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     if url.startswith(API + '/'):
         from curnt.services.spotify_api_metrics import record
@@ -99,6 +161,7 @@ def _json_request(url, method='GET', token=None, data=None, form=False, *, obser
                 exc.spotify_quota_exceeded = quota_exceeded(json.loads(raw)) if raw else False
             except (OSError, ValueError, TypeError):
                 pass
+            _record_cooldown(key,exc)
         raise
     with response as res:
         # A successful Player write is acknowledged by HTTP status, not by a
@@ -194,6 +257,9 @@ class SpotifyDirect:
     def _api(self, path, method='GET', data=None):
         from urllib.error import HTTPError
         token = self._token()
+        if method!='GET':
+            from curnt.services.spotify_listening import playback_intent
+            playback_intent(self.token_path,method,path)
         try:
             return self.request(API+path, method, token=token, data=data)
         except HTTPError as exc:
@@ -259,11 +325,8 @@ class SpotifyDirect:
                                 [a.get('uri') for a in artists if isinstance(a,dict)]}
 
     def _device_id(self, name):
-        from curnt.services import raumfeld_multiroom as multiroom
+        # Only the native Raumfeld transaction may resolve a group from its verified topology.
         devices=[d for d in self._devices() if d.get('id') and not d.get('is_restricted')]
-        if multiroom.enabled(self.token_path.parent):
-            active=[d['name'] for d in devices if d.get('is_active') is True and d.get('name')]
-            name=multiroom.resolve(name,[d.get('name') for d in devices],active[0] if len(active)==1 else None,True)
         matches = [d['id'] for d in devices if d.get('name') == name and name]
         if len(matches) != 1: raise ValueError('Spotify device missing or ambiguous')
         return matches[0]
@@ -331,3 +394,37 @@ class SpotifyDirect:
             raise ValueError('Invalid Spotify playlist')
         self._api('/me/player/play','PUT',{'context_uri':media_id})
         return {'accepted':True,'confirmed':False}
+
+
+def ordered_start(music,device_id,body):
+    """Start an album only after target and dependent settings are confirmed."""
+    from urllib.parse import urlencode
+    from curnt.services import raumfeld_live
+    # Spotify does not guarantee execution order across endpoints.
+    # Activate a new target in paused state first, then confirm each
+    # setting before sending the album/offset start.
+    def sample():
+        return raumfeld_live.playback_sample(music)
+    current=sample()
+    if current.get('device_id')!=device_id:
+        music._api('/me/player','PUT',{'device_ids':[device_id],'play':False})
+        def transferred():
+            state=sample()
+            return state if state.get('device_id')==device_id and not state.get('playing') else None
+        current=raumfeld_live.wait_for(transferred,timeout=6,interval=1,stage='Spotify ordered album target')
+    def set_and_confirm(action,value):
+        last=sample()
+        if last.get('device_id')!=device_id:raise ValueError('Spotify target changed')
+        if last.get(action)!=value:
+            if not last.get('can_'+action):raise ValueError('Spotify '+action+' state unavailable')
+            music.command(action,value,device_id=device_id)
+            def confirmed():
+                state=sample()
+                if state.get('device_id')!=device_id:raise ValueError('Spotify target changed')
+                return state.get(action)==value
+            raumfeld_live.wait_for(confirmed,timeout=6,interval=1,stage='Spotify '+action)
+    set_and_confirm('shuffle',False)
+    set_and_confirm('repeat','off')
+    final=sample()
+    if final.get('device_id')!=device_id or final.get('shuffle') is not False or final.get('repeat')!='off':raise ValueError('Ordered playback not confirmed')
+    music._api('/me/player/play?'+urlencode({'device_id':device_id}),'PUT',body)

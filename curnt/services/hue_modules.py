@@ -27,6 +27,8 @@ def configure(private,device,module,*,enabled,group,lights,brightness,speed,only
         if not inventory or not lights or not set(lights)<=set(inventory['lights']):
             raise ValueError('Hue-Raum und kompatible Leuchten auswählen.')
         if not 1<=brightness<=100 or not 0<=speed<=100: raise ValueError('Ungültige Helligkeit oder Geschwindigkeit.')
+        if any(c.get('curnt_room') and c.get('enabled') and set(c.get('lights',[]))&set(lights) for c in doc['rooms'].values()):
+            raise ValueError('Leuchten werden bereits durch die Albumcover-Beleuchtung eines Raums verwendet.')
         # Same device may use the same lights in different modules. No second priority.
         for other,modules in outputs.items():
             if other==device: continue
@@ -45,13 +47,14 @@ def migrate(private,targets):
         outputs=doc.setdefault('outputs',{})
         matches={}
         for group,cfg in doc['rooms'].items():
-            if not cfg.get('enabled'): continue
+            if not cfg.get('enabled') or cfg.get('curnt_room'): continue
             candidates=[t for t in targets if music_source(t.config)==(cfg.get('entity'),cfg.get('source',''))]
             # Exact match across *all* nodes, including unreachable nodes.
             if len(candidates)==1: matches.setdefault(candidates[0].device_id,[]).append((group,cfg))
         for device,choices in matches.items():
             if len(choices)!=1 or 'spotify' in outputs.get(device,{}): continue
             group,cfg=choices[0]
+            if any(c.get('curnt_room') and c.get('enabled') and set(c.get('lights',[]))&set(cfg.get('lights',[])) for c in doc['rooms'].values()): continue
             if any(c.get('enabled') and set(c.get('lights',[]))&set(cfg.get('lights',[])) for d,mods in outputs.items() if d!=device for c in mods.values()): continue
             if group not in doc['inventory'] or not cfg.get('lights') or not set(cfg['lights'])<=set(doc['inventory'][group]['lights']): continue
             outputs.setdefault(device,{})['spotify']={k:cfg[k] for k in ('enabled','lights','brightness','speed','only_on','restore')}
@@ -101,6 +104,7 @@ def bind_runtime(app):
         return active_outputs(doc,targets,kinds,app._custom_module_registry,app.ha.snapshot())
     worker.prepare_module_outputs=prepare
     worker.module_outputs=selected
+    worker.room_outputs_allowed=lambda: not app.preview
 
 
 def remove_output(private, *, device=None, module=None):

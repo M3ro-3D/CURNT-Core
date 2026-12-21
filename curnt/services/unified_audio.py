@@ -44,17 +44,32 @@ def inventory(path, *, snapshot=None, ha_states=(), doc=None):
     for (role,value),meta in rows.items():
         if role=='raumfeld_chime':
             meta['native_room']=raumfeld_radio.native_room_for_endpoint(path,value)
+            identified=meta['identity'] or (snap.get('audio_identity') or {}).get(value,'')
+            meta['virtual']=silk_discovery.virtual_renderer(snap,value,identified)
+            meta['selectable']=bool(meta['available'] and not meta['virtual'])
+            if meta['virtual']:meta['eligible']=False
+            if silk_discovery.physical_room(snap,value,identified):
+                meta['display_name']=silk_discovery.physical_room(snap,value,identified)
+
             # A positively identified conflict is not a suitable new gong target.
             if snap.get('at') and 'SSDP' not in snap.get('errors',[]):
                 observed=[x for x in snap.get('devices',[]) if x.get('url')==value and x.get('kind')=='raumfeld']
                 expected=(snap.get('audio_identity') or {}).get(value,'')
                 ids={x.get('id','').casefold() for x in observed if x.get('avtransport')}
                 if observed and (len(ids)!=1 or expected and ids!={expected.casefold()}):meta['eligible']=False
-    from curnt.services import dlna_audio
+    from curnt.services import dlna_audio,dlna_radio,ha_radio
     retained=dlna_audio.targets(path)
+    ha_targets=ha_radio.targets(path)
+    dlna_names=set(dlna_radio.targets(path))
     for name in raumfeld_radio.all_rooms(path):
         add('radio_browser',name,name,not retained.get(name,{}).get('retained',False))
-        if ('radio_browser',name) in rows:rows['radio_browser',name]['radio_kind']='native' if name in native else 'stream'
+        meta=rows.get(('radio_browser',name))
+        if meta is not None:
+            meta['radio_kind']='native' if name in native else 'stream'
+            # UI suggestion only, based on the exact HA entity, not alias/name.
+            # Native and DLNA precedence must not be bypassed.
+            if name not in native and name not in dlna_names and name in ha_targets and ('ha_chime','ha:'+ha_targets[name]) in rows:
+                meta['ha_target']='ha:'+ha_targets[name]
 
     from curnt.services import alexa
     for r in alexa.players(path):
@@ -171,7 +186,7 @@ def save_speaker(path,sid,name,values,*,expected='',ha_states=(),power_entity=No
         if 'alexa' not in values and old['routes'].get('alexa'):new['alexa']=old['routes']['alexa']
         for pair in new.items():
             if used.get(pair,set())-{sid}:raise ValueError('Anbindung ist bereits einem anderen Lautsprecher zugeordnet – bitte aktualisieren')
-            if not route_eligible(rows,*pair,new) and old['routes'].get(pair[0])!=pair[1]:raise ValueError('Anbindung nicht geeignet oder nicht gefunden – bitte aktualisieren')
+            if (not route_eligible(rows,*pair,new) or rows.get(pair,{}).get('selectable') is False) and old['routes'].get(pair[0])!=pair[1]:raise ValueError('Anbindung nicht geeignet oder nicht gefunden – bitte aktualisieren')
         from curnt.services import speaker_power
         power=speaker_power.configure(path.parent,doc,old,new,power_entity,power_timeout,ha_states)
         detached=blocked(doc);detached.update(set(old['routes'].items())-set(new.items()));detached.difference_update(new.items())
@@ -219,7 +234,7 @@ def update_room_mapping(doc,path,rid,sid,*,ha_states=()):
     if rid not in (doc.get('room_control_rooms') or {}):raise ValueError('Unbekannter Raum')
     if sid==KEEP or (doc.get('room_speaker_ids') or {}).get(rid)==sid:return
     if sid==RESTORE:
-        (doc.get('room_speaker_ids') or {}).pop(rid,None);return
+        raise ValueError('Frühere Einzelzuordnungen sind nicht mehr auswählbar. Bitte einen logischen Lautsprecher zuordnen.')
     available=groups(doc,inventory(Path(path).parent,ha_states=ha_states,doc=doc))
     if sid and sid not in available:raise ValueError('Lautsprecher nicht gefunden – bitte Auswahl aktualisieren')
     if sid:

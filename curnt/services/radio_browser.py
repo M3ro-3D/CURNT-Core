@@ -26,7 +26,7 @@ UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
 UA = 'CURNT/'+VERSION+' (https://github.com/M3ro-3D/CURNT-Core)'
 HOSTS = ('de1.api.radio-browser.info','nl1.api.radio-browser.info','at1.api.radio-browser.info')
 _LOCK = threading.RLock()
-_WRITE = threading.Lock()
+_WRITE = threading.RLock()
 _SEARCH = {}
 _LOGOS = {}
 _LOGO_BUSY = set()
@@ -258,7 +258,9 @@ def project(path,room,raw,*,artwork=True):
     if not raw:return None
     a=raw.get('attributes') or {};state=raw.get('state')
     if state not in ('playing','paused','buffering'):return None
-    matches=[r for r in rows(path) if a.get('media_content_id')==r.get('url')]
+    from curnt.services import tufty_audio_outputs as outputs
+    uri=outputs.normalize_uri(a.get('media_content_id'),outputs.group_domains(path).get(raw.get('entity_id')))
+    matches=[r for r in rows(path) if uri==r.get('url')]
     if len(matches)!=1:return None
     return project_station(room,raw,matches[0],artwork=artwork)
 
@@ -285,20 +287,17 @@ def _client(private):
     from curnt.services.room_control import HA
     return HA(private)
 
-def _play(path,room,sid,private):
-    eid=rooms(path).get(room);r=next((x for x in rows(path) if x['id']==sid),None)
-    if not eid or not r:raise ValueError('Radio station or room not configured')
-    _public(r['url']);ha=_client(private);raw=ha.state(eid)
-    if raw.get('entity_id')!=eid or raw.get('state') in ('unknown','unavailable') or not int((raw.get('attributes') or {}).get('supported_features') or 0)&512:raise ValueError('Audio output unavailable or does not support media playback')
-    ha.service('media_player','play_media',{'entity_id':eid,'media_content_id':r['url'],'media_content_type':'music'})
+def _play(path,room,sid,private,*,allowed=None):
+    from curnt.services import ha_radio
+    result=ha_radio._start(path,room,sid,_client(private),allowed=allowed)
     # Count explicit playback only; failure must not invalidate accepted play.
     def click():
         try:_api('url/'+sid[len(PREFIX):])
         except Exception:pass
     threading.Thread(target=click,daemon=True).start()
-    return {'accepted':True,'confirmed':False}
+    return result
 
-def play(path,room,sid,private):
+def play(path,room,sid,private,*,allowed=None):
     from curnt.services import badgeware,speaker_power,dlna_radio
     if speaker_power.configured(badgeware.load(Path(path)/'tufty_music.json'),room):
         return dlna_radio.start(path,room,sid,private)
@@ -307,29 +306,11 @@ def play(path,room,sid,private):
         return raumfeld_radio.play_stream(path,room,sid)
     from curnt.services import dlna_radio
     if room in dlna_radio.targets(path):return dlna_radio.start(path,room,sid,private)
-    with _WRITE:return _play(path,room,sid,private)
+    with _WRITE:return _play(path,room,sid,private,allowed=allowed)
 
-def command(path,room,action,value,private):
-    with _WRITE:
-        eid=rooms(path).get(room)
-        if not eid:raise ValueError('Radio output changed')
-        ha=_client(private);raw=ha.state(eid);current=project(path,room,raw,artwork=False)
-        if raw.get('entity_id')!=eid or not current:raise ValueError('Audio source changed; refresh playback')
-        if action=='toggle':action='pause' if current['playing'] else 'play'
-        features=int((raw.get('attributes') or {}).get('supported_features') or 0)
-        if action=='play':return _play(path,room,current['radio_station_id'],private)
-        if action=='pause':
-            if features&4096:service='media_stop'
-            elif features&1:service='media_pause'
-            else:raise ValueError('Radio stop unsupported')
-            ha.service('media_player',service,{'entity_id':eid})
-        elif action=='volume' and current['can_volume'] and type(value) is int and 0<=value<=100:
-            ha.service('media_player','volume_set',{'entity_id':eid,'volume_level':value/100})
-        elif action in ('previous','next'):
-            ids=[r['id'] for r in rows(path)];i=ids.index(current['radio_station_id'])
-            return _play(path,room,ids[(i+(1 if action=='next' else -1))%len(ids)],private)
-        else:raise ValueError('Unsupported radio action')
-        return {'accepted':True,'confirmed':False}
+def command(path,room,action,value,private,*,allowed=None,expected=None):
+    from curnt.services import ha_radio
+    return ha_radio.command(path,room,action,value,private,allowed=allowed,expected=expected,backend='radio_browser')
 
 def _render_helpers(csrf,language):
     e=lambda v:html.escape(str(v),quote=True)

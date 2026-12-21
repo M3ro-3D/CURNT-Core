@@ -30,6 +30,37 @@ function roomButton(label,action,cls='rc-action',symbol){
   }
   return b;
 }
+// Drafts are keyed by room/entity, independent of automatic status refreshes.
+const roomAdjustments=new Map();
+let roomSliderHeld=false;
+function roomAdjustmentScope(){return [room,cfg.account_scope||'',page].join('|')}
+function roomAdjustmentActive(){return roomSliderHeld||roomAdjustments.size>0}
+function cancelRoomAdjustment(id){const d=roomAdjustments.get(id);if(d)clearTimeout(d.timer);roomAdjustments.delete(id)}
+function cancelRoomAdjustments(){for(const id of roomAdjustments.keys())cancelRoomAdjustment(id);roomSliderHeld=false}
+function roomDraftValue(v){const d=roomAdjustments.get(v.id);return d&&d.scope===roomAdjustmentScope()?d.value:v.value}
+function stageRoomAdjustment(kind,v,value){
+ if(!connected||page!=='Room')return;
+ cancelRoomAdjustment(v.id);
+ if(Math.abs(value-v.value)<.0001)return;
+ const d={scope:roomAdjustmentScope(),room,kind,entity:v.id,value,expected_state:v.state,expected_value:v.value??null,at:Date.now()};
+ roomAdjustments.set(v.id,d);
+ const flush=async()=>{
+  if(roomAdjustments.get(v.id)!==d)return;
+  if(!connected||d.scope!==roomAdjustmentScope()||document.hidden||Date.now()-d.at>30000){cancelRoomAdjustment(v.id);return}
+  if(busy||roomSliderHeld){d.timer=setTimeout(flush,150);return}
+  roomAdjustments.delete(v.id);
+  await perform(()=>api('room/command',{room:d.room,kind:d.kind,entity:d.entity,action:'set',value:d.value,expected_state:d.expected_state,expected_value:d.expected_value},d.room),async res=>{
+    await confirmRoomWrite(res,d.room,d.kind,d.entity,'set',d.value);
+    if(res.device&&d.scope===roomAdjustmentScope()){
+      const data=pageData||{};
+      renderPage({...data,categories:(data.categories||[]).map(c=>({...c,devices:(c.devices||[]).map(row=>row.id===d.entity?{...row,...res.device}:row)}))});
+    }
+  });
+  // Once all drafts finish, authoritative state is shown even on rejection.
+  if(!roomAdjustmentActive()&&d.scope===roomAdjustmentScope())refresh();
+ };
+ d.timer=setTimeout(flush,ADJUST_IDLE_MS);
+}
 function renderRoomPage(data,main){
   const w=roomWords(),r=data.room_status||{};
   main.classList.add('room-content');
@@ -44,6 +75,7 @@ function renderRoomPage(data,main){
     metric.append(roomDeviceSymbol(kind),text);metrics.append(metric);
   }
   if(metrics.children.length)main.append(metrics);
+  for(const hint of data.diagnostics||[]){const line=el('p',hint[cfg.language==='en'?'en':'de'],'rc-health '+(hint.severity==='fault'?'fault':'warning'));line.setAttribute('role','status');main.append(line);}
   const grid=el('div',null,'rc-grid');
   for(const cat of data.categories||[])for(const v of cat.devices||[]){
     grid.append(renderRoomCard(cat.kind,v,data));
@@ -55,22 +87,24 @@ function renderRoomCard(kind,v,data){
   const card=el('article',null,'rc-card rc-kind-'+kind);
   card.dataset.entity=v.id;
   const header=el('div',null,'rc-card-head'),title=el('div',null,'rc-name');
-  title.append(el('h2',v.name||w[kind]),el('span',w[kind]||'', 'rc-caption'));
+  title.append(el('h2',(cfg.language==='en'&&v.name_en)||v.name||w[kind]),el('span',v.ambient?(cfg.language==='en'?'Lighting ambience':'Lichtstimmung'):(w[kind]||''), 'rc-caption'));
   header.append(roomDeviceSymbol(kind),title);card.append(header);
   const footer=el('div',null,'rc-card-status');
   const active=v.state==='on'||['opening','closing'].includes(v.state);
-  const stateText=!v.available?w.unavailable:(kind==='scene'?w.scene:w[v.state]||w.unknown);
-  const statusLine=el('span',stateText,'rc-state '+(!v.available?'unavailable':active?'active':''));
+  const stateText=v.ambient?(cfg.language==='en'?v.status_en:v.status_de):!v.available?(v.diagnostic?.[cfg.language==='en'?'en':'de']||w.unavailable):(kind==='scene'?w.scene:w[v.state]||w.unknown);
+  const statusLine=el('span',stateText,'rc-state '+(!v.available?(v.diagnostic?.severity==='neutral'?'expected-offline':'unavailable'):active?'active':''));
   footer.append(statusLine);
   const content=el('div',null,'rc-card-body');
   card.append(content,footer);
   const submit=async(action,value=null)=>{
     if(busy||!connected||page!=='Room')return;
+    cancelRoomAdjustment(v.id);
     const requestedRoom=room;
     const controls=[...card.querySelectorAll('button,input')].map(e=>[e,e.disabled]);
     const statusWasHidden=statusLine.hidden,footerWasHidden=footer.hidden;controls.forEach(([e])=>e.disabled=true);card.setAttribute('aria-busy','true');statusLine.hidden=false;footer.hidden=false;statusLine.textContent=w.working;
     try{
-      await perform(()=>api('room/command',{room:requestedRoom,kind,entity:v.id,action,value,expected_state:v.state,expected_value:v.value??null}),res=>{
+      await perform(()=>api('room/command',{room:requestedRoom,kind,entity:v.id,action,value,expected_state:v.state,expected_value:v.value??null}),async res=>{
+        await confirmRoomWrite(res,requestedRoom,kind,v.id,action,value);
         if(res.device&&room===requestedRoom&&page==='Room'){
           // Only project the actual sample returned by the master. No guessed success.
           const updated={...data,categories:(data.categories||[]).map(c=>({...c,devices:(c.devices||[]).map(d=>d.id===v.id?{...d,...res.device}:d)}))};
@@ -86,11 +120,12 @@ function renderRoomCard(kind,v,data){
   if(kind==='climate'){
     if(adjustable){
       const readout=el('div',null,'rc-setpoint'),value=el('div',null,'rc-setpoint-value');
-      value.append(el('span',w.target,'rc-caption'),roomValue(v.value,roomUnit(v,kind)));
-      const step=dir=>Math.max(v.min,Math.min(v.max,Number((v.value+dir*v.step).toFixed(3))));
-      const minus=roomButton('',()=>submit('set',step(-1)),'rc-step','minus'),plus=roomButton('',()=>submit('set',step(1)),'rc-step','plus');
+      value.append(el('span',w.target,'rc-caption'),roomValue(roomDraftValue(v),roomUnit(v,kind)));
+      const step=dir=>Math.max(v.min,Math.min(v.max,Number((roomDraftValue(v)+dir*v.step).toFixed(3))));
+      const change=dir=>{const target=step(dir);stageRoomAdjustment(kind,v,target);value.querySelector('strong').textContent=roomNumber(target);minus.disabled=target<=v.min;plus.disabled=target>=v.max};
+      const minus=roomButton('',()=>change(-1),'rc-step','minus'),plus=roomButton('',()=>change(1),'rc-step','plus');
       minus.setAttribute('aria-label',w.lower+' '+v.name);plus.setAttribute('aria-label',w.raise+' '+v.name);
-      minus.disabled=v.value<=v.min;plus.disabled=v.value>=v.max;
+      minus.disabled=roomDraftValue(v)<=v.min;plus.disabled=roomDraftValue(v)>=v.max;
       readout.append(minus,value,plus);content.append(readout);
     }
     if(Number.isFinite(v.current)){
@@ -104,15 +139,19 @@ function renderRoomCard(kind,v,data){
       toggle.type='button';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(v.state==='on'));
       toggle.setAttribute('aria-label',v.name);toggle.append(el('span',null,'rc-switch-knob'));
       const switchLine=el('div',null,'rc-switch-line');switchLine.append(el('strong',v.state==='on'?w.on:v.state==='off'?w.off:w.unknown),toggle);content.append(switchLine);
-      statusLine.hidden=true;
+      statusLine.hidden=!v.ambient;
     }
     if(adjustable){
       const label=w[{light:'brightness',fan:'speed',cover:'position',humidifier:'humidityTarget'}[kind]]||w.position;
-      const line=el('div',null,'rc-level-label'),value=roomValue(v.value,roomUnit(v,kind));
+      const line=el('div',null,'rc-level-label'),value=roomValue(roomDraftValue(v),roomUnit(v,kind));
       line.append(el('span',label,'rc-caption'),value);content.append(line);
-      const input=el('input');input.type='range';input.className='rc-range';input.min=v.min;input.max=v.max;input.step=v.step;input.value=v.value;input.setAttribute('aria-label',label+' '+v.name);
-      input.oninput=()=>value.querySelector('strong').textContent=roomNumber(Number(input.value));
-      input.onchange=()=>submit('set',Number(input.value));content.append(input);
+      const input=el('input');input.type='range';input.className='rc-range';input.min=v.min;input.max=v.max;input.step=v.step;input.value=roomDraftValue(v);input.setAttribute('aria-label',label+' '+v.name);
+      input.onpointerdown=()=>{roomSliderHeld=true};
+      input.onpointerup=()=>{roomSliderHeld=false;stageRoomAdjustment(kind,v,Number(input.value))};
+      input.onlostpointercapture=()=>{if(roomSliderHeld){roomSliderHeld=false;stageRoomAdjustment(kind,v,Number(input.value))}};
+      input.onpointercancel=()=>{roomSliderHeld=false;cancelRoomAdjustment(v.id);input.value=v.value;value.querySelector('strong').textContent=roomNumber(v.value)};
+      input.oninput=()=>{value.querySelector('strong').textContent=roomNumber(Number(input.value));if(!roomSliderHeld)stageRoomAdjustment(kind,v,Number(input.value))};
+      input.onchange=()=>{roomSliderHeld=false;stageRoomAdjustment(kind,v,Number(input.value))};content.append(input);
     }
     if(kind==='cover'){
       const actions=el('div',null,'rc-cover-actions');
@@ -124,4 +163,36 @@ function renderRoomCard(kind,v,data){
   }
   if(!footer.querySelector(':not([hidden])'))footer.hidden=true;
   return card;
+}
+
+function wRoomUnconfirmed(device){const en=cfg.language==='en';return (en?'Change not confirmed':'Änderung nicht bestätigt')+(device?.diagnostic?.[en?'en':'de']?' · '+device.diagnostic[en?'en':'de']:'');}
+
+async function confirmRoomWrite(res,requestedRoom,kind,id,action,value){
+ if(res.confirmed!==false || action==='activate')return;
+ const match=d=>{
+  if(!d?.available||d.id!==id)return false;
+  const state=d.state;
+  if(action==='on'||action==='off')return state===action;
+  if(action==='set'){
+   if(id.startsWith('light.')||id.startsWith('fan.')){
+    if(value===0)return state==='off';
+    if(state!=='on')return false;
+   }
+   return Number.isFinite(d.value)&&Number.isFinite(value)&&Math.abs(d.value-value)<=0.01;
+  }
+  return (action==='open'&&['open','opening'].includes(state))||(action==='close'&&['closed','closing'].includes(state))||(action==='stop'&&['open','closed'].includes(state));
+ };
+ for(const delay of [500,1200]){
+  await new Promise(resolve=>setTimeout(resolve,delay));
+  if(!connected||page!=='Room'||room!==requestedRoom)return;
+  try{
+   const r=await api('room/entity?room='+encodeURIComponent(requestedRoom)+'&kind='+encodeURIComponent(kind)+'&entity='+encodeURIComponent(id),undefined,requestedRoom);
+   if(!connected||page!=='Room'||room!==requestedRoom)return;
+   if(r.room===requestedRoom&&r.entity===id&&r.device?.id===id){
+    res.device=r.device;
+    if(match(r.device)){res.confirmed=true;toast(cfg.language==='en'?'Change confirmed':'Änderung bestätigt');return;}
+   }
+  }catch(e){if(!connected||page!=='Room'||room!==requestedRoom)return;toast(wRoomUnconfirmed(res.device)+' · '+e.message);return;}
+ }
+ toast(wRoomUnconfirmed(res.device));
 }

@@ -790,17 +790,20 @@ def check_due(config_path, *, now=None, send=None, sound=None, stop=None, restor
     """
     now = time.time() if now is None else now
     path = _runtime_path(config_path)
-    ha_jobs, sound_jobs, restore_jobs, light_jobs, cleanup_jobs = [], [], [], [], []
+    ha_jobs, sound_jobs, restore_jobs, light_jobs, cleanup_jobs, stop_jobs = [], [], [], [], [], []
     with _FILE_LOCK:
         runs = _read(path)
         registry = badgeware.load(config_path)
-        valid = {key for key in badgeware.entries(registry) if config(registry,key)['enabled']}
+        # Each run already has a validated, immutable alarm configuration.
+        # An invalid *other* device's preset must not prevent this run firing.
+        valid = {key for key in badgeware.entries(registry) if device(registry,key).get('timer_enabled') is True}
         changed = False
         for key,item in runs.items():
             if not isinstance(item,dict):continue
             if key not in valid and item.get('status') in ('running','alarm','firing'):
                 item['status'] = 'cancelled';item['result']='Timer deaktiviert';changed=True
                 if item.get('light_original'):cleanup_jobs.append((key,item['run_id']))
+                if (item.get('alarm') or {}).get('speaker'):stop_jobs.append((key,item['run_id']))
             elif item.get('status') == 'firing':
                 item['status'] = 'alarm' if (item.get('alarm') or {}).get('mode') == 'ack' else 'error'
                 item['result'] = 'Aktion vor Master-Neustart nicht bestätigbar'
@@ -830,6 +833,14 @@ def check_due(config_path, *, now=None, send=None, sound=None, stop=None, restor
             except Exception:
                 saved = None
             _update_run(config_path,key,run_id,spotify_saved=saved)
+        # Capture can involve slow network I/O; don't dispatch a HA write
+        # after the run has been acknowledged or the timer removed/disabled.
+        if _current_run(config_path,key,run_id).get('status') != 'firing':
+            continue
+        registry = badgeware.load(config_path)
+        if key not in badgeware.entries(registry) or device(registry,key).get('timer_enabled') is not True:
+            _update_run(config_path,key,run_id,status='cancelled',result='Timer deaktiviert')
+            continue
         error = ''
         try:
             if send is not None: send(action)
@@ -885,6 +896,8 @@ def check_due(config_path, *, now=None, send=None, sound=None, stop=None, restor
             _update_run(config_path,key,run_id,audio_dispatch_pending=False)
     for key,run_id in light_jobs:
         _tick_light(config_path,key,run_id,now=now)
+    for key,run_id in stop_jobs:
+        _stop_owned_audio(config_path,key,run_id,stop=stop)
     for key,run_id in cleanup_jobs:
         _finish_light(config_path,key,run_id)
     for key,run_id,phase in restore_jobs:

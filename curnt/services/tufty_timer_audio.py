@@ -227,7 +227,7 @@ def cached_speakers(private_dir):
     result = []
     if not isinstance(data, list):
         return result
-    for item in data[:20]:
+    for item in data[:64]:
         if not isinstance(item, dict):
             continue
         try:
@@ -247,7 +247,7 @@ def save_speakers(private_dir, speakers):
     private = Path(private_dir)
     private.mkdir(parents=True, exist_ok=True)
     normalized = []
-    for item in speakers[:20]:
+    for item in speakers[:64]:
         url = validate_location(item['location'])
         if url:
             normalized.append({'name': str(item.get('name') or url).strip()[:100], 'location': url})

@@ -18,7 +18,7 @@ from curnt.models import EntityState
 from curnt.services.tufty_music_bridge import MusicBridge
 from curnt.services.tufty_dock import dock_action, normalize_uid
 from curnt.services import raumfeld_multiroom as multiroom
-from curnt.services import raumfeld_live
+from curnt.services import raumfeld_live, audio_groups
 
 from curnt.services.spotify_direct import PRIVATE_DIR, SpotifyDirect
 from curnt.services import spotify_profiles as profiles
@@ -119,6 +119,19 @@ def authenticated_config(header, config, requested_room="", android_uid=""):
                     native_room=native_room_for_endpoint(Path(SETTINGS).parent,item['_room_radio_native'])
                     sid=(config.get('room_speaker_ids') or {}).get(rid)
                     item['_room_radio_conflict']=bool(native_room and any(k!=sid and v.get('routes',{}).get('radio_browser')==native_room for k,v in (config.get('logical_speakers') or {}).items()))
+            # Only explicitly configured playback targets of this remote may be
+            # manipulated from the multiroom panel. Never use discovery names as permission.
+            if item.get('hardware') in ('presto','android'):
+                group_targets={v['music_target']:v['name'] for v in presto_room_choices(config,key).values() if v.get('music_target')}
+            else:
+                group_targets={v:v for v in docks.values() if isinstance(v,str) and v}
+                from curnt.services.room_targets import target as room_target
+                for rid,room in (config.get('room_control_rooms') or {}).items():
+                    configured=room_target(config,rid,item.get('provider',config.get('provider','home_assistant')))
+                    if configured:group_targets[configured]=room.get('name') or configured
+            radio_group_targets=audio_groups.radio_targets(Path(SETTINGS).parent,config,
+                presto_room_choices(config,key) if item.get('hardware') in ('presto','android') else None,group_targets)
+            item={**item,'_group_targets':group_targets,'_radio_group_targets':radio_group_targets}
             if android_uid:
                 from curnt.services.android_nfc import resolve
                 try: dock=resolve(config,key,android_uid,requested_room)
@@ -161,7 +174,65 @@ class TuftySpotifyProvider(SpotifyDirect):
             LOG.warning('Spotify command accepted but immediate state refresh could not be requested')
         return result
 
+    def playback_target(self, name, *, exact=False):
+        from contextlib import contextmanager
+        @contextmanager
+        def prepare():
+            path=getattr(self,'_raumfeld_path',Path(SETTINGS).parent)
+            allowed=getattr(self,'_raumfeld_allowed',None)
+            if allowed is not None and name not in allowed:raise ValueError('Spotify target not allowed')
+            if raumfeld_live.is_native_target(path,name):
+                with raumfeld_live.playback_target(path,self,name,allowed,exact=exact) as result:yield result
+                return
+            # Explicitly paired, non-Raumfeld HA routes may represent a
+            # grouped speaker even while Spotify still advertises its name.
+            links=getattr(self,'_ha_links',{})
+            if name in links:
+                from curnt.services import ha_radio,radio_browser
+                from curnt.services.room_control import HA
+                ha=HA(self._ha_private);eid=links[name]
+                allowed_ids={e for n,e in links.items() if allowed is None or n in allowed}
+                with radio_browser._WRITE:
+                    original=raumfeld_live.playback_sample(self)
+                    ha_radio.prepare_individual(path,ha,eid,allowed_ids)
+                    def ready():
+                        return raumfeld_live._exact_device(self,name)
+                    device=raumfeld_live.wait_for(ready,timeout=8,interval=1,stage='Spotify Connect individual output')
+                    if ha_radio.members(ha_radio._raw(ha,eid),eid)!=[eid]:raise ValueError('Audio group changed')
+                    yield device,original
+                return
+            # Without a verified manufacturer-specific binding, only exact
+            # advertised targets are valid; never parse foreign group names.
+            with raumfeld_live.playback_target(path,self,name,allowed,exact=True) as result:yield result
+        return prepare()
+
     def command(self, action, value=None, **target):
+        if action=='select_source':
+            with self.playback_target(value) as (device,state):
+                # Native preparation may have temporarily paused the source.
+                if state is None:state=raumfeld_live.playback_sample(self)
+                self._api('/me/player','PUT',{'device_ids':[device],'play':bool(state.get('playing'))})
+            return self._notify({'accepted':True,'confirmed':False})
+        name=getattr(self,'_selected_ha_target',None)
+        links=getattr(self,'_ha_links',{})
+        if name in links and not raumfeld_live.is_native_target(getattr(self,'_raumfeld_path',Path(SETTINGS).parent),name) and action in ('play','pause','next','previous','volume','shuffle','repeat'):
+            from curnt.services import ha_radio,radio_browser
+            from curnt.services.room_control import HA
+            with radio_browser._WRITE:
+                current=raumfeld_live.playback_sample(self)
+                if current.get('source')!=name or not current.get('device_id') or target.get('device_id',current['device_id'])!=current['device_id']:raise ValueError('Spotify target changed')
+                allowed=getattr(self,'_raumfeld_allowed',None)
+                allowed_ids={e for n,e in links.items() if allowed is None or n in allowed}
+                path=getattr(self,'_raumfeld_path',Path(SETTINGS).parent)
+                ha=HA(self._ha_private);eid=links[name]
+                group,states,_=ha_radio.live_group(path,ha,eid,allowed_ids)
+                if group[0]!=eid:raise ValueError('Spotify group coordinator changed')
+                if action=='volume' and not current.get('can_volume'):raise ValueError('Spotify volume unavailable')
+                if action in ('shuffle','repeat') and not current.get('can_'+action):raise ValueError('Spotify setting unavailable')
+                fresh=raumfeld_live.playback_sample(self)
+                if fresh.get('source')!=name or fresh.get('device_id')!=current['device_id'] or fresh.get('track_id')!=current.get('track_id'):raise ValueError('Spotify playback changed')
+                if any(not ha_radio.same_group(ha_radio.members(ha_radio._raw(ha,x),x),group) for x in group):raise ValueError('Audio group changed')
+                return self._notify(super().command(action,value,device_id=current['device_id']))
         return self._notify(super().command(action, value, **target))
 
     def play_media(self, media_id, media_type):
@@ -172,19 +243,37 @@ class TuftySpotifyProvider(SpotifyDirect):
         from urllib.parse import urlencode
         from curnt.services.tufty_library import playback_body
         body = playback_body(media_id, media_type)
-        device_id = self._device_id(source)
-        self._api('/me/player/play?' + urlencode({'device_id': device_id}), 'PUT', body)
+        with self.playback_target(source) as (device_id,_):
+            self._api('/me/player/play?' + urlencode({'device_id': device_id}), 'PUT', body)
         return self._notify({'accepted': True, 'confirmed': False})
 
     def play_ordered_album(self, media_id, source, bookmark=None):
         from urllib.parse import urlencode
         from curnt.services.spotify_bookmarks import playback_body as album_body
         body=album_body(media_id,bookmark)
-        device_id=self._device_id(source)
-        self.command('shuffle',False,device_id=device_id)
-        if bookmark is not None:self.command('repeat','off',device_id=device_id)
-        self._api('/me/player/play?'+urlencode({'device_id':device_id}),'PUT',body)
+        with self.playback_target(source) as (device_id,_):
+            from curnt.services.spotify_direct import ordered_start
+            ordered_start(self,device_id,body)
         return self._notify({'accepted':True,'confirmed':False})
+
+
+def linked_ha_outputs(path):
+    from curnt.services import badgeware,radio_browser,tufty_audio_outputs as outputs
+    from collections import Counter
+    groups=badgeware.load(Path(path)/'tufty_music.json').get('logical_speakers') or {}
+    aliases=radio_browser.output_targets(path)
+    pairs=[]
+    for group in groups.values():
+        routes=group.get('routes') or {}
+        name=routes.get('spotify_direct')
+        chime=routes.get('ha_chime') or ''
+        direct=chime[3:] if chime.startswith('ha:') else None
+        radio=aliases.get(routes.get('radio_browser'))
+        if direct and radio and direct!=radio:continue
+        eid=direct or radio
+        if isinstance(name,str) and name and isinstance(eid,str) and outputs.HA_ID.fullmatch(eid):pairs.append((name,eid))
+    names=Counter(n for n,e in pairs);ids=Counter(e for n,e in pairs)
+    return {n:e for n,e in pairs if names[n]==1 and ids[e]==1}
 
 
 def bridge(config, private):
@@ -192,6 +281,12 @@ def bridge(config, private):
         music=TuftySpotifyProvider() if profiles.account(config)=='default' else TuftySpotifyProvider(token_path=profiles.path_for(config))
         if '_spotify_authorization_id' in config and music.authorization_id!=config['_spotify_authorization_id']:
             raise RuntimeError('Spotify authorization changed; reconnect')
+        music._raumfeld_path=Path(SETTINGS).parent
+        music._raumfeld_allowed=set(config['_group_targets']) if '_group_targets' in config else None
+        if private.get('home_assistant'):
+            music._ha_private=private
+            music._ha_links=linked_ha_outputs(music._raumfeld_path)
+            music._selected_ha_target=selected_room(config)
         return music
     if config.get('provider', 'home_assistant') != 'home_assistant':
         raise ValueError('Unknown music provider')
@@ -257,6 +352,11 @@ def radio_target(config):
     if config.get('provider')=='music_assistant' and config.get('hardware') in ('presto','android'):
         return (config.get('_room_targets') or {}).get('radio_browser','')
     if config.get('provider')=='music_assistant':return ''
+    if config.get('hardware') in ('presto','android'):
+        explicit=(config.get('_room_targets') or {}).get('radio_browser','')
+        if explicit:
+            from curnt.services import raumfeld_radio
+            return explicit if explicit in raumfeld_radio.all_rooms(Path(SETTINGS).parent) else ''
     return selected_room(config)
 
 
@@ -334,6 +434,8 @@ def _radio_projection(config,radio,target):
     from curnt.services import radio_handoff
     from curnt.services.tufty_cover import remember_cover, prefetch
     projected=radio_handoff.project(Path(SETTINGS).parent,dock_key(config),radio,target)
+    if config.get('_radio_group_targets'):
+        projected.update(audio_groups.radio_panel(Path(SETTINGS).parent,dock_key(config),radio,target,config['_radio_group_targets'],selected_room(config)))
     remember_cover(config,projected.get('cover_reference',''))
     # Foreign playback is a menu, not a local player. Do not fetch its cover.
     if projected.get('source')==target:
@@ -410,20 +512,33 @@ def _single_state(config,private):
             from curnt.services.tufty_ha_library import observe
             observe(music,state)
     except (OSError,ValueError,RuntimeError):
-        if foreign or radio:return _radio_projection(config,foreign or radio,rt)
         status=radio_handoff.project(path,dock_key(config),radio_idle(config),rt)
         if status.get('raumfeld_job') in ('pending','failed'):return status
+        if config.get('provider')=='spotify_direct' and multiroom.enabled():
+            idle=radio_idle(config)
+            group=audio_groups.spotify_panel(path,dock_key(config),idle,target,config.get('_group_targets',{}))
+            if group.get('group_job') in ('pending','failed'):
+                return {**idle,**group,'audio_source':'spotify','ha_state':'unavailable','playing':None,
+                        'raumfeld_job':group['group_job'] if group.get('group_action') in ('join','leave') else None,
+                        'raumfeld_error':group.get('group_error')}
+        if foreign or radio:return _radio_projection(config,foreign or radio,rt)
         raise
     grouped=multiroom.enabled()
-    spotify_local=state.get('playing') and multiroom.matches(state.get('source'),target,grouped)
+    spotify_local=state.get('playing') and scoped_matches(state.get('source'),target,grouped)
     if not spotify_local:
         # Preserve Spotify as the default active foreign source. A paused local
         # radio must not conceal a playing radio elsewhere if Spotify is idle.
         if foreign and not state.get('playing'):return _radio_projection(config,foreign,rt)
-        if radio and not foreign:return _radio_projection(config,radio,rt)
+        if radio and not foreign:
+            grouped_status=audio_groups.spotify_panel(path,dock_key(config),state,target,config.get('_group_targets',{})) if grouped and config.get('provider')=='spotify_direct' else {}
+            if not grouped_status.get('group_source') and not grouped_status.get('group_job') in ('pending','failed'):return _radio_projection(config,radio,rt)
     if grouped:
         state={**state,**raumfeld_live.options(path,dock_key(config),state,target)}
-    projected=multiroom.project(state,target,grouped)
+        if config.get('provider')=='spotify_direct':
+            state={**state,**audio_groups.spotify_panel(path,dock_key(config),state,target,config.get('_group_targets',{}))}
+    projected=scoped_project(state,target,grouped)
+    if can_prepare_native_target(config,target) and target not in (projected.get('sources') or []):
+        projected={**projected,'sources':[*projected.get('sources',[]),target]}
     from curnt.services.radio_artwork import easter_cover
     special=easter_cover(projected.get('artist',''),projected.get('title',''))
     if special:projected={**projected,'cover_reference':special}
@@ -495,7 +610,7 @@ def dock_command(config, private, payload):
     current = music.state()
     DIAG.info('MUSIC_DIAG dock_before source=%r playing=%s state=%r read_ms=%s', current.get('source'), current.get('playing'), current.get('ha_state'), _diag_ms(started))
     desired=normalized.get(normalize_uid(payload['uid']))
-    projected=multiroom.project(current,desired,multiroom.enabled())
+    projected=scoped_project(current,desired,multiroom.enabled())
     # In Spotify Multiroom, an unassigned Raumfeld room is not advertised as a
     # Connect target. Retain the configured NFC target without a Spotify write;
     # join capability is separately verified against the actual Raumfeld host.
@@ -539,10 +654,36 @@ def undock_command(config, private, *, scoped=False):
     if mode == 'pause':
         music = bridge(config, private)
         current = music.state()
-        if current['playing'] and (not scoped or multiroom.matches(current['source'],_DOCK_TARGETS.get(dock_key(config)),multiroom.enabled())):
+        if current['playing'] and (not scoped or scoped_matches(current['source'],_DOCK_TARGETS.get(dock_key(config)),multiroom.enabled())):
             music.command('pause')
     # Deliberately retain the selected room for subsequent Play.
     return {'action':'undocked', 'target':_DOCK_TARGETS.get(dock_key(config))}
+
+
+def native_group_name(source):
+    names=multiroom.members(source)
+    return bool(names and all(raumfeld_live.is_native_target(Path(SETTINGS).parent,n) for n in names))
+
+def scoped_matches(actual,target,active=False):
+    return multiroom.matches(actual,target,bool(active and native_group_name(actual)))
+
+def scoped_resolve(target,sources,current=None,active=False):
+    return multiroom.resolve(target,[s for s in sources if s==target or not multiroom.members(s) or native_group_name(s)],current,active)
+
+def scoped_project(state,target,active=False):
+    if not active:return state
+    current=state.get('source');sources=state.get('sources') or []
+    accepted=[s for s in sources if s==target or not multiroom.members(s) or native_group_name(s)]
+    projected=multiroom.project({**state,'sources':accepted},target,native_group_name(current) or (not multiroom.members(current) and any(native_group_name(s) for s in accepted)))
+    projected['sources']=list(dict.fromkeys([*sources,*projected.get('sources',[])]))
+    if multiroom.members(current) and not native_group_name(current) and current!=target:
+        projected['source']=current;projected.pop('actual_source',None)
+    return projected
+
+def can_prepare_native_target(config,target):
+    # Discovery is only a hint to offer/start a command. The mode transaction
+    # verifies physical identity, permissions and playback on the live host.
+    return config.get('provider')=='spotify_direct' and raumfeld_live.is_native_target(Path(SETTINGS).parent,target)
 
 
 def ensure_dock_target(config, music):
@@ -552,13 +693,13 @@ def ensure_dock_target(config, music):
     if desired is not None:
         current = music.state()
         grouped=multiroom.enabled()
-        if grouped and multiroom.matches(current['source'],desired,True):return
-        if multiroom.resolve(desired,current['sources'],current['source'],grouped) is None:
+        if grouped and scoped_matches(current['source'],desired,True):return
+        if scoped_resolve(desired,current['sources'],current['source'],grouped) is None and not can_prepare_native_target(config,desired):
             raise RuntimeError('Dock playback target unavailable')
         if current['source'] != desired:
             music.command('select_source', desired)
             # HA's service call is only an acknowledgement, not confirmation.
-            if not multiroom.matches(music.state()['source'],desired,multiroom.enabled()):
+            if not scoped_matches(music.state()['source'],desired,multiroom.enabled()):
                 raise RuntimeError('Dock target change not yet confirmed; playback not started')
 
 
@@ -604,19 +745,18 @@ def resume_episode(config, private, uri):
     duration = live.get('duration') if live_uri == uri else saved['duration']
     if not episode_candidate({'track_id':uri, 'title':saved['title'], 'source':target, 'position':position, 'duration':duration}):
         raise ValueError('Episode position unavailable')
-    device_id = music._device_id(target)
-    if credentials(music.token_path).get('authorization_id') != auth_id:
-        raise ValueError('Spotify authorization changed')
-    path = '/me/player/play?' + urlencode({'device_id':device_id})
-    if live_uri == uri and multiroom.matches(live.get('source'),target,multiroom.enabled()):
-        # Spotify still knows the paused context: resume it without a seek.
-        music._api(path, 'PUT')
-    else:
-        # Same experimental episode URI path as the existing podcast player,
-        # plus the last confirmed position. Never fall back to position zero.
-        body = playback_body(uri, 'episode')
-        body['position_ms'] = int(round(position * 1000))
-        music._api(path, 'PUT', body)
+    from contextlib import nullcontext
+    preparation=music.playback_target(target) if callable(getattr(type(music),'playback_target',None)) else nullcontext((music._device_id(target),None))
+    with preparation as (device_id,prepared):
+        if credentials(music.token_path).get('authorization_id') != auth_id:
+            raise ValueError('Spotify authorization changed')
+        path = '/me/player/play?' + urlencode({'device_id':device_id})
+        if live_uri == uri and scoped_matches(live.get('source'),target,multiroom.enabled()) and live.get('device_id') in (None,device_id):
+            music._api(path, 'PUT')
+        else:
+            body = playback_body(uri, 'episode')
+            body['position_ms'] = int(round(position * 1000))
+            music._api(path, 'PUT', body)
     return music._notify({'accepted':True, 'confirmed':False})
 
 
@@ -680,6 +820,12 @@ def command(config,private,payload):
     if not isinstance(payload,dict):raise ValueError('Expected JSON object')
     from curnt.services import speaker_power
     action=payload.get('action')
+    from curnt.services import radio_handoff
+    if (raumfeld_live.busy() or radio_handoff.busy()) and action in (
+        'play','pause','toggle','previous','next','shuffle','repeat','volume','play_media','play_playlist',
+        'resume_episode','series_play','bookmark_resume','bookmark_from_start','shortcut_play','takeover','join','leave',
+        'group_join','group_leave','group_volume','group_level','queue_track'):
+        raise ValueError('Lautsprecheraktion läuft bereits. Bitte warten.')
     rt=radio_target(config)
     if rt and speaker_power.status(Path(SETTINGS).parent,rt).get('speaker_start')=='pending':
         # Exact scoped cancellation only. Do not start a second source while
@@ -689,7 +835,7 @@ def command(config,private,payload):
             return {'accepted':True,'confirmed':False}
         if action not in ('dock','undock','release_dock','select_source','shortcut_save','shortcut_remove') and not (action=='play_media' and payload.get('category') in ('radio','football')):
             raise ValueError('Lautsprecher startet bereits. Bitte warten.')
-    if action in ('series_create','series_add','series_import','series_remove','series_select','series_complete','series_remove_episode','series_play','sleep_start','sleep_cancel'):
+    if action in ('series_create','series_add','series_import','series_remove','series_select','series_complete','series_remove_episode','series_play','sleep_start','sleep_cancel','sleep_extend'):
         from curnt.services import spotify_listening
         return spotify_listening.execute(config,private,payload,sys.modules[__name__])
     if action in ('radio_playlist_target','radio_add_favorite','radio_add_playlist','radio_playlist_create'):
@@ -709,7 +855,7 @@ def command(config,private,payload):
 def _single_command(config,private,payload):
     if not isinstance(payload,dict): raise ValueError('Expected JSON object')
     action=payload.get('action')
-    if config.get('provider')=='alexa' and not (action=='play_media' and payload.get('category') in ('radio','football') or payload.get('audio_source')=='radio' and action in ('play','pause','toggle','previous','next','volume')):
+    if config.get('provider')=='alexa' and not (action=='play_media' and payload.get('category') in ('radio','football') or payload.get('audio_source')=='radio' and action in ('play','pause','toggle','previous','next','volume','takeover','join','leave','group_join','group_leave','group_volume','group_level')):
         from curnt.services import alexa,radio_handoff
         if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Audio group change in progress')
         from curnt.services import raumfeld_radio
@@ -728,7 +874,7 @@ def _single_command(config,private,payload):
             from curnt.services import raumfeld_radio
             radio=raumfeld_radio.state(Path(SETTINGS).parent,radio_target(config))
             if radio and radio.get('playing'):raise ValueError('Radio playback active')
-            row=bookmarks.save(music,target,payload.get('value'),multiroom.enabled(),auto=True if action=='bookmark_auto' else None)
+            row=bookmarks.save(music,target,payload.get('value'),multiroom.enabled() and can_prepare_native_target(config,target),auto=True if action=='bookmark_auto' else None)
             return {'accepted':True,'confirmed':True,'bookmark':row}
         if action=='bookmark_remove':
             if not bookmarks.remove(music,payload.get('value')):raise ValueError('Spotify-Lesezeichen konnte nicht sicher entfernt werden')
@@ -749,8 +895,15 @@ def _single_command(config,private,payload):
         result=music.play_ordered_album(row['album_uri'],target,None if action=='bookmark_from_start' else row)
         if row.get('auto') is True and row.get('auto_ignore_track'):
             bookmarks.set_auto(music,row['album_uri'],True)
-        raumfeld_radio.invalidate(Path(SETTINGS).parent,target)
+        raumfeld_radio.invalidate(Path(SETTINGS).parent,radio_target(config))
         return result
+    if action in ('group_join','group_leave','group_volume','group_level') and payload.get('audio_source')=='radio':
+        from curnt.services import radio_handoff,raumfeld_radio
+        desired=selected_room(config);rt=radio_target(config)
+        if not desired or payload.get('source')!=desired or payload.get('expected_source')!=desired or payload.get('expected_account_scope')!=profiles.scope(config):raise ValueError('Radio target or account changed')
+        state=raumfeld_radio.state(Path(SETTINGS).parent,rt)
+        if not state or radio_handoff.identity(state)!=payload.get('radio_station_id'):raise ValueError('Radio playback changed')
+        return audio_groups.radio_command(Path(SETTINGS).parent,dock_key(config),state,rt,config.get('_radio_group_targets',{}),desired,payload.get('group_source',''),payload.get('group_target'),action,payload.get('value'),private)
     if config.get('provider')=='music_assistant' and (config.get('hardware') not in ('presto','android') or not (
         action=='play_media' and payload.get('category') in ('radio','football')
         or payload.get('audio_source')=='radio' and action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','takeover','join','leave','select_source'))):
@@ -763,9 +916,32 @@ def _single_command(config,private,payload):
         if not desired or not radio_target(config) or payload.get('expected_source')!=desired:raise ValueError('Radio target changed')
         source=payload.get('source');station=payload.get('radio_station_id')
         if not isinstance(source,str) or not source or not isinstance(station,str) or not station:raise ValueError('Radio session missing')
-        return radio_handoff.start(Path(SETTINGS).parent,dock_key(config),radio_target(config) if source==desired else source,radio_target(config),station,action,private=private)
+        return radio_handoff.start(Path(SETTINGS).parent,dock_key(config),radio_target(config) if source==desired else source,radio_target(config),station,action,private=private,allowed=config.get('_radio_group_targets'))
     if radio_handoff.busy() and action not in ('release_dock','undock') and not (action=='dock' and payload.get('observe_only') is True):
         raise ValueError('Radio group or takeover in progress')
+    if action in ('group_join','group_leave','group_volume','group_level'):
+        if config.get('provider')!='spotify_direct' or not grouped or radio_only(config):
+            raise ValueError('Multiroom nicht verfügbar')
+        desired=selected_room(config)
+        if not desired or payload.get('source')!=desired or payload.get('expected_source')!=desired or payload.get('expected_account_scope')!=profiles.scope(config):
+            raise ValueError('Raum oder Konto geändert')
+        if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Gruppenwechsel läuft')
+        profiles.verify(config)
+        live=account_state(config)
+        source=live.get('source','')
+        targets=config.get('_group_targets',{})
+        member=payload.get('group_target')
+        if not raumfeld_live.same_source(source,raumfeld_live.source_names(payload.get('group_source'))) or desired not in raumfeld_live.source_names(source) or not set(raumfeld_live.source_names(source))<=set(targets):
+            raise ValueError('Wiedergabegruppe geändert')
+        from curnt.services import raumfeld_radio
+        affected=set(raumfeld_live.source_names(source))|{radio_target(config)}
+        if isinstance(member,str):affected.add(member)
+        if any(isinstance(v,dict) and v.get('playing') is True for k,v in raumfeld_radio.states(Path(SETTINGS).parent).items() if k in affected):
+            raise ValueError('Andere Audioquelle aktiv')
+        if action in ('group_join','group_leave'):
+            if not isinstance(member,str) or member not in targets:raise ValueError('Lautsprecher nicht freigegeben')
+            return raumfeld_live.start(Path(SETTINGS).parent,dock_key(config),bridge(config,private),source,member,action[6:],anchor=desired)
+        return raumfeld_live.start_volume(Path(SETTINGS).parent,dock_key(config),bridge(config,private),source,member,payload.get('value'),action=='group_level',anchor=desired)
     if action in ('join','leave'):
         if radio_only(config):raise ValueError('Radio grouping unavailable')
         if not grouped:raise ValueError('Raumfeld group control disabled')
@@ -793,9 +969,9 @@ def _single_command(config,private,payload):
             from curnt.services import ard_sounds,ha_radio,dlna_radio,speaker_power,badgeware
             if target in ard_sounds.native_rooms(radio_path) and not speaker_power.configured(badgeware.load(radio_path/'tufty_music.json'),target):result=raumfeld_radio.play_ard(radio_path,target,sid)
             elif target in dlna_radio.targets(radio_path,True) or speaker_power.configured(badgeware.load(radio_path/'tufty_music.json'),target):result=dlna_radio.start(radio_path,target,sid,private)
-            else:result=ha_radio.play_ard(radio_path,target,sid,private)
+            else:result=ha_radio.play_ard(radio_path,target,sid,private,allowed=config.get('_radio_group_targets'))
         elif isinstance(sid,str) and sid.startswith(radio_browser.PREFIX):
-            result=radio_browser.play(radio_path,target,sid,private)
+            result=radio_browser.play(radio_path,target,sid,private,allowed=config.get('_radio_group_targets'))
         else:
             if not raumfeld_radio.available(radio_path,target):raise ValueError('Raumfeld TuneIn not available for target')
             result=raumfeld_radio.play(radio_path,target,sid)
@@ -812,17 +988,17 @@ def _single_command(config,private,payload):
                 return dlna_radio.command(radio_path,target,action,payload.get('value'))
             if current_radio and current_radio.get('radio_backend')=='ard_sounds_ha':
                 from curnt.services import ha_radio
-                return ha_radio.command(radio_path,target,action,payload.get('value'),private)
+                return ha_radio.command(radio_path,target,action,payload.get('value'),private,allowed=config.get('_radio_group_targets'),expected=current_radio)
             if current_radio and current_radio.get('radio_backend')=='radio_browser':
                 from curnt.services import radio_browser
-                return radio_browser.command(radio_path,target,action,payload.get('value'),private)
+                return radio_browser.command(radio_path,target,action,payload.get('value'),private,allowed=config.get('_radio_group_targets'),expected=current_radio)
             if current_radio is None:raise ValueError('Radio playback unavailable; refresh')
             return raumfeld_radio.command(radio_path,target,action,payload.get('value'))
         if current_radio is not None:
             if current_radio.get('playing'):raise ValueError('Audio source changed; refresh playback')
             if config.get('provider')=='music_assistant':raise ValueError('Audio source changed; refresh playback')
             live=account_state(config) if config.get('provider')=='spotify_direct' else bridge(config,private).state()
-            if not (live.get('playing') and multiroom.matches(live.get('source'),target,True)):
+            if not (live.get('playing') and scoped_matches(live.get('source'),target,True)):
                 raise ValueError('Audio source changed; refresh playback')
     elif payload.get('audio_source')=='radio' and action!='select_source':raise ValueError('Radio playback target changed')
     if action=='select_source' and payload.get('audio_source')=='radio' and config.get('hardware') not in ('presto','android'):
@@ -854,7 +1030,7 @@ def _single_command(config,private,payload):
             music=bridge(config,private)
             if config.get('provider')=='spotify_direct':
                 current=account_state(config)
-                if not multiroom.matches(current.get('source'),desired,grouped) or not current.get('can_volume') or not current.get('device_id'):
+                if not scoped_matches(current.get('source'),desired,grouped) or not current.get('can_volume') or not current.get('device_id'):
                     raise ValueError('Playback control unavailable or room changed')
                 return music.command('volume',value,device_id=current['device_id'])
             return music.command('volume',value,expected_source=desired)
@@ -868,7 +1044,7 @@ def _single_command(config,private,payload):
             if (action=='shuffle' and type(value) is not bool) or (action=='repeat' and value not in ('off','context','track')):
                 raise ValueError('Invalid playback control value')
             current=account_state(config)
-            if not multiroom.matches(current.get('source'),desired,grouped) or not current.get('can_'+action) or not current.get('device_id'):
+            if not scoped_matches(current.get('source'),desired,grouped) or not current.get('can_'+action) or not current.get('device_id'):
                 raise ValueError('Playback control unavailable or room changed')
             return bridge(config,private).command(action,value,device_id=current['device_id'])
         if action in ('play','pause','next','previous'):
@@ -877,17 +1053,17 @@ def _single_command(config,private,payload):
             music=bridge(config,private)
             if config.get('provider')=='spotify_direct':
                 current=account_state(config)
-                if not multiroom.matches(current.get('source'),desired,grouped) or not current.get('device_id'):
+                if not scoped_matches(current.get('source'),desired,grouped) or not current.get('device_id'):
                     raise ValueError('Playback target changed')
                 return music.command(action,device_id=current['device_id'])
             return music.command(action,expected_source=desired)
         if action=='takeover':
             current=bridge(config,private).state()
-            if multiroom.resolve(desired,current['sources'],current['source'],grouped) is None or not current['playing'] or multiroom.matches(current['source'],desired,grouped) or current['source']!=payload.get('source'):
+            if (scoped_resolve(desired,current['sources'],current['source'],grouped) is None and not can_prepare_native_target(config,desired)) or not current['playing'] or scoped_matches(current['source'],desired,grouped) or current['source']!=payload.get('source'):
                 raise ValueError('No transferable playback')
             return bridge(config,private).command('select_source',desired)
         if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
-            if not multiroom.matches(bridge(config,private).state().get('source'),desired,grouped): raise ValueError('Playback is in another room')
+            if not scoped_matches(bridge(config,private).state().get('source'),desired,grouped): raise ValueError('Playback is in another room')
         if action in ('play_playlist','play_media'):
             payload=dict(payload,source=desired);payload.pop('dock_uid',None)
     if action == 'release_dock':
@@ -896,8 +1072,8 @@ def _single_command(config,private,payload):
         desired = _DOCK_TARGETS.get(dock_key(config))
         music = bridge(config, private)
         current = music.state()
-        if (not desired or multiroom.resolve(desired,current['sources'],current['source'],grouped) is None or not current['playing']
-                or multiroom.matches(current['source'],desired,grouped) or current['source'] != payload.get('source')):
+        if (not desired or (scoped_resolve(desired,current['sources'],current['source'],grouped) is None and not can_prepare_native_target(config,desired)) or not current['playing']
+                or scoped_matches(current['source'],desired,grouped) or current['source'] != payload.get('source')):
             raise ValueError('Keine übernehmbare Wiedergabe am gewählten Ziel')
         return music.command('select_source', desired)
     if scoped and action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
@@ -905,7 +1081,7 @@ def _single_command(config,private,payload):
         if desired:
             music=bridge(config,private)
             current = music.state()
-            if not multiroom.matches(current['source'],desired,grouped):
+            if not scoped_matches(current['source'],desired,grouped):
                 raise ValueError('Wiedergabe läuft an einem anderen Ziel')
             if grouped and action in ('play','pause','toggle','previous','next') and current['source']!=desired:
                 actual_action=('pause' if current['playing'] else 'play') if action=='toggle' else action
@@ -985,7 +1161,7 @@ def _single_command(config,private,payload):
     if action in ('shuffle','repeat','volume'):
         music = bridge(config,private)
         current = account_state(config) if config.get('provider') == 'spotify_direct' else music.state()
-        if not current.get('can_'+action) or not current.get('source') or not multiroom.matches(current['source'],payload.get('source'),grouped):
+        if not current.get('can_'+action) or not current.get('source') or not scoped_matches(current['source'],payload.get('source'),grouped):
             raise ValueError('Playback control unavailable or room changed')
         if config.get('provider') == 'spotify_direct':
             if not current.get('device_id'): raise ValueError('Playback device unavailable')
@@ -1087,7 +1263,7 @@ def handle_post(handler, private):
         if isinstance(payload,dict) and 'expected_account_scope' in payload and payload['expected_account_scope']!=profiles.scope(config):
             _diag_response(handler,{'error':'Spotify profile changed; reconnect'},409);return
         candidate = payload.get('action') if isinstance(payload, dict) else None
-        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock', 'join', 'leave'):
+        if candidate in ('play', 'pause', 'previous', 'next', 'toggle', 'select_source', 'play_playlist', 'play_media', 'resume_episode', 'dock', 'undock', 'shuffle', 'repeat', 'volume', 'takeover', 'release_dock', 'join', 'leave', 'group_join', 'group_leave', 'group_volume', 'group_level'):
             action = candidate
         DIAG.info('MUSIC_DIAG command_input id=%s action=%s tag_suffix=%r observe_only=%s retained=%s', trace, action, str(payload.get('uid'))[-4:] if action == 'dock' and isinstance(payload.get('uid'), str) else None, isinstance(payload,dict) and payload.get('observe_only') is True, isinstance(payload,dict) and payload.get('retained') is True)
         if action == 'dock':
@@ -1116,11 +1292,17 @@ def handle_post(handler, private):
             refresh_after_uncertain_command(config, action)
         radio_request=isinstance(payload,dict) and (payload.get('category') in ('radio','football') or payload.get('audio_source')=='radio')
         provider_error=('Radio: HTTP '+str(exc.code)) if radio_request else ('Music Assistant: playback HTTP '+str(exc.code)) if config.get('provider')=='music_assistant' or (isinstance(payload,dict) and (payload.get('audio_source')=='music_assistant' or '://' in str(payload.get('value','')))) else str(exc)
+        if exc.code==429 and config.get('provider')=='spotify_direct' and not radio_request:
+            from curnt.services.spotify_direct import rate_limit_reply
+            return _diag_response(handler, {**rate_limit_reply(exc),'outcome':'rejected'},429)
         _diag_response(handler, {'error':provider_error, 'outcome':'rejected' if rejected else 'unknown'},503)
     except (ValueError, TypeError, KeyError) as exc:
         DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         LOG.warning('Tufty command %s rejected: %s', action, type(exc).__name__)
-        _diag_response(handler, {'error':str(exc), 'outcome':'rejected'},400)
+        data={'error':str(exc),'outcome':'rejected'}
+        if action and action.startswith('group_'):
+            data['diagnostic']={'de':str(exc),'en':'Group action rejected. Refresh speaker status.'}
+        _diag_response(handler,data,400)
     except (RuntimeError, OSError, HTTPException) as exc:
         DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         LOG.warning('Tufty command %s: confirmation unavailable (%s)', action, type(exc).__name__)
@@ -1300,6 +1482,9 @@ def handle_media(handler, private, query):
         handler.send_json({'items':[{k:v for k,v in r.items() if not k.startswith('_')} for r in rows]})
     except HTTPError as exc:
         provider = 'Spotify' if config.get('provider') == 'spotify_direct' else 'Home Assistant'
+        if exc.code==429 and provider=='Spotify':
+            from curnt.services.spotify_direct import rate_limit_reply
+            return handler.send_json(rate_limit_reply(exc),429)
         handler.send_json({'error':provider+': Zugriff verweigert, Berechtigungen prüfen' if exc.code == 403 else provider+' HTTP '+str(exc.code)}, 503)
     except (ValueError, RuntimeError, OSError) as exc:
         handler.send_json({'error':str(exc)}, 503)

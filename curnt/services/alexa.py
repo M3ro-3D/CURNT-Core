@@ -35,7 +35,7 @@ def status(path):
 def players(path):
     if not enabled(path):return []
     inv=read(path,'inventory'); fresh=inv.get('status')=='ok' and time.time()-inv.get('at',0)<900 and installed()
-    return [dict(r,available=bool(fresh and r.get('available') and not r.get('grouped'))) for r in inv.get('players',[]) if isinstance(r,dict) and isinstance(r.get('id'),str)]
+    return [dict(r,available=bool(fresh and r.get('available') and (isinstance(r.get('parent_clusters'),list) or not r.get('grouped')))) for r in inv.get('players',[]) if isinstance(r,dict) and isinstance(r.get('id'),str)]
 
 def secure_setup(handler):
     # Admin HTTP is not TLS. Only direct loopback / SSH forwarding is allowed.
@@ -49,7 +49,9 @@ def run(path,req):
             p=subprocess.run([str(PYTHON),'-m','curnt.services.alexa_worker'],cwd=ROOT,input=json.dumps({**req,'scratch':scratch}),text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=45,check=True,env={**os.environ,'PYTHONPATH':str(ROOT)})
             result=json.loads(p.stdout)
         except (OSError,ValueError,subprocess.SubprocessError):raise ValueError('Alexa-Anfrage fehlgeschlagen.') from None
-    if not result.get('ok'):raise ValueError('Erneute Alexa-Anmeldung erforderlich.' if result.get('error')=='auth' else 'Alexa-Anfrage fehlgeschlagen.')
+    if not result.get('ok'):
+        errors={'auth':'Erneute Alexa-Anmeldung erforderlich.','active_group':'Alexa: aktive Lautsprechergruppe; Einzelraumsteuerung nicht bestätigt.','group_unknown':'Alexa-Gruppenstatus nicht bestätigt.','state_unknown':'Alexa-Wiedergabestatus nicht bestätigt.','target_unavailable':'Alexa-Lautsprecher nicht verfügbar.'}
+        raise ValueError(errors.get(result.get('error'),'Alexa-Anfrage fehlgeschlagen.'))
     return result
 
 def owner(session):return hashlib.sha256(str(session).encode()).hexdigest()
@@ -87,12 +89,16 @@ def request(path,op,target='',action='',phrase='',volume=None):
         if op not in ('discover','state','command'):raise ValueError('Ungültige Aktion.')
         if op!='discover' and target not in {p['id'] for p in players(path) if p['available']}:raise ValueError('Lautsprecher nicht verfügbar. Geräte aktualisieren.')
         if op=='command':
-            if action not in ('play','pause','next','previous','volume','amazon_music','tunein'):raise ValueError('Ungültige Aktion.')
+            if action not in ('play','pause','toggle','next','previous','volume','amazon_music','tunein'):raise ValueError('Ungültige Aktion.')
             if action=='volume' and (not isinstance(volume,int) or not 0<=volume<=100):raise ValueError('Ungültige Lautstärke.')
             if action in ('amazon_music','tunein') and (not 1<=len(phrase.strip())<=200 or any(ord(c)<32 for c in phrase)):raise ValueError('Suchbegriff erforderlich.')
         try:result=run(path,{'op':op,'credentials':a['credentials'],'email':a['email'],'target':target,'action':action,'phrase':phrase,'volume':volume})
         except ValueError as exc:
-            write(path,'inventory',{**inv,'status':'auth' if 'Anmeldung' in str(exc) else 'error','at':time.time()});raise
+            if 'Anmeldung' in str(exc) or op=='discover':
+                write(path,'inventory',{**inv,'status':'auth' if 'Anmeldung' in str(exc) else 'error','at':time.time()})
+            if op!='discover':
+                states=read(path,'player_state');states.pop(target,None);write(path,'player_state',states)
+            raise
         write(path,'inventory',{'status':'ok','at':time.time(),'players':result['players']})
         if 'state' in result:
             states=read(path,'player_state');states[target]={'at':time.time(),**result['state']};write(path,'player_state',states)
@@ -205,11 +211,8 @@ def remote_state(path,target):
 def remote_command(path,target,payload):
     if not target or not target.startswith('alexa:') or payload.get('source')!=target or payload.get('expected_source',target)!=target or payload.get('audio_source') not in (None,'alexa'):raise ValueError('Alexa-Wiedergabeziel geändert.')
     action=payload.get('action')
-    if action=='toggle':
-        current=remote_state(path,target)
-        if current['playing'] is None:raise ValueError('Alexa-Wiedergabestatus nicht bestätigt.')
-        action='pause' if current['playing'] else 'play'
-    if action not in ('play','pause','next','previous','volume'):raise ValueError('Alexa-Funktion nicht verfügbar.')
+    # Resolve toggle in the worker from current provider state, never from cached UI state.
+    if action not in ('play','pause','toggle','next','previous','volume'):raise ValueError('Alexa-Funktion nicht verfügbar.')
     try:request(path,'command',target,action,volume=payload.get('value') if action=='volume' else None)
     except ValueError as exc:
         if 'Anfrage fehlgeschlagen' in str(exc):raise RuntimeError('Alexa-Wiedergabeauftrag nicht bestätigt.') from None

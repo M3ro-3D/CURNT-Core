@@ -507,6 +507,13 @@ def handle_system_post(self, form, session) -> None:
             elif _first(form,'room_speaker_present','')=='1' and 'room_settings' not in form:
                 from curnt.services.unified_audio import save_room
                 save_room(CONFIG_PATH.parent/'tufty_music.json',_first(form,'room_id',''),_first(form,'room_speaker_id',''),ha_states=_ws.load_ha_entity_cache()[0])
+            elif _first(form,'room_settings','')=='import':
+                from curnt.services.room_control import import_areas,catalog
+                from curnt.web_setup_cache import load_ha_area_cache
+                areas={v['area']:v.get('area_name') or v['area'] for v in catalog(_ws.load_ha_entity_cache()[0]).values() if v['area']}
+                areas.update(load_ha_area_cache() or {})
+                count=import_areas(CONFIG_PATH.parent/'tufty_music.json',form.get('area_ids',[]),areas)
+                self.action_redirect(f'{count} Räume übernommen.',page='rooms',kind='success');return
             elif 'room_settings' in form:
                 from curnt.services.room_control import configure
                 configure(CONFIG_PATH.parent/'tufty_music.json',None,form,ha_states=(_ws.load_ha_entity_cache()[0] if _first(form,'room_settings','') in ('add','save') else ()))

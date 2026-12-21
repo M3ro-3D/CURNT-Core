@@ -40,7 +40,7 @@ def _render_master_shell(*, active_page: str, body_html: str, data: dict, userna
 
 
 def render_restarting(return_page: str = "start", current_device_id: str = "") -> str:
-    safe_page = return_page if return_page in {"start", "display", "hardware", "buttons", "system", "device", "multi", "diagnostics", "modules", "module_builder", "apps", "integrations", "rooms", "speakers"} else "start"
+    safe_page = return_page if return_page in {"start", "display", "hardware", "buttons", "system", "device", "multi", "diagnostics", "modules", "module_builder", "apps", "integrations", "rooms", "speakers", "printers", "ir-bridges"} else "start"
     device_query = ("?device=" + urllib.parse.quote(current_device_id, safe="")) if current_device_id else ""
     if safe_page == "diagnostics":
         target = "/diagnostics" + device_query
@@ -1000,7 +1000,11 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                     +('<p class="hint">'+help_text+'</p>' if help_text else '')+'<noscript><button type="submit">'+('Save' if language=='en' else 'Speichern')+'</button></noscript></form>')
         radio_on=radio.enabled(CONFIG_PATH.parent)
         art_on=radio.artwork_enabled(CONFIG_PATH.parent)
-        radio_form=option_form('radio','enabled','TuneIn internet radio' if language=='en' else 'TuneIn-Internetradio',radio_on)
+        from curnt.services import raumfeld_multiroom
+        radio_detected=raumfeld_multiroom.enabled(CONFIG_PATH.parent)
+        radio_form='<p class="hint">'+(('Raumfeld detected; TuneIn is available automatically.' if radio_on else 'Raumfeld detected; TuneIn is paused.') if language=='en' else ('Raumfeld erkannt; TuneIn steht automatisch bereit.' if radio_on else 'Raumfeld erkannt; TuneIn ist pausiert.'))+'</p>' if radio_detected else '<p class="hint">'+('No Raumfeld speaker detected yet.' if language=='en' else 'Noch kein Raumfeld-Lautsprecher erkannt.')+'</p>'
+        if radio_detected or radio_on:
+            radio_form+='<form method="post" action="/system/raumfeld-radio"><input type="hidden" name="csrf_token" value="'+html.escape(csrf_token,quote=True)+'"><input type="hidden" name="part" value="radio"><input type="hidden" name="return_page" value="integrations"><input type="hidden" name="enabled" value="'+('0' if radio_on else '1')+'"><button class="secondary">'+(('Pause TuneIn' if radio_on else 'Resume TuneIn') if language=='en' else ('TuneIn pausieren' if radio_on else 'TuneIn wieder verwenden'))+'</button></form>'
         artwork_form=option_form('artwork','album_art','Find album artwork via MusicBrainz / TheAudioDB (experimental)' if language=='en' else 'Albumcover über MusicBrainz / TheAudioDB suchen (experimentell)',art_on,
             'Song and artist are sent to MusicBrainz and, if needed, TheAudioDB. Station logo is the fallback. TheAudioDB uses its public development API.' if language=='en' else 'Titel und Interpret werden an MusicBrainz und bei Bedarf TheAudioDB gesendet. Senderlogo als Fallback. TheAudioDB verwendet den öffentlichen Entwicklungszugang.')
         from curnt.services import radio_browser
@@ -1010,7 +1014,7 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
     # keeps its own POST form outside the general /save form.
     from curnt.web_prusalink import system_section as prusalink_section
     from curnt.web_core import master_backup_section
-    prusalink_html = prusalink_section(CONFIG_PATH.parent,csrf_token,language) if integrations else ''
+    prusalink_html = '<p><a href="/?page=printers#prusalink-system">'+('Manage printers' if language=='en' else 'Drucker verwalten')+'</a></p>' if integrations else '' 
     from curnt.web_hue import system_section as hue_section
     hue_html = hue_section(CONFIG_PATH.parent,csrf_token,language) if integrations and role in {"active","standalone"} else ""
     from curnt.edition import is_core
@@ -1084,12 +1088,13 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
         # Keep old bookmarks usable; speaker management is no longer an integration.
         legacy_links='<div id="raumfeld-system" hidden><a id="logical-speakers" href="/?page=speakers">'+t('Lautsprecher','Speakers')+'</a></div>'
         body=note+'<div id="integrations-page" class="silk-workspace"><div class="silk-workspace-header"><h2>'+t('Integrationen','Integrations')+'</h2>'+'<div class="silk-toolbar"><button type="button" class="silk-action" data-silk-status-filter="all" aria-pressed="true">'+t('Alle','All')+'</button><button type="button" class="silk-action" data-silk-status-filter="1" aria-pressed="false">'+t('Eingerichtet','Configured')+'</button><button type="button" class="silk-action" data-silk-status-filter="0" aria-pressed="false">'+t('Weitere Dienste','Other services')+'</button>'+field_search('integrations-page',t('Dienste filtern','Filter services'))+'</div></div>'+legacy_links+group(t('Smart Home &amp; Beleuchtung','Smart home &amp; lighting'),panel('Home Assistant',ha_form,'ha-integration',status=t('Konfiguriert','Configured') if ha_enabled and ha_url else t('Nicht eingerichtet','Not configured'),positive=bool(ha_enabled and ha_url))+light)+music_group+radio_group+group(t('Drucker','Printers'),panel('PrusaLink',prusalink_html,status=count(printer_count,'Drucker','printers')) )+'</div>'
+        body+='<div class="silk-toolbar"><a class="silk-link-button" href="/?page=multi">'+t('Geräte zuordnen','Assign devices')+'</a><a class="silk-link-button" href="/?page=rooms">'+t('Räume einrichten','Set up rooms')+'</a></div>'
         body+=render_action_bar(csrf_token=csrf_token,return_page="integrations",save_form_id="",restart_required=CONFIG_PATH.with_name("restart_required").exists(),current_device_id=selected_device.device_id)
         # Open the affected panel after POST redirects or old setup links, not
         # all panels. Keep the current radio results visible after actions.
         from curnt.services.silk_discovery import PREFILL_JS
         extra_script+=PREFILL_JS
-        extra_script+="<script>(()=>{function reveal(){let id=location.hash.slice(1);if(!id)return;if(['raumfeld-system','logical-speakers','audio-output-list'].includes(id)){const u=new URL(location.href);u.searchParams.set('page','speakers');location.replace(u.href);return;}const node=document.getElementById(id);if(!node)return;for(let p=node;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;node.scrollIntoView({block:'nearest'});}reveal();window.addEventListener('hashchange',reveal);})();</script>"
+        extra_script+="<script>(()=>{function reveal(){let id=location.hash.slice(1);if(!id)return;if(id==='prusalink-system'){const u=new URL(location.href);u.searchParams.set('page','printers');location.replace(u.href);return;}if(['raumfeld-system','logical-speakers','audio-output-list'].includes(id)){const u=new URL(location.href);u.searchParams.set('page','speakers');location.replace(u.href);return;}const node=document.getElementById(id);if(!node)return;for(let p=node;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;node.scrollIntoView({block:'nearest'});}reveal();window.addEventListener('hashchange',reveal);})();</script>"
         integration_css+= """
 #integrations-page #system-config-form .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
 #integrations-page #system-config-form label{margin:4px 0!important}
@@ -1151,7 +1156,7 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
                     links.append(('/?page=developer',tr('Entwickler','Developer')))
             if links:
                 body = '<p class="silk-home-shortcut">' + ' '.join('<a class="button secondary" href="'+url+'">'+label+'</a>' for url,label in links) + '</p>' + body
-        extra_script='<script>(()=>{const h=location.hash;if(["#raumfeld-system","#logical-speakers","#audio-output-list"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","speakers");location.replace(u.href);return;}if(["#rooms","#nfc-tags"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","rooms");location.replace(u.href);return;}if(["#spotify-system","#hue-system","#prusalink-system","#radio-browser"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","integrations");location.replace(u.href);}})();</script>'
+        extra_script='<script>(()=>{const h=location.hash;if(["#raumfeld-system","#logical-speakers","#audio-output-list"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","speakers");location.replace(u.href);return;}if(["#rooms","#nfc-tags"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","rooms");location.replace(u.href);return;}if(h==="#prusalink-system"){const u=new URL(location.href);u.searchParams.set("page","printers");location.replace(u.href);return;}if(["#spotify-system","#hue-system","#radio-browser"].includes(h)){const u=new URL(location.href);u.searchParams.set("page","integrations");location.replace(u.href);}})();</script>'
     body = body.replace('<section id="reboot"><h2>Neustart</h2>', '<section id="reboot"><h2>CURNT neu starten</h2>', 1)
     from curnt.edition import is_core
     if is_core():

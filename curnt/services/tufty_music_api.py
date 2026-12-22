@@ -174,7 +174,7 @@ class TuftySpotifyProvider(SpotifyDirect):
             LOG.warning('Spotify command accepted but immediate state refresh could not be requested')
         return result
 
-    def playback_target(self, name, *, exact=False):
+    def playback_target(self, name, *, exact=False,new_playback=False):
         from contextlib import contextmanager
         @contextmanager
         def prepare():
@@ -182,7 +182,7 @@ class TuftySpotifyProvider(SpotifyDirect):
             allowed=getattr(self,'_raumfeld_allowed',None)
             if allowed is not None and name not in allowed:raise ValueError('Spotify target not allowed')
             if raumfeld_live.is_native_target(path,name):
-                with raumfeld_live.playback_target(path,self,name,allowed,exact=exact) as result:yield result
+                with raumfeld_live.playback_target(path,self,name,allowed,exact=exact,new_playback=new_playback) as result:yield result
                 return
             # Explicitly paired, non-Raumfeld HA routes may represent a
             # grouped speaker even while Spotify still advertises its name.
@@ -243,7 +243,7 @@ class TuftySpotifyProvider(SpotifyDirect):
         from urllib.parse import urlencode
         from curnt.services.tufty_library import playback_body
         body = playback_body(media_id, media_type)
-        with self.playback_target(source) as (device_id,_):
+        with self.playback_target(source,new_playback=True) as (device_id,_):
             self._api('/me/player/play?' + urlencode({'device_id': device_id}), 'PUT', body)
         return self._notify({'accepted': True, 'confirmed': False})
 
@@ -251,7 +251,7 @@ class TuftySpotifyProvider(SpotifyDirect):
         from urllib.parse import urlencode
         from curnt.services.spotify_bookmarks import playback_body as album_body
         body=album_body(media_id,bookmark)
-        with self.playback_target(source) as (device_id,_):
+        with self.playback_target(source,new_playback=True) as (device_id,_):
             from curnt.services.spotify_direct import ordered_start
             ordered_start(self,device_id,body)
         return self._notify({'accepted':True,'confirmed':False})
@@ -746,7 +746,7 @@ def resume_episode(config, private, uri):
     if not episode_candidate({'track_id':uri, 'title':saved['title'], 'source':target, 'position':position, 'duration':duration}):
         raise ValueError('Episode position unavailable')
     from contextlib import nullcontext
-    preparation=music.playback_target(target) if callable(getattr(type(music),'playback_target',None)) else nullcontext((music._device_id(target),None))
+    preparation=music.playback_target(target,new_playback=True) if callable(getattr(type(music),'playback_target',None)) else nullcontext((music._device_id(target),None))
     with preparation as (device_id,prepared):
         if credentials(music.token_path).get('authorization_id') != auth_id:
             raise ValueError('Spotify authorization changed')
@@ -1300,7 +1300,10 @@ def handle_post(handler, private):
         DIAG.info('MUSIC_DIAG command_error id=%s type=%s elapsed_ms=%s', trace, type(exc).__name__, _diag_ms(started))
         LOG.warning('Tufty command %s rejected: %s', action, type(exc).__name__)
         data={'error':str(exc),'outcome':'rejected'}
-        if action and action.startswith('group_'):
+        if str(exc)==raumfeld_live.SPOTIFY_ELSEWHERE:
+            data['error_code']='spotify_playing_elsewhere'
+            data['diagnostic']={'de':str(exc),'en':'Spotify is already playing in another room. Join or take over playback.'}
+        elif action and action.startswith('group_'):
             data['diagnostic']={'de':str(exc),'en':'Group action rejected. Refresh speaker status.'}
         _diag_response(handler,data,400)
     except (RuntimeError, OSError, HTTPException) as exc:

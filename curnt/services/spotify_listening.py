@@ -20,7 +20,9 @@ from curnt.services.tufty_library import uri_valid
 LOG = logging.getLogger(__name__)
 MAX_SERIES = 30
 END_WINDOW = 2500  # milliseconds; Spotify has no atomic stop-at-end operation
-SERIES_END_WINDOW = 5000  # last chapter, only for bounded natural-end confirmation
+SERIES_END_WINDOW = 12000  # cover the normal 10 s polling cadence + bounded jitter
+# The last observed chapter must still be the known final chapter and
+# the timestamp must imply its end has elapsed. No blind completion.
 END_CONFIRM_DELAY = 1.5
 START_GRACE = 25
 MAX_GAP = 20
@@ -303,7 +305,23 @@ def _clear_series_run(doc, series, album=None):
         if run.get('series')==series and (album is None or run.get('context')==album):
             doc.pop(key,None)
 
+def _series_diagnostic(doc, run, reason, now, terminal=None):
+    # One bounded decision record; no tokens, device IDs or track lists.
+    # Keep it across the next playback start, for diagnosis after the fact.
+    last=run.get('last') or {}
+    doc['series_diagnostic']={'reason':reason,'at':now,'series':run.get('series'),
+        'album':run.get('context'),'last_chapter':last.get('last'),
+        'remaining_ms':last.get('remaining'),'terminal':terminal}
+    LOG.info('Spotify series decision: %s terminal=%s last_chapter=%s remaining_ms=%s',
+             reason,terminal,last.get('last'),last.get('remaining'))
+
+def _stop_series(doc,run,reason,now,terminal=None):
+    _series_diagnostic(doc,run,reason,now,terminal)
+    doc.pop('run',None)
+
 def _finish_series(p, doc, rows, row, ep):
+    run=doc.get('run')
+    if run:_series_diagnostic(doc,run,'completed',time.time())
     ep['completed'] = True
     ep['completed_at'] = time.time()
     ep.pop('position', None)
@@ -344,11 +362,16 @@ def _terminal_sample(run,payload,sample,good,same_device):
     if payload.get('playing') is not False: return None
     # Spotify Connect can clear both item and active device when an album ends.
     # This is NOT a transport error: state() marks a valid empty player result.
-    if payload.get('context_missing') is True and not sample and not payload.get('device_id') and not payload.get('source'):
+    if (payload.get('context_missing') is True and not sample
+            and payload.get('device_id') in (None,'',run['device'])
+            and payload.get('source') in (None,'',run['target'])):
+        # Some Connect renderers retain the device after the item disappears.
+        # This is still a valid empty player sample, not loss of connectivity.
         return 'idle'
-    if good and same_device and payload.get('shuffle') is False and payload.get('repeat')=='off' and sample.get('track_uri')==run['tracks'][-1]:
-        if sample['duration_ms']-sample['position_ms']<=300: return 'finished'
-        if sample['position_ms']<=300: return 'reset'
+    if good and same_device and payload.get('shuffle') in (False,None) and payload.get('repeat') in ('off',None):
+        track=sample.get('track_uri')
+        if track==run['tracks'][-1] and sample['duration_ms']-sample['position_ms']<=300:return 'finished'
+        if track in (run['tracks'][-1],run['tracks'][0]) and sample['position_ms']<=300:return 'reset'
     return None
 
 
@@ -378,7 +401,7 @@ def _series_observe(p, doc, payload, now):
     row = rows.get(run['series'])
     ep = next((x for x in row['episodes'] if x['album_uri'] == run['context']), None) if row else None
     if not ep or row.get('current') != run['context']:
-        doc.pop('run', None)
+        _stop_series(doc,run,'series_changed',now)
         return None
     sample = _sample(payload)
     same_device = payload.get('device_id') == run['device'] and payload.get('source') == run['target']
@@ -407,7 +430,7 @@ def _series_observe(p, doc, payload, now):
             return None
         run.pop('end_candidate',None)
         if terminal or not good:
-            doc.pop('run',None)
+            _stop_series(doc,run,'end_confirmation_changed',now,terminal)
             return None
     if previous and previous.get('last') and previous.get('playing'):
         delta = now-previous['at']
@@ -422,19 +445,19 @@ def _series_observe(p, doc, payload, now):
         if natural and terminal in ('idle','reset'):
             run['end_candidate']={'at':now,'intent':intent}
             return END_CONFIRM_DELAY
-        if (0<=remaining<=END_WINDOW and remaining/1000<=delta<=MAX_GAP
-                and unchanged and same_device and payload.get('shuffle') is False
+        if (natural and same_device and payload.get('playing') is True and payload.get('shuffle') is False
                 and payload.get('repeat')=='off' and not good and sample
                 and _context(payload)!=run['context']):
             _finish_series(p,doc,rows,row,ep)
             return None
     if not good or payload.get('shuffle') is not False or payload.get('repeat') != 'off':
-        doc.pop('run', None)
+        reason=('different_device' if sample and not same_device else 'unexpected_context' if sample else 'empty_player_unconfirmed') if not good else 'playback_mode_changed'
+        _stop_series(doc,run,reason,now,terminal)
         return None
     if terminal=='reset' and previous and previous.get('last') and previous.get('playing'):
         # The Connect playhead may reset after a stop; do not overwrite the
         # actual saved position with a synthetic zero on an uncertain end.
-        doc.pop('run',None)
+        _stop_series(doc,run,'reset_without_end_evidence',now,terminal)
         return None
     first_playing = not run.get('seen_playing') and payload.get('playing') is True
     if payload.get('playing') is True:run['seen_playing'] = True
@@ -460,9 +483,9 @@ def _series_observe(p, doc, payload, now):
         if run.get('seen_playing'):
             doc['paused_run']={k:run[k] for k in ('series','context','device','target','tracks')}
             doc['paused_run']['paused_at']=now
-        doc.pop('run', None)
+        _stop_series(doc,run,'paused_before_confirmed_end',now,terminal)
         return None
-    if last and remaining <= 12000:
+    if last and remaining <= SERIES_END_WINDOW:
         return max(.5, (remaining - 700)/1000) if remaining > END_WINDOW else max(.5, remaining/1000 + .6)
     return None
 
@@ -583,7 +606,7 @@ def unavailable(p,reason):
         hard=reason in ('rate_limited','quota_exceeded','authorization_failed','not_authorized')
         run=doc.get('run')
         if run and (hard or run.get('end_candidate') or now-(run.get('last') or {}).get('at',run['started'])>MAX_GAP):
-            doc.pop('run');changed=True
+            _stop_series(doc,run,'state_unavailable:'+str(reason),now);changed=True
         if reason in ('authorization_failed','not_authorized') and doc.pop('paused_run',None):changed=True
         job=doc.get('sleep') or {}
         if job.get('status') in ('running','pausing') and (hard or now-job.get('last_seen',0)>MAX_GAP):
@@ -712,7 +735,7 @@ def execute(cfg, private, payload, api):
                     if radio_handoff.busy() or raumfeld_live.busy():raise ValueError('Audio-Gruppenwechsel läuft')
                     if mixed_music.enabled(cfg,api):mixed_music.stop_ma_if_playing(cfg,api)
                     from contextlib import nullcontext
-                    preparation=p.playback_target(target,exact=True) if callable(getattr(type(p),'playback_target',None)) else nullcontext((_validated_target(p,target),None))
+                    preparation=p.playback_target(target,exact=True,new_playback=True) if callable(getattr(type(p),'playback_target',None)) else nullcontext((_validated_target(p,target),None))
                     with preparation as (device,_):
                         from curnt.services.spotify_direct import ordered_start
                         ordered_start(p,device,body)

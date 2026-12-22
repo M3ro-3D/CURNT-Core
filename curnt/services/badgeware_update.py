@@ -55,7 +55,7 @@ def status(path,key):
     with LOCK: return _load(path).get(key,{})
 def _save(path,doc): atomic_write_json(state_path(path),doc)
 def version_key(value):
-    match=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:(rc|hf)(\d+))?',str(value))
+    match=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:(rc|hf|ht)(\d+))?',str(value))
     if not match or len(str(value))>48:return None
     a,b,c,kind,number=match.groups()
     return (int(a),int(b),int(c),kind != 'rc',int(number or 0))

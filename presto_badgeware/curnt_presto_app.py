@@ -1,7 +1,7 @@
 # CURNT Presto — native UI and authenticated app control.
 import time, math, gc, asyncio, os
 import curnt_ota
-VERSION="0.8.2"
+VERSION="0.8.2ht2"
 from presto import Presto
 from pngdec import PNG
 from curnt_presto_api import read, get, settings as fetch_settings, safe_id, artwork as fetch_artwork
@@ -1012,9 +1012,11 @@ def comfort_local(cat):
         for item in s.get('group_speakers') or []:
             action=item.get('action')
             name=item.get('name','')
-            prefix=('✓ ' if item.get('member') else '+ ')
+            prefix=('✓ ' if item.get('member') else '+ ' if action=='join' else '– ')
             label=prefix+name+((' · %s%%'%item['volume']) if 'volume' in item else '')
-            rows.append(comfort_row(label,'group_'+action if action else 'group_wait',id=item.get('target'),group_source=s.get('group_source')))
+            row=comfort_row(label,'group_'+action if action else 'group_wait',id=item.get('target'),group_source=s.get('group_source'))
+            if item.get('reason'):row['subtitle']=tr('Status wird geprüft','Checking status') if item['reason']=='checking' else tr('Derzeit nicht verfügbar','Currently unavailable')
+            rows.append(row)
         return rows
     if cat=='comfort':
         rows=[]

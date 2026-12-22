@@ -75,7 +75,7 @@ def _open(request: urllib.request.Request, *, timeout: float):
         raise RuntimeError(f"GitHub-Anfrage fehlgeschlagen (HTTP {error.code}).") from None
     except urllib.error.URLError as error:
         raise RuntimeError(f"GitHub ist momentan nicht erreichbar: {error.reason}") from None
-_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:(rc|hf)(\d+))?$")
+_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:(rc|hf|ht)(\d+))?$")
 
 
 def _version(value: str) -> tuple[int, int, int, int, int]:

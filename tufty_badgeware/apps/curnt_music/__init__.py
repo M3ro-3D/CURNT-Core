@@ -261,7 +261,7 @@ def request(path, payload=None):
                         (isinstance(data, dict) and data.get('outcome') == 'rejected'))
             outcome = 'rejected' if rejected else 'unknown'
             print('CURNT command response:', code, outcome)
-            return {'ok': False, 'outcome': 'rejected' if rejected else 'unknown'}
+            return {'ok': False, 'outcome': 'rejected' if rejected else 'unknown', 'error_code': data.get('error_code') if isinstance(data,dict) else None}
         if is_state_request:
             state_request_problem = ('auth' if response.status_code in (401, 403) else 'response')
         if response.status_code != 200:
@@ -582,6 +582,8 @@ def command(action, value=None, **target):
     status = (curnt_ui.tr('Status wird geprüft …','Checking status …') if accepted else
               curnt_ui.tr('Befehl abgelehnt','Command rejected') if rejected else
               curnt_ui.tr('Bestätigung ausstehend','Confirmation pending') if feedback_action else 'Bestätigung fehlt')
+    if rejected and result.get('error_code')=='spotify_playing_elsewhere':
+        status=curnt_ui.tr('Spotify läuft in anderem Raum','Spotify playing in another room')
     if accepted:
         # Only an acknowledged physical dock transfer owns this transition.
         # The provider's read cache can still show the previous room. Do not
@@ -1329,7 +1331,7 @@ def draw():
                 r=rows[i];y=65+(i-start)*32
                 selected=i==index
                 if selected:rounded(10,y,300,29,4,GREEN)
-                name=('✓ ' if r.get('member') else '+ ')+r.get('name','')
+                name=('✓ ' if r.get('member') else '+ ' if r.get('action')=='join' else '– ')+r.get('name','')
                 marquee(name,16,y,288,29,14,now if selected else 0,BG if selected else WHITE,row_center=y+14)
         center_label(curnt_ui.tr('A Zurück','A Back'),CONTROL_A_X,218,20,14)
         center_label(curnt_ui.tr('B Ändern','B Change'),CONTROL_B_X,218,20,14,GREEN)
@@ -1538,6 +1540,9 @@ def select_media(item, **target):
     if result:
         page, index, selected_media, menu_message = 'player', 0, None, ''
         return True
+    if notice==curnt_ui.tr('Spotify läuft in anderem Raum','Spotify playing in another room'):
+        menu_message=notice
+        return False
     menu_message = curnt_ui.tr('Wiedergabe nicht bestätigt', 'Playback not confirmed') if notice == 'Bestätigung fehlt' else curnt_ui.tr('Wiedergabe fehlgeschlagen', 'Playback failed')
     return False
 

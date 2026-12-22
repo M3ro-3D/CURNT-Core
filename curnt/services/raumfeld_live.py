@@ -68,6 +68,7 @@ class ZoneClient:
         self.prefix = path[:-len('/getZones')]
         if self.prefix and not _PREFIX.fullmatch(path):raise ValueError('Invalid Raumfeld API path')
         result=parse_zones(raw)
+        if raw!=self._zone_raw:self._inventory=None
         self._zone_raw=raw;self._update_id=self._last_update_id
         return result
 
@@ -184,10 +185,19 @@ class TransportResolver:
         except Exception:
             return None
 
+    def zone_transport(self, zone, client):
+        uid=zone['udn'].lower()
+        if not _UUID.fullmatch(uid):return None
+        location=self.inventory(client,force=True).get(uid)
+        return self.read(location,uid) if location else None
+
     def enrich(self, snapshot, source=None, client=None):
         # Only competing Connect sessions need UPnP status: the selected source
         # is independently checked by the authenticated Spotify provider.
         active=active_rooms(snapshot)
+        spotify_zones=[z for z in snapshot['zones'] if z.get('spotify')=='active']
+        if len(spotify_zones)>1:
+            for z in spotify_zones:z['transport']=self.zone_transport(z,client)
         # Read native zone transports too, even when they have no Spotify
         # flag. E.g. paused football in a one-room zone is not a second
         # playing Spotify session. Exact renderer UUIDs only.
@@ -246,15 +256,18 @@ def candidate(snapshot,source,target,action):
     mode=snapshot['mode'].lower()
     if mode=='multiroom':
         zones=[z for z in snapshot['zones'] if z.get('spotify')=='active']
-        if len(zones)!=1:return None
-        z=zones[0]; old=tuple(sorted(names(z)))
-        if not _UUID.fullmatch(z['udn']) or not same_source(source,old):return None
+        owned=[z for z in zones if same_source(source,names(z))]
+        if len(owned)!=1:return None
+        z=owned[0]; old=tuple(sorted(names(z)))
+        stale=[x for x in zones if x is not z]
+        if not _UUID.fullmatch(z['udn']) or any(x.get('transport') not in _IDLE for x in stale):return None
+        cleanup={'stale':tuple(sorted(x['udn'] for x in stale))} if stale else {}
         if action=='join' and target not in old:
-            target_zone=idle_target_zone(snapshot,by_name[target])
+            target_zone='' if any(by_name[target] in x['rooms'] for x in stale) else idle_target_zone(snapshot,by_name[target])
             if target_zone is not None:
-                return {'mode':mode,'zone':z['udn'],'room':by_name[target]['udn'],'old':old,'expected':old+(target,),'expected_ids':tuple(sorted([r['udn'] for r in z['rooms']]+[by_name[target]['udn']])),**({'detach':target_zone} if target_zone else {})}
+                return {'mode':mode,'zone':z['udn'],'room':by_name[target]['udn'],'old':old,'expected':old+(target,),'expected_ids':tuple(sorted([r['udn'] for r in z['rooms']]+[by_name[target]['udn']])),**({'detach':target_zone} if target_zone else {}),**cleanup}
         if action=='leave' and target in old and len(old)>1:
-            return {'mode':mode,'zone':z['udn'],'room':by_name[target]['udn'],'old':old,'expected':tuple(n for n in old if n!=target),'expected_ids':tuple(sorted(r['udn'] for r in z['rooms'] if r['name']!=target))}
+            return {'mode':mode,'zone':z['udn'],'room':by_name[target]['udn'],'old':old,'expected':tuple(n for n in old if n!=target),'expected_ids':tuple(sorted(r['udn'] for r in z['rooms'] if r['name']!=target)),**cleanup}
     elif mode=='singleroom' and action=='join' and source in by_name and source!=target:
         # Never change global mode if another session is playing/unknown or
         # existing unrelated zones would be affected.
@@ -310,6 +323,60 @@ def group_confirm(snapshot, expected, *, active=False):
     return matches[0] if len(matches)==1 else None
 
 
+SPOTIFY_ELSEWHERE = 'Spotify läuft bereits in einem anderen Raum. Bitte Wiedergabe beitreten oder übernehmen.'
+
+def _zone_identity(zone):
+    return (zone['udn'],tuple(sorted((r['udn'],r['name']) for r in zone['rooms'])))
+
+def _prune_idle_spotify(client,resolver,music,snapshot,*,keep=(),eligible=None,guard=None):
+    """Release stale Connect zones, not native zones or a playing/unknown session.
+    Check all candidates before the first write, then again before each drop.
+    No speculative retries, and never implicitly drop a room outside the scope.
+    """
+    stale=[z for z in snapshot['zones'] if z.get('spotify')=='active' and not same_source(','.join(names(z)),keep)]
+    if not stale:return snapshot
+    allowed=getattr(music,'_raumfeld_allowed',None)
+    def verify(z):
+        if not _UUID.fullmatch(z['udn']) or not z['rooms'] or any(not _UUID.fullmatch(r['udn']) for r in z['rooms']):
+            raise ValueError('Raumfeld zone identity changed')
+        if allowed is not None and not set(names(z))<=set(allowed):
+            raise ValueError('Another Spotify group contains a room that is not allowed')
+        if eligible is not None and not {r['udn'] for r in z['rooms']}<=eligible:
+            raise ValueError('Unexpected concurrent zone change')
+        transport=resolver.zone_transport(z,client) if resolver is not None else z.get('transport')
+        if transport=='PLAYING':raise ValueError(SPOTIFY_ELSEWHERE)
+        if transport not in _IDLE:raise ValueError('Spotify Gruppenstatus nicht bestätigt. Bitte Lautsprecher prüfen.')
+    for z in stale:verify(z)
+    # Pin the complete topology. Only the intended room removal may change it.
+    expected=topology_key(snapshot)
+    for old in stale:
+        for room in old['rooms']:
+            current=client.snapshot()
+            if topology_key(current)!=expected:raise ValueError('Raumfeld group changed during cleanup')
+            zone=next((z for z in current['zones'] if z['udn']==old['udn']),None)
+            if zone is None or room['udn'] not in {r['udn'] for r in zone['rooms']}:
+                raise ValueError('Raumfeld group changed during cleanup')
+            verify(zone)
+            if guard is not None:guard()
+            client.write('dropRoomJob',roomUDN=room['udn'])
+            def detached():
+                fresh=client.snapshot()
+                if not any(r['udn']==room['udn'] for r in fresh['unassigned']):return None
+                if fresh['mode'].lower()!=current['mode'].lower():raise ValueError('Raumfeld mode changed during cleanup')
+                before={_zone_identity(z) for z in current['zones'] if z['udn']!=zone['udn']}
+                after={_zone_identity(z) for z in fresh['zones'] if z['udn']!=zone['udn']}
+                if before!=after:raise ValueError('Unexpected concurrent zone change')
+                remaining=[r for r in zone['rooms'] if r['udn']!=room['udn']]
+                changed=next((z for z in fresh['zones'] if z['udn']==zone['udn']),None)
+                if remaining and (not changed or _zone_identity(changed)!=_zone_identity(dict(zone,rooms=remaining))):
+                    raise ValueError('Raumfeld remaining zone changed')
+                if not remaining and changed:return None
+                return fresh
+            snapshot=wait_for(detached,stage='stale Spotify zone cleanup')
+            expected=topology_key(snapshot)
+    return snapshot
+
+
 def operate(client, music, source, target, action, expected_plan, resolver=None):
     def read_snapshot():
         s=client.snapshot()
@@ -320,6 +387,17 @@ def operate(client, music, source, target, action, expected_plan, resolver=None)
     state=playback_sample(music)
     if not same_source(state.get('source'),p['old']) or (p['mode']!='multiroom' and not state.get('playing')):raise ValueError('Spotify playback changed')
     if p['mode']=='multiroom':
+        if p.get('stale'):
+            def unchanged():
+                current=playback_sample(music)
+                if not same_source(current.get('source'),p['old']) or current.get('playing')!=state.get('playing'):
+                    raise ValueError('Spotify playback changed')
+            _prune_idle_spotify(client,resolver,music,snapshot,keep=p['old'],guard=unchanged)
+            clean=read_snapshot()
+            next_plan=candidate(clean,source,target,action)
+            if next_plan!={k:v for k,v in p.items() if k!='stale'}:
+                raise ValueError('Raumfeld group changed after cleanup')
+            p=next_plan
         if p.get('detach'):
             client.write('dropRoomJob',roomUDN=p['room'])
             wait_for(lambda:any(r['udn']==p['room'] for r in client.snapshot()['unassigned']),stage='idle room detach')
@@ -392,10 +470,20 @@ def operate(client, music, source, target, action, expected_plan, resolver=None)
         if s['mode'].lower()!='multiroom' or not z:return None
         if {r['udn'] for r in z['rooms']}!={p['source_room'],p['room']}:raise RuntimeError('Unexpected Spotify zone membership')
         others=native_zones(s,p['expected'])
-        if any(len(x['rooms'])!=1 or x.get('spotify')=='active' or (x['udn'],x['rooms'][0]['udn']) not in p['idle_zones'] for x in others):
+        if any(len(x['rooms'])!=1 or (x['udn'],x['rooms'][0]['udn']) not in p['idle_zones'] for x in others if x.get('spotify')!='active'):
             raise RuntimeError('Unexpected concurrent zone change')
-        return z
-    wait_for(mode_confirm,stage="Spotify group mode")
+        return s
+    switched=wait_for(mode_confirm,stage="Spotify group mode")
+    # Firmware can resurrect a previously idle Connect room during the global
+    # switch. That marker is NOT evidence that its renderer is playing.
+    eligible={r['udn'] for r in grouped['unassigned'] if 'active' not in r.get('spotify',[]) or r.get('transport') in _IDLE}|{rid for _,rid in p['idle_zones']}
+    def original_session():
+        cur=playback_sample(music)
+        if cur.get('playing') and (cur.get('track_id')!=track or not same_source(cur.get('source'),p['expected'])):
+            raise ValueError(SPOTIFY_ELSEWHERE)
+        if cur.get('track_id') and cur.get('track_id')!=track:
+            raise ValueError('Spotify playback changed')
+    _prune_idle_spotify(client,resolver,music,switched,keep=p['expected'],eligible=eligible,guard=original_session)
     # Resolve by exact set of names, not an assumed comma ordering. Use only
     # the existing provider's authenticated account and its advertised targets.
     def find_target():
@@ -466,11 +554,18 @@ def _refresh(path):
                     # Host information is optional on older firmware.
                     try:c.host_info()
                     except Exception:pass
-                else:snap=c.poll_snapshot()
+                else:snap=c.snapshot()
                 _host_retry.pop(key,None)
                 return c,snap
-            except Exception:
-                _clients.pop(key,None);_host_retry[key]=time.monotonic()+15
+            except Exception as exc:
+                # A known controller can be temporarily unavailable. Discard its
+                # stale write authority, but recheck it promptly. Addresses that
+                # never answered (ordinary renderers) keep the longer backoff.
+                was_controller=c is not None
+                if was_controller:
+                    LOG.warning('Raumfeld controller refresh failed (%s): %s',host,type(exc).__name__)
+                else:_clients.pop(key,None)
+                _host_retry[key]=time.monotonic()+(3 if was_controller else 15)
                 return None
         if hosts:
             with ThreadPoolExecutor(max_workers=min(6,len(hosts))) as pool:
@@ -480,8 +575,9 @@ def _refresh(path):
                 resolver=_resolver(path)
                 resolver.enrich(snap,client=c)
                 active=[z for z in snap['zones'] if z.get('spotify')=='active']
-                if len(active)==1:
-                    sample_group_volumes(snap,active[0],resolver,c)
+                live=[z for z in active if z.get('transport') not in _IDLE]
+                if len(active)==1 or len(live)==1:
+                    sample_group_volumes(snap,(active if len(active)==1 else live)[0],resolver,c)
                 for zone in native_zones(snap):
                     if zone.get('spotify')!='active' and len(zone['rooms'])>1:
                         sample_group_volumes(snap,zone,resolver,c,spotify=False)
@@ -506,6 +602,7 @@ def blocked_reason(snapshot,source,target):
     if not {source,target}<=nameset and not any(same_source(source,names(z)) for z in snapshot['zones']):
         return 'room_unknown'
     if snapshot['mode'].lower()=='singleroom':
+        if not any(r['name']==source for r in active_rooms(snapshot)):return 'checking'
         if not other_sessions_idle(snapshot,source):return 'other_playback'
         if idle_native_zones(snapshot) is None:return 'native_zone_busy'
     return 'group_unavailable'
@@ -514,7 +611,10 @@ def request_refresh(path):
     path=str(path)
     with _lock:
         cache=_cache.get(path)
-        if _job is None and not radio_busy() and (cache is None or time.monotonic()-cache[0]>8) and path not in _refreshing:
+        # Healthy topology needs only the normal 8-second refresh. A failed
+        # scan is retried sooner without repeatedly probing non-controller hosts.
+        interval=3 if cache and not cache[1] else 8
+        if _job is None and not radio_busy() and (cache is None or time.monotonic()-cache[0]>=interval) and path not in _refreshing:
             _refreshing.add(path);threading.Thread(target=_refresh,args=(path,),daemon=True).start()
         return cache if cache and time.monotonic()-cache[0]<=30 else None
 
@@ -532,10 +632,8 @@ def options(path,key,state,target):
         if _job is not None or radio_busy():
             if foreign:info['raumfeld_reason']='busy'
             return info
-        cached=_cache.get(path)
-        if (cached is None or time.monotonic()-cached[0]>8) and path not in _refreshing:
-            _refreshing.add(path);threading.Thread(target=_refresh,args=(path,),daemon=True).start()
-        if not cached or time.monotonic()-cached[0]>30 or not state.get('playing') or not target:
+        cached=request_refresh(path)
+        if not cached or not state.get('playing') or not target:
             if foreign:info['raumfeld_reason']='checking'
             return info
         source=state.get('source','')
@@ -780,7 +878,7 @@ def is_native_target(path,target):
 from contextlib import contextmanager
 
 @contextmanager
-def playback_target(path,music,target,allowed=None,*,exact=False):
+def playback_target(path,music,target,allowed=None,*,exact=False,new_playback=False):
     """Explicit native playback start/transfer. Keep a valid group if it
     includes the target; otherwise prepare single-room mode if necessary.
     Hold the shared mutation reservation through the subsequent Spotify write."""
@@ -805,7 +903,31 @@ def playback_target(path,music,target,allowed=None,*,exact=False):
             mode=snapshot['mode'].lower()
             if mode not in ('singleroom','multiroom'):raise ValueError('Unknown Raumfeld Spotify mode')
             if allowed is not None and target not in allowed:raise ValueError('Raumfeld target not allowed')
+            resolver=_resolver(path)
+            rooms=_room_rows(snapshot)
+            source=source_names(state.get('source'))
+            if new_playback and state.get('playing') and set(source)&rooms.keys() and target not in source:
+                raise ValueError(SPOTIFY_ELSEWHERE)
+            if mode=='singleroom' and new_playback:
+                snapshot=resolver.enrich(snapshot,source=target,client=client)
+                for other in active_rooms(snapshot):
+                    if other['name']==target:continue
+                    if other.get('transport')=='PLAYING':raise ValueError(SPOTIFY_ELSEWHERE)
+                    if other.get('transport') not in _IDLE:raise ValueError('Spotify Gruppenstatus nicht bestätigt. Bitte Lautsprecher prüfen.')
             if mode=='multiroom':
+                # For a new start, a paused/stopped Connect group is no longer
+                # a playback target. For takeover, retain the account's context.
+                keep=source if state.get('playing') or not new_playback else ()
+                stale=[z for z in snapshot['zones'] if z.get('spotify')=='active' and not same_source(','.join(names(z)),keep)]
+                if stale:
+                    switch_attempted=True
+                    def safe_cleanup():
+                        current=playback_sample(music)
+                        if current.get('playing') and (not state.get('playing') or not same_source(current.get('source'),source) or current.get('track_id')!=state.get('track_id')):
+                            raise ValueError(SPOTIFY_ELSEWHERE)
+                    snapshot=_prune_idle_spotify(client,resolver,music,snapshot,keep=keep,guard=safe_cleanup)
+                    safe_cleanup()
+                    if new_playback and not state.get('playing'):state=playback_sample(music)
                 group=[z for z in snapshot['zones'] if z.get('spotify')=='active' and target in names(z)]
                 if group:
                     if len(group)!=1 or not same_source(state.get('source'),names(group[0])) or not state.get('device_id'):
@@ -826,7 +948,19 @@ def playback_target(path,music,target,allowed=None,*,exact=False):
                     device=state['device_id']
                 else:
                     switch_attempted=True
-                    device,state=_single_mode_switch(client,_resolver(path),music,target,allowed,snapshot=snapshot,state=state)
+                    # An interrupted first join can leave an empty native zone
+                    # with several rooms and no Spotify marker. Only detach
+                    # the explicitly requested room, and only on verified
+                    # NO_MEDIA_PRESENT with all affected rooms authorized.
+                    if new_playback and not state.get('playing'):
+                        partial=next((z for z in snapshot['zones'] if target in names(z) and len(z['rooms'])==2 and z.get('spotify')!='active'),None)
+                        if partial and (allowed is None or set(names(partial))<=set(allowed)) and resolver.zone_transport(partial,client)=='NO_MEDIA_PRESENT':
+                            fresh=client.snapshot()
+                            current=playback_sample(music)
+                            if topology_key(fresh)!=topology_key(snapshot) or current.get('playing'):raise ValueError('Raumfeld group changed')
+                            client.write('dropRoomJob',roomUDN=room['udn'])
+                            snapshot=wait_for(lambda:(lambda s:s if any(r['udn']==room['udn'] for r in s['unassigned']) else None)(client.snapshot()),stage='empty zone detach')
+                    device,state=_single_mode_switch(client,resolver,music,target,allowed,snapshot=snapshot,state=state)
             else:
                 device=_exact_device(music,target)
                 if not device:raise ValueError('Spotify single-room device unavailable')
@@ -839,7 +973,10 @@ def playback_target(path,music,target,allowed=None,*,exact=False):
                 raumfeld_radio.topology_changed(path)
             except Exception:LOG.warning('Radio topology invalidation failed',exc_info=True)
         with _lock:
-            if switch_attempted:_cache.pop(path,None)
+            _cache.pop(path,None)
+            # A native playback start/transfer can change individual Connect
+            # markers even without setSpotifyMode. Never publish the pre-start
+            # topology again after this reservation is released.
             _job=None
 
 
@@ -915,14 +1052,27 @@ def group_options(path,key,state,target,allowed):
         result=_results.get(key)
         if result and ((result[5] if len(result)>5 else result[1])!=target or time.monotonic()-result[0]>=120):result=None
         info={'group_source':source,'group_job':'pending' if _job is not None else result[2] if result else None,'group_action':result[3] if result and len(result)>3 else None,'group_error':result[4] if result and len(result)>4 else None,'group_speakers':[]}
-        if not cache or time.monotonic()-cache[0]>30:return info
+        cache=request_refresh(path)
+        snapshots=cache[1] if cache else []
+        in_flight=_job is not None or radio_busy()
         for name,label in allowed.items():
-            action='leave' if name in active else 'join'
-            plans=plans_for(cache[1],source,name,action)
-            if name in active or len(plans)==1:
-                info['group_speakers'].append({'target':name,'name':label,'member':name in active,'action':action if len(plans)==1 and _job is None and not radio_busy() else None})
+            member=name in active
+            action='leave' if member else 'join'
+            plans=plans_for(snapshots,source,name,action)
+            available=len(plans)==1 and not in_flight
+            reason=None
+            if not member and not available:
+                if in_flight:reason='busy'
+                elif cache is None:reason='checking'
+                elif not snapshots:reason='unreachable'
+                elif len(plans)>1:reason='ambiguous'
+                else:
+                    reasons={blocked_reason(s,source,name) for _,s in snapshots}
+                    reason=next(iter(reasons)) if len(reasons)==1 else 'group_unavailable'
+            info['group_speakers'].append({'target':name,'name':label,'member':member,
+                'action':action if available else None,**({'reason':reason} if reason else {})})
         # Volume data are sampled by the same topology refresh, not per UI poll.
-        matched=[s for _,s in unique_snapshots(cache[1]) if group_confirm(s,active,active=True)]
+        matched=[s for _,s in unique_snapshots(snapshots) if group_confirm(s,active,active=True)]
         if len(matched)==1:
             volumes=matched[0].get('group_volumes',{})
             if type(matched[0].get('group_level')) is int:info['group_level']=matched[0]['group_level']

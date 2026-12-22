@@ -69,7 +69,7 @@ def parse(raw):
                 payload[n]=data
             if not set(SHARED).issubset(payload):raise ValueError('Missing shared Tufty files')
             version=payload['curnt_tufty_release.txt'].decode().strip()
-            if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:(?:rc|hf)[0-9]+)?',version) or len(version)>48:raise ValueError('Invalid Tufty version')
+            if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:(?:rc|hf|ht)[0-9]+)?',version) or len(version)>48:raise ValueError('Invalid Tufty version')
             if not any(n.startswith('apps/') and n.endswith('/__init__.py') for n in payload):raise ValueError('Missing Tufty app')
             return version,payload
     except (zipfile.BadZipFile,RuntimeError,NotImplementedError,SyntaxError,UnicodeError,OverflowError) as exc:raise ValueError('Invalid Tufty package') from exc

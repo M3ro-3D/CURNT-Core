@@ -12,7 +12,7 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.8.2 · SILK
+## What's new in 0.8.2ht2 · SILK
 
 - CURNT.AV activities and ESPHome IR bridge preview.
 - Shared device management, global settings search, home diagnostics and optional Hue artwork lighting.
@@ -20,7 +20,7 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 - **Multiroom hardware testing: Raumfeld only. ALL other multiroom systems are UNTESTED on physical hardware.** See [known limitations](KNOWN_ISSUES.md).
 - Native Android 0.1.1 remains private and is not publicly released; smartphone setup stays available in the master.
 
-See [release notes](PATCHNOTES_0.8.2.md), [feature and setup guide](CURNT_0.8.2_GUIDE.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.2ht2.md), [feature and setup guide](CURNT_0.8.2_GUIDE.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 

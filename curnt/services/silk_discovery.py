@@ -88,8 +88,10 @@ def mdns(timeout=3):
         update_service=add_service
         def remove_service(self,z,typ,name):pass
     z=Zeroconf(ip_version=IPVersion.V4Only)
+    browsers=[]
     try:
-        browsers=[ServiceBrowser(z,typ,Listener()) for typ in TYPES]
+        for typ in TYPES:
+            browsers.append(ServiceBrowser(z,typ,Listener()))
         time.sleep(timeout)
         with guard:entries=list(names)
         def resolve(entry):
@@ -103,7 +105,14 @@ def mdns(timeout=3):
             scheme='https' if props.get('scheme')=='https' or props.get('ssl','').lower() in ('true','1') else 'http'
             return dict(kind=kind,id=clean(props.get('uuid') or props.get('bridgeid') or name),name=label,ip=ip,url=f'{scheme}://{ip}:{info.port}',protocol='mDNS')
         with ThreadPoolExecutor(max_workers=8) as pool:rows=[r for r in pool.map(resolve,entries) if r]
-    finally:z.close()
+    finally:
+        # Directly constructed ServiceBrowser instances own worker threads.
+        # Zeroconf.close() alone does not cancel them (observed on Overwatch).
+        try:
+            for browser in browsers:
+                try:browser.cancel()
+                except Exception:LOG.exception("mDNS browser cancellation failed")
+        finally:z.close()
     return rows
 
 def consolidate(rows):

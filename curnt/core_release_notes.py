@@ -8,7 +8,28 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.8.2',
+HISTORY = (('0.8.2ht2',
+  '2026-12-22',
+  ('Raumfeld: periodische Aktualisierung mit vollständigem Zonenstatus statt bedingtem Long-Poll; Lautsprecher '
+   'bleiben bei vorübergehend unklarem Status sichtbar.',
+   'Spotify-Hörspielserien: tolerantere, weiterhin bestätigte Erkennung des natürlichen Folgenendes und Diagnose '
+   'der Abschlussentscheidung.',
+   'Android 0.1.1ht1 (privat): sichtbare Lautsprecherliste wird zuverlässig aktualisiert.'),
+  ('Raumfeld: periodic updates use full zone snapshots instead of conditional long polling; speakers remain '
+   'visible when their status is temporarily uncertain.',
+   'Spotify audio drama series: improved, still confirmed natural episode-end detection and diagnostic logging.',
+   'Android 0.1.1ht1 (private): refresh the actually displayed speaker list.')),
+ ('0.8.2ht1',
+  '2026-12-22',
+  ('Lokale Diensterkennung: mDNS-Browser werden nach jedem Scan beendet.',
+   'Raumfeld: inaktive Spotify-Gruppen werden anhand des echten Wiedergabestatus erkannt; laufende und '
+   'unbestätigte Wiedergaben bleiben geschützt.',
+   'Unabhängige Spotify-Wiedergabe in einem anderen Raum wird bei laufender Wiedergabe abgelehnt.'),
+  ('Local discovery: mDNS browsers are stopped after each scan.',
+   'Raumfeld: idle Spotify groups are identified via verified transport status; playing and unknown sessions '
+   'remain protected.',
+   'Independent Spotify playback in another room is rejected while playback is running.')),
+ ('0.8.2',
   '2026-12-21',
   ('CURNT.AV: Aktivitäten mit Start-/Endsequenzen, Home Assistant und IR-Bridge als Vorschau.',
    'Music: verbessertes Raumfeld-Multiroom, Einzelraumwechsel, Lautsprechermenü und Sleep-Timer. Alle anderen '
@@ -48,32 +69,7 @@ HISTORY = (('0.8.2',
    'Geräteseiten: kompakter Versionsstatus statt separatem Software-Update-Bereich; OTA-Verfahren unverändert.'),
   ('Initial setup: enable apps before downloading device software; downloads require at least one enabled app.',
    'Presto: save display standby, brightness and illumination together.',
-   'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')),
- ('0.7.9',
-  '2026-12-15',
-  ('Internetradio mit Radio Browser und optionalen nativen Raumfeld-/TuneIn-Favoriten; globale Senderliste und '
-   'Audioausgabe über kompatible Raumfeld- oder HA-Mediaplayer. Spotify bleibt Standard.',
-   'Optionale Albumcover-Suche mit zwei Datenquellen, Senderlogo-Fallback und begrenzten Wiederholungsversuchen; '
-   'raumbezogene Music-Entities.',
-   'Presto: schnellere Radiometadaten, zuverlässigere Wiedergabebestätigung und quellenabhängige Live-Anzeige.',
-   'Webinterface: thematisch gegliederte Integrationen mit Status, kompakte Listen, Flächenhierarchie und '
-   'kleinere Aktionsbuttons.'),
-  ('Internet radio with Radio Browser and optional native Raumfeld/TuneIn favourites; global station list and '
-   'compatible Raumfeld or HA media player output. Spotify remains the default.',
-   'Optional album artwork lookup with two providers, station-logo fallback and bounded retries; room-based Music '
-   'entities.',
-   'Presto: faster radio metadata, improved playback confirmation and source-aware live label.',
-   'Web interface: grouped integrations with status, compact lists, neutral surface hierarchy and smaller action '
-   'buttons.')),
- ('0.7.8hf1',
-  '2026-12-14',
-  ('Tufty: Kantenglättung und Schrifteinbindung im Updater korrigiert; Room-Kacheln erhalten ausreichend Platz '
-   'für Unterlängen.',
-   'Stable-Hotfix-Versionen werden in der Updateprüfung erkannt. Für den Updater ist einmalig USB nötig.'),
-  ('Tufty: explicit anti-aliasing and consistent font loading in the updater; Room tiles reserve space for '
-   'descenders.',
-   'Stable hotfix versions are recognized by update checks. The updater itself requires a one-time USB '
-   'replacement.')))
+   'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",
@@ -86,9 +82,9 @@ DRAFT = ("0.7.5", (
 
 
 def _version_key(version):
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:hf[0-9]+)?", version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:hf|ht)[0-9]+)?", version):
         raise ValueError("Core history accepts stable versions only")
-    base, _, hotfix = version.partition('hf')
+    base, _, hotfix = version.replace('ht','hf').partition('hf')
     return (*map(int, base.split('.')), int(hotfix or 0))
 
 
@@ -108,7 +104,7 @@ def validate_history(version):
         date.fromisoformat(published)
         if not de or not en or not all(isinstance(line, str) and line.strip() for line in (*de, *en)):
             raise ValueError("Core release notes need German and English text")
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:hf[0-9]+)?", version) and _version_key(version) >= (0, 7, 5, 0):
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:hf|ht)[0-9]+)?", version) and _version_key(version) >= (0, 7, 5, 0):
         if not HISTORY or latest()[0][0] != version:
             raise ValueError("Add the current approved stable Core release notes before packaging")
 

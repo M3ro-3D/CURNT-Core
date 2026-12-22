@@ -1,6 +1,6 @@
 # Integrationsübersicht
 
-Stand: CURNT 0.8.2. Implementiert bedeutet nicht, dass jedes Gerät oder Konto getestet wurde. Experimentelle und indirekte Wege müssen individuell geprüft werden. Multiroom: Nur Raumfeld wurde an realer Hardware erprobt; ALLE anderen Multiroom-Systeme sind an realer Hardware UNGETESTET (auch über HA und MA).
+Stand: CURNT 0.8.2ht2. Implementiert bedeutet nicht, dass jedes Gerät oder Konto getestet wurde. Experimentelle und indirekte Wege müssen individuell geprüft werden. Multiroom: Nur Raumfeld wurde an realer Hardware erprobt; ALLE anderen Multiroom-Systeme sind an realer Hardware UNGETESTET (auch über HA und MA).
 
 | Dienst | Edition | Anbindung | Nutzung | Einrichtung und Grenzen |
 | --- | --- | --- | --- | --- |

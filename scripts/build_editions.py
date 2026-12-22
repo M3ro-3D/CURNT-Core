@@ -14,7 +14,7 @@ CORE_ROOT_DOCS={'CURNT_0.8.1_GUIDE.md','CURNT_0.8.2_GUIDE.md','INTEGRATIONS.md',
                 'STORY.md','INSTALLATION.md','USER_GUIDE.md','SECURITY.md','TESTING.md'}
 # Public Core documentation contains stable-to-stable notes only. Keep the
 # 0.7.x public release history; RC journals remain in the canonical Full tree.
-CORE_STABLE_NOTES=re.compile(r'PATCHNOTES_(\d+)\.(\d+)\.(\d+)(?:hf\d+)?\.md\Z')
+CORE_STABLE_NOTES=re.compile(r'PATCHNOTES_(\d+)\.(\d+)\.(\d+)(?:(?:hf|ht)\d+)?\.md\Z')
 def public_stable_notes(rel):
     match=CORE_STABLE_NOTES.fullmatch(rel)
     return bool(match and tuple(map(int,match.groups())) >= (0,7,1))

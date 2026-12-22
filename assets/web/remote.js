@@ -175,7 +175,7 @@ function renderSpeakers(force=false){
  if(!rows.length){if(!pending&&music.group_job!=='failed')msg(panel,'Kompatible Lautsprecher werden geprüft …');return}
  const members=rows.filter(v=>v.member),levels=members.filter(v=>Number.isFinite(v.volume));
  if(members.length>1&&(Number.isFinite(music.group_level)||levels.length===members.length))groupVolumeSlider(panel,'Gesamt',Number.isFinite(music.group_level)?music.group_level:Math.max(...levels.map(v=>v.volume)),'group_level','',source,pending);
- for(const v of [...members,...rows.filter(v=>!v.member)]){const line=el('div',null,'group-speaker'),words=el('div',null,'grow');words.append(el('strong',v.name),el('small',v.member?'In der Gruppe':'Verfügbar','sub'));line.append(words);
+ for(const v of [...members,...rows.filter(v=>!v.member)]){const line=el('div',null,'group-speaker'),words=el('div',null,'grow');words.append(el('strong',v.name),el('small',v.member?'In der Gruppe':v.action==='join'?'Verfügbar':({busy:'Gruppenwechsel läuft',checking:'Status wird geprüft',unreachable:'Nicht erreichbar',ambiguous:'Zuordnung nicht eindeutig',room_unknown:'Nicht kompatibel',other_playback:'Andere Wiedergabe aktiv oder unklar',native_zone_busy:'Lautsprechergruppe belegt oder unklar'}[v.reason]||'Derzeit nicht beitrittsfähig'),'sub'));line.append(words);
   if(v.action){const act=button(v.action==='join'?'+ Hinzufügen':'Entfernen',()=>musicCommand('group_'+v.action,null,{group_target:v.target,group_source:source}),'secondary-action group-action');act.disabled=pending;line.append(act)}
   panel.append(line);if(v.member&&Number.isFinite(v.volume))groupVolumeSlider(panel,'Lautstärke',v.volume,'group_volume',v.target,source,pending);
  }

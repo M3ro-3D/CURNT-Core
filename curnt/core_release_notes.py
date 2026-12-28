@@ -8,7 +8,13 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.8.3',
+HISTORY = (('0.8.3ht1',
+  '2026-12-28',
+  ('Master-Update: eigene Fortschrittsanzeige, automatischer Neustart nach erfolgreicher Installation und Rückkehr zur Systemseite nach bestätigtem Dienststart.',
+   'Bei einem Installationsfehler wird nicht automatisch neu gestartet.'),
+  ('Master update: dedicated progress view, automatic reboot after successful installation and return to System after confirmed service start.',
+   'Installation failure does not trigger an automatic reboot.')),
+ ('0.8.3',
   '2026-12-28',
   ('RACK und VELVET: integrierte Designs für Presto, Tufty und Web Remote. VELVET mit wählbarer LED-Farbe; '
    'Presto mit überarbeiteten Player-, Raum-, Drucker- und Timer-Ansichten.',
@@ -67,26 +73,7 @@ HISTORY = (('0.8.3',
    'SILK: central device management, app matrix and global settings search. Home diagnostics and Hue artwork '
    'lighting in ROOM.',
    'Immediate action feedback, Spotify rate-limit hints and improved series resume. Android 0.1.1 not publicly '
-   'released.')),
- ('0.8.1',
-  '2026-12-18',
-  ('SILK: zentrale Verwaltung über Mein Zuhause, Raumkonfiguration, Geräte und Integrationen; konsistente '
-   'Web-Oberflächen.',
-   'Web Remote für Desktop und Smartphone mit eigenen Zugangsdaten, Raumfreigaben und Music, Room, Timer und '
-   'Print.',
-   'Logische Lautsprecher, lokale Diensterkennung, native Radioquellen und optional Music Assistant; '
-   'DLNA-Einschaltautomatik.',
-   'Spotify: Lesezeichen, Hörspiel-Serien, Sleep-Timer und Radiofunde; kontoabhängige Freigaben.',
-   'Aktionen mit optischer Rückmeldung; Presto und Tufty zeigen eine Sanduhr, Presto ein neues Konturherz. '
-   'Android 0.1.0 nicht öffentlich veröffentlicht.'),
-  ('SILK: central My Home management, room configuration, devices and integrations; consistent web UI.',
-   'Desktop and mobile Web Remote with separate credentials, room permissions and Music, Room, Timer and '
-   'Print.',
-   'Logical speakers, local discovery, native radio and optional Music Assistant; DLNA power-on automation.',
-   'Spotify bookmarks, audio drama series, sleep timer and radio discoveries with account-specific '
-   'permissions.',
-   'Visual action feedback; Presto and Tufty show an hourglass, Presto a redrawn outline heart. Android 0.1.0 '
-   'not publicly released.')))
+   'released.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",

@@ -1,6 +1,6 @@
 # Integrations overview
 
-Status: CURNT 0.8.3. Implemented does not mean every device or account has been tested. Experimental and indirect paths require individual verification. Multiroom: only Raumfeld has been exercised on real hardware; ALL other multiroom systems are UNTESTED on physical hardware (including HA and MA paths).
+Status: CURNT 0.8.3ht1. Implemented does not mean every device or account has been tested. Experimental and indirect paths require individual verification. Multiroom: only Raumfeld has been exercised on real hardware; ALL other multiroom systems are UNTESTED on physical hardware (including HA and MA paths).
 
 | Service | Edition | Integration | Use | Setup and limits |
 | --- | --- | --- | --- | --- |

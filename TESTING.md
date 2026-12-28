@@ -7,6 +7,7 @@ PYTHONPATH=. python3 scripts/check_core_http.py
 PYTHONPATH=. python3 scripts/check_tufty_tls.py
 PYTHONPATH=. python3 scripts/check_tufty_tls_lifecycle.py
 PYTHONPATH=. python3 scripts/check_master_update_contract.py
+PYTHONPATH=. python3 scripts/check_master_update_lifecycle.py
 python3 scripts/check_release_identity.py .
 python3 scripts/check_rc8_release_preflight.py .
 ```
@@ -34,3 +35,7 @@ Prepared from the final rc38 code with synchronized stable device versions. The 
 Final host checks: 64 selected Python unittest cases, five targeted OTA regression functions, 11 master-update contract tests, Presto render and full-cover checks, Web Remote theme DOM/sleep control contracts, and JavaScript syntax checks passed. Browser visual acceptance could not run because the Chromium executable was unavailable.
 
 The extracted Core HTTP acceptance check could not start because the local test environment lacks the websocket-client dependency. Core release identity verification passed. This does not replace a real master installation test.
+
+## 0.8.3ht1 master updater
+
+The targeted offline lifecycle tests exercise the real HTTP POST/status/return routes with isolated credentials, as well as successful, current and failed update worker paths with a simulated installer and systemd. The update page script is syntax-checked and its state transitions and return are exercised with mocked network responses. Physical host reboot, actual GitHub download and installation require a real master; this packaging check does not claim to perform them.

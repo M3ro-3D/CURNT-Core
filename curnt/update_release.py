@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -126,7 +127,7 @@ def _safe_extract(archive: Path, target: Path) -> Path:
     return source
 
 
-def install_latest() -> str:
+def install_latest(progress=None) -> str:
     from curnt.config import load_config
     config = load_config()
     from curnt.edition import is_core
@@ -136,6 +137,8 @@ def install_latest() -> str:
     release = latest_release(timeout=10.0, token=token)
     if not release["newer"]:
         return f"CURNT {VERSION} ist bereits aktuell."
+    if progress:
+        progress("downloading", release["version"])
     with tempfile.TemporaryDirectory(prefix="curnt-update-") as tmp:
         tmp_path = Path(tmp)
         archive = tmp_path / "release.tar.gz"
@@ -152,7 +155,10 @@ def install_latest() -> str:
         packaged_version = (source / "VERSION").read_text(encoding="utf-8").strip()
         if packaged_version != release["version"]:
             raise ValueError(f"Release-Tag und VERSION stimmen nicht überein ({release['version']} != {packaged_version}).")
-        subprocess.run([str(source / "scripts" / "install.sh")], cwd=source, check=True)
+        if progress:
+            progress("installing", release["version"])
+        subprocess.run([str(source / "scripts" / "install.sh")], cwd=source, check=True,
+                       env={**os.environ, "CURNT_MANAGED_UPDATE": "1"})
     return f"CURNT {release['version']} wurde installiert."
 
 

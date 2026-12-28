@@ -468,3 +468,12 @@ echo "Laufzeit:       systemctl status curnt.service"
 echo "WLAN-Rettung:   systemctl status curnt-network-recovery.service curnt-network-watchdog.service"
 echo "Protokoll:      journalctl -u curnt.service -f"
 echo "============================================================"
+
+# Compatibility bridge: the already-running pre-hotfix updater cannot reboot
+# itself. Only a systemd master-update invocation lacking the new worker flag
+# gets a delayed, independent reboot, and only after every install step succeeded.
+# Manual terminal installs still end with the explicit sudo reboot instruction.
+if [[ "${CURNT_MANAGED_UPDATE:-0}" != "1" ]] && grep -Eq '(^|/)curnt-update\.service(/|$)' /proc/self/cgroup; then
+  echo "Online-Update erfolgreich. Automatischer Neustart folgt."
+  systemd-run --quiet --unit=curnt-update-legacy-reboot --on-active=10s /bin/systemctl --no-block reboot
+fi

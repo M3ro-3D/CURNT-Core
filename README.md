@@ -12,8 +12,9 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.8.3
+## What's new in 0.8.3ht1
 
+- Master update progress view, automatic reboot and return to System after confirmed service start.
 - **RACK and VELVET:** two built-in, hardware-inspired designs for Presto, Tufty and Web Remote. RACK uses a silver modular instrument fascia; VELVET has an integrated matte black finish and selectable violet-white, red or blue status LEDs.
 - Direct feedback in the music player while playback starts; optional activation of eligible temporarily missing Raumfeld/Teufel Connect speakers.
 - Home diagnostics can account for devices that are intentionally unavailable from time to time, regardless of type.
@@ -22,7 +23,7 @@ Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/C
 - **Multiroom hardware testing: Raumfeld only. ALL other multiroom systems are UNTESTED on physical hardware.** See [known limitations](KNOWN_ISSUES.md).
 - Native Android 0.1.2 remains private and is not publicly released; smartphone setup stays available in the master.
 
-See [release notes](PATCHNOTES_0.8.3.md), [feature and setup guide](CURNT_0.8.3_GUIDE.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.3ht1.md), [feature and setup guide](CURNT_0.8.3_GUIDE.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 

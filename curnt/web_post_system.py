@@ -352,6 +352,8 @@ def handle_system_post(self, form, session) -> None:
         self.send_json({"ok": True})
         return
     if self.path == "/logout":
+        from curnt.master_update_status import revoke_resume
+        revoke_resume(CONFIG_PATH.parent, self.session_id())
         SESSIONS.delete(self.session_id())
         self.redirect("/", cookie=f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
         return
@@ -432,10 +434,11 @@ def handle_system_post(self, form, session) -> None:
         store = store_for(CONFIG_PATH)
         if store.local_role() not in {"active", "standalone"}:
             raise ValueError("CURNT-Updates werden am aktiven Master installiert.")
-        marker = CONFIG_PATH.with_name("update_request")
-        marker.write_text(f"web-update:{time.time_ns()}\n", encoding="utf-8")
-        os.chmod(marker, 0o600)
-        self.action_redirect("Stable-Update wurde angefordert. CURNT installiert es im Hintergrund und startet die Dienste anschließend neu.", page="system", device=_first(form, "current_device_id", ""))
+        from curnt.master_update_status import queue
+        from curnt.web_master_update import render_update
+        request = queue(CONFIG_PATH.parent, cookie=self.session_id(), session=session,
+                        auth_path=AUTH_PATH, device=_first(form, "current_device_id", ""))
+        self.send_html(render_update(request, _ws._ui_language()))
         return
     if self.path == "/system/reboot":
         base_data = read_private()

@@ -4,11 +4,11 @@
 
 Use a Debian/Raspberry Pi OS computer with systemd, network connectivity and sudo/root access. The installer installs dependencies with apt and pip and downloads the Sora fonts if necessary. Keep a backup before updating an existing installation. No GitHub account is needed for installation from an archive.
 
-Copy `curnt-core-0.8.3.tar.gz` to the master, then run:
+Copy `curnt-core-0.8.3ht1.tar.gz` to the master, then run:
 
 ```bash
-tar -xzf curnt-core-0.8.3.tar.gz
-cd curnt-core-0.8.3
+tar -xzf curnt-core-0.8.3ht1.tar.gz
+cd curnt-core-0.8.3ht1
 sudo ./scripts/install.sh
 sudo reboot
 ```
@@ -91,3 +91,7 @@ curnt_power_boot.resume()
 ```
 
 The package does not overwrite your launcher. Without this optional hook, normal Badgeware boot behavior applies. A Hub launched after a button wake can also restore its previous view. Preserve `curnt_language.dat`, your device configuration, and `secrets.py`.
+
+### Online stable updates
+
+From 0.8.3ht1, choose System → CURNT update → Check for updates → Install update. Keep the status page open; a successful update reboots the master automatically, and the page returns to System when the installed version and main service are confirmed. If the initiating session expires, sign in again. Older versions do not have this status page; installing 0.8.3ht1 via the older online updater still schedules an automatic reboot. Do not disconnect power during installation. A failure does not trigger an automatic reboot. Check `sudo journalctl -u curnt-update.service -n 100 --no-pager` for diagnosis.

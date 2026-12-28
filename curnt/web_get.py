@@ -123,7 +123,7 @@ class WebGetMixin:
         from curnt.edition import is_core
         if is_core():
             path = urllib.parse.urlparse(self.path).path
-            allowed = {'/av/setup', '/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/device-updates', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
+            allowed = {'/av/setup', '/', '/health', '/favicon.png', '/favicon.ico', '/system/spotify/callback', '/api/tufty/music/sources', '/api/tufty/music/playlists', '/api/tufty/music/media', '/api/tufty/music/cover', '/api/tufty/music/state', '/api/tufty/timer/speakers', '/api/developer/spotify', '/api/apply-status', '/api/master-update-status', '/system/update-return', '/api/device-updates', '/api/ha-entities', '/api/ha-entity-check', '/api/ha-connection', '/diagnostics', '/diagnostics/backup', '/api/tufty/nfc/last'}
             if path not in allowed and not path.startswith(('/assets/fonts/','/api/tufty/timer/chime/')):
                 self.send_error(404)
                 return
@@ -182,6 +182,28 @@ class WebGetMixin:
                 return
             self.redirect('/?page=integrations#spotify-system')
             return
+        if print_path in {"/api/master-update-status", "/system/update-return"}:
+            from curnt import master_update_status as update_status
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            request = (query.get("request") or [""])[0]
+            state = update_status.read(CONFIG_PATH.parent)
+            cookie = self.session_id()
+            if not update_status.owns(state, request, cookie):
+                return self.send_json({"error": "not_found"}, 404) if print_path.startswith("/api/") else self.redirect("/?page=system#update")
+            status = update_status.public_status(state, VERSION)
+            if print_path.startswith("/api/"):
+                return self.send_json(status)
+            if status["phase"] not in {"complete", "current"}:
+                return self.redirect("/?page=system#update")
+            target = update_status.target_url(state)
+            if self.session():
+                return self.redirect(target)
+            if setup_complete() and AUTH_PATH.exists():
+                sid = update_status.resume_session(CONFIG_PATH.parent, request=request, cookie=cookie,
+                                                    auth_path=AUTH_PATH, installed_version=VERSION, sessions=SESSIONS)
+                if sid:
+                    return self.redirect(target, cookie=f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict")
+            return self.redirect(target)
         if self.path == "/health":
             self.send_html("OK")
             return

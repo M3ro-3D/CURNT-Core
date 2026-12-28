@@ -51,3 +51,9 @@ Optional room activities, start/stop sequences and IR remain experimental. Test 
 Update the master first, then the remotes; verify the reported installed device version. Preserve existing configuration and credentials. See [the existing 0.8.2 feature guide](CURNT_0.8.2_GUIDE.md) for logical speakers, room setup, listening series, sleep timers and other established functions, and [the integration reference](INTEGRATIONS.en.md) for current provider capabilities and limitations.
 
 The private native Android app (0.1.2) is not part of the public release. Only Raumfeld multiroom has been tested on physical hardware; all other multiroom systems remain untested.
+
+## Online-Update ab 0.8.3ht1 / Online updates from 0.8.3ht1
+
+Nach „Update installieren“ bleibt die Statusseite bis zum bestätigten Neustart geöffnet; anschließend kehrt CURNT automatisch zu System zurück. Bei einer fehlgeschlagenen Installation wird nicht automatisch neu gestartet. Details: [Installation](INSTALLATION.md).
+
+After selecting Install update, the status view stays open until the reboot and service start are confirmed, then returns to System. Failed installation does not trigger a reboot. See [Installation](INSTALLATION.md).

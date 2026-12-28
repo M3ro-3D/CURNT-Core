@@ -20,13 +20,13 @@ assert any('Wiedergabe wird gestartet' in t[0] for t in ns['vector'].bounds)
 ns['tap'](100,103);assert ns['pending'][1]['value']=='spotify:playlist:foo'
 ns['media_start_ack']=clock[0];clock[0]+=15000
 ns['media_start_check'](ns['state'][0]);assert ns['media_start'] is not None
-live=dict(source='Wohnzimmer',playing=True,track_id='new',title='New',position=1)
+live=dict(source='Wohnzimmer',playing=True,track_id='new',title='New',position=1,spotify_context_uri='spotify:playlist:foo')
 ns['media_start_check'](live,False);assert ns['media_start'] is not None
 ns['media_start_check'](live);assert ns['media_start'] is None
 print('PASS: immediate feedback, stale 15s response retained, new playback confirms')
 ns.update(media_start=('Wohnzimmer','DreamNChill','id','old',12,False,clock[0]),media_start_ack=clock[0],pending=None)
 clock[0]+=35001;ns['media_start_check']({},False);assert ns['media_start_error'] and ns['media_start'] is None
-ns['render']();ns['tap'](240,390);assert ns['view']==2 and ns['media_start_error'] is None
+ns['render']();ns['tap'](340,390);assert ns['view']==2 and ns['media_start_error'] is None
 print('PASS: timeout, back to cached selection')
 # room grid occupies available space without covering the pagination footer.
 for count in range(2,12):

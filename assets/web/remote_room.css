@@ -55,3 +55,5 @@
 .rc-health.fault{color:#a84444}
 body.dark .rc-health{color:#e2af61}
 body.dark .rc-health.fault{color:#f18a86}
+
+.rc-console-caption{display:none}

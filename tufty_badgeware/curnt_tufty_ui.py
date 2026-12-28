@@ -481,9 +481,169 @@ def release_splash():
     _splash_app=None
 
 
+class OrbitPresentation:
+    """Independent 320x240 layout for physical keys: no touch assumptions.
+    The existing OTA shared module remains the deployment boundary.
+    """
+    def __init__(self):
+        self.spec=None
+    def configure(self,data):
+        if not isinstance(data,dict) or 'tufty_visual_theme' not in data:return False
+        value=data.get('tufty_visual_theme')
+        if not (isinstance(value,dict) and value.get('format')==1 and value.get('layout')=='console'):
+            value=None
+        if value:
+            try:
+                for k in ('background','foreground','muted','panel','track'):self.rgb(value['palette'][k])
+                for k in ('music','room','print','timer'):self.rgb(value['accents'][k])
+            except (ValueError,TypeError,KeyError):value=None
+        if self.spec==value:return False
+        self.spec=value
+        return True
+    @staticmethod
+    def rgb(value):
+        if not isinstance(value,str) or len(value)!=7 or value[0]!='#':raise ValueError('color')
+        return tuple(int(value[i:i+2],16) for i in (1,3,5))
+    def rack(self):
+        return self.spec is not None and self.spec.get('id') in ('rack','lumen','velvet')
+    def velvet(self):
+        return self.spec is not None and self.spec.get('id')=='velvet'
+    def led(self,color):
+        if self.velvet():
+            try:return color.rgb(*self.rgb(self.spec.get('led_color','#D3D8FF')))
+            except (TypeError,ValueError):return color.rgb(211,216,255)
+        return color.rgb(255,147,71)
+    def rack_face(self,screen,shape,color,x,y,w,h,dark=False):
+        if w<4 or h<4:return
+        if self.velvet():
+            radius=min(5,w//2,h//2)
+            screen.pen=color.rgb(48,50,57);screen.shape(shape.rounded_rectangle(x,y,w,h,radius))
+            screen.pen=color.rgb(14,15,18) if dark else color.rgb(33,34,39)
+            screen.shape(shape.rounded_rectangle(x+1,y+1,w-2,h-2,max(1,radius-1)))
+            return
+        _rect(screen,shape,x,y,w,h,color.rgb(110,119,116))
+        _rect(screen,shape,x+1,y+1,w-2,h-2,color.rgb(30,35,35) if dark else color.rgb(222,226,223))
+        if dark:
+            _rect(screen,shape,x+1,y+1,w-2,1,color.rgb(9,13,13))
+            _rect(screen,shape,x+1,y+h-2,w-2,1,color.rgb(88,97,94))
+    def pen(self,color,key,app=None):
+        if self.velvet():
+            return color.rgb(*self.rgb(self.spec['palette'][key] if app is None else self.spec['accents'][app]))
+        if self.rack():
+            rgb={'background':(29,34,34),'foreground':(226,230,227),'muted':(175,183,179),'panel':(37,43,43),'track':(82,91,88)}
+            return color.rgb(*(rgb[key] if app is None else (255,147,71)))
+        value=self.spec['palette'][key] if app is None else self.spec['accents'][app]
+        return color.rgb(*self.rgb(value))
+    def meter(self,screen,shape,color,x,y,w,h,ratio,app,adjustable=False,embedded=False):
+        ratio=max(0,min(1,ratio));n=min(20,max(1,w//7))
+        track=self.pen(color,'track');accent=self.pen(color,'',app)
+        if self.velvet():
+            if not embedded and x>=2 and y>=2 and x+w<=318 and y+h<=238:self.rack_face(screen,shape,color,x-2,y-2,w+4,h+4,True)
+            n=min(32,max(1,w//7));radius=max(1,min(3,h//2-1,w//n//2-1))
+            for i in range(n):
+                cx=x+int((i+.5)*w/n);cy=y+h//2
+                screen.pen=color.rgb(9,10,13);screen.shape(shape.circle(cx,cy,radius+1))
+                screen.pen=self.led(color) if ratio*n>=i+.5 else color.rgb(83,88,97);screen.shape(shape.circle(cx,cy,radius))
+            if adjustable:
+                pos=x+min(w-2,max(0,int(w*ratio)-1))
+                _rect(screen,shape,pos,y-2,2,h+4,self.pen(color,'foreground'))
+            return
+        if self.rack() and x>=2 and y>=2 and x+w<=318 and y+h<=238:self.rack_face(screen,shape,color,x-2,y-2,w+4,h+4,True)
+        for i in range(n):
+            l=x+i*w//n;r=x+(i+1)*w//n-(2 if i<n-1 else 0)
+            _rect(screen,shape,l,y,r-l,h,track)
+            fill=int((r-l)*max(0,min(1,ratio*n-i))+.5)
+            if fill:_rect(screen,shape,l,y,fill,h,accent)
+        if adjustable:
+            pos=x+min(w-4,max(0,int(w*ratio)-2))
+            _rect(screen,shape,pos,y-2,4,h+4,self.pen(color,'','timer'))
+    def image_frame(self,screen,shape,color,x,y,w,h,app):
+        if self.rack():self.rack_face(screen,shape,color,x,y,w,h,True);return
+        accent=self.pen(color,'',app);blue=self.pen(color,'','room');bg=self.pen(color,'background')
+        screen.pen=accent;screen.shape(shape.rounded_rectangle(x,y,w,h,8))
+        screen.pen=blue;screen.shape(shape.rounded_rectangle(x+3,y+3,w-3,h-3,8))
+        _rect(screen,shape,x+5,y+5,w-10,h-10,bg)
+    def header(self,screen,image,rect,shape,color,badge,font_obj,vector,title,connected,battery,context=None):
+        app='room' if 'ROOM' in title else 'print' if 'PRINT' in title else 'timer' if 'TIMER' in title else 'music'
+        bg=self.pen(color,'background');ink=color.rgb(18,19,26);accent=self.pen(color,'',app)
+        if self.rack():
+            if self.velvet():
+                _rect(screen,shape,0,0,320,24,bg)
+                _rect(screen,shape,5,23,310,1,color.rgb(48,50,56))
+                ink=self.pen(color,'foreground')
+            else:self.rack_face(screen,shape,color,0,0,320,24)
+            _text(screen,image,rect,font_obj,vector,'CURNT',7,0,86,24,20,ink,image.LEFT)
+            try:dot_x=min(99,10+int(screen.measure_text('CURNT',20 if vector else 1)[0]))
+            except Exception:dot_x=88
+            screen.pen=color.rgb(25,26,30) if self.velvet() else color.rgb(60,64,61)
+            screen.shape(shape.circle(dot_x,17,3))
+            screen.pen=self.led(color) if connected else color.rgb(83,88,97)
+            screen.shape(shape.circle(dot_x,17,2))
+            name=str(context or '')
+            if not connected:name='OFFLINE'
+            if name:
+                self.rack_face(screen,shape,color,105,2,147,20,True)
+                _text(screen,image,rect,font_obj,vector,name,110,2,137,20,14,color.rgb(255,110,110) if not connected else accent,image.LEFT)
+            self.rack_face(screen,shape,color,257,2,61,20,True)
+            try:level,charging=battery if battery is not None else (badge.battery_level(),bool(badge.is_charging()))
+            except Exception:level,charging=None,False
+            if isinstance(level,(int,float)):
+                _text(screen,image,rect,font_obj,vector,('%d%%'%level)+('+' if charging else ''),259,2,57,20,12,accent,image.CENTER)
+            return
+        elbow=color.rgb(204,119,129);blue=self.pen(color,'','room')
+        # Compact horizontal instrument bar: Tufty's key locations and
+        # 24-pixel header budget remain identical to Standard.
+        _rect(screen,shape,0,0,320,24,bg)
+        screen.pen=elbow;screen.shape(shape.circle(17,12,10))
+        _rect(screen,shape,17,2,63,20,elbow)
+        _text(screen,image,rect,font_obj,vector,'CURNT.',8,2,70,20,15,ink,image.CENTER)
+        _rect(screen,shape,83,2,151,20,accent)
+        _text(screen,image,rect,font_obj,vector,app.upper(),88,2,140,20,15,ink,image.RIGHT)
+        _rect(screen,shape,237,2,55,20,blue)
+        try:
+            level,charging=battery if battery is not None else (badge.battery_level(),bool(badge.is_charging()))
+        except Exception:level,charging=None,False
+        if isinstance(level,(int,float)):
+            _text(screen,image,rect,font_obj,vector,('%d%%'%level)+('+' if charging else ''),238,2,53,20,12,ink,image.CENTER)
+        screen.pen=elbow;screen.shape(shape.circle(305,12,10));_rect(screen,shape,295,2,10,20,elbow)
+        screen.pen=color.rgb(77,202,119) if connected else color.rgb(235,95,95);screen.shape(shape.circle(305,12,4))
+    def footer(self,screen,image,rect,shape,color,font_obj,vector,app,labels,indicators=None):
+        bg=self.pen(color,'background');ink=color.rgb(18,19,26);accent=self.pen(color,'',app)
+        if self.rack():
+            if self.velvet():
+                _rect(screen,shape,0,210,320,30,bg)
+                _rect(screen,shape,5,210,310,1,color.rgb(48,50,56))
+                ink=self.pen(color,'foreground')
+                for cx,label in zip((CONTROL_A_X,CONTROL_B_X,CONTROL_C_X),labels):
+                    if label:
+                        # Keep labels on actual physical-key positions; no
+                        # enclosing bezel around the complete control bank.
+                        self.rack_face(screen,shape,color,cx-47,213,94,25)
+                        state=indicators.get(cx) if indicators else None
+                        _text(screen,image,rect,font_obj,vector,label.upper(),cx-44,213,88,19 if state is not None else 25,12,ink,image.CENTER)
+                        if state is not None:
+                            screen.pen=color.rgb(9,10,13);screen.shape(shape.circle(cx,233,3))
+                            screen.pen=self.led(color) if state else color.rgb(83,88,97);screen.shape(shape.circle(cx,233,2))
+            else:
+                self.rack_face(screen,shape,color,0,210,320,30)
+                for cx,label in zip((CONTROL_A_X,CONTROL_B_X,CONTROL_C_X),labels):
+                    if label:_text(screen,image,rect,font_obj,vector,label.upper(),cx-48,212,96,26,12,ink,image.CENTER)
+            return
+        _rect(screen,shape,0,210,320,30,bg)
+        for cx,label in zip((CONTROL_A_X,CONTROL_B_X,CONTROL_C_X),labels):
+            if not label:continue
+            w=98;x=cx-w//2
+            _rect(screen,shape,x,212,w,26,accent)
+            _text(screen,image,rect,font_obj,vector,label.upper(),x+4,213,w-8,24,12,ink,image.CENTER)
+
+orbit=OrbitPresentation()
+
 def header(screen,image,rect,shape,color,badge,font_obj,vector,title,
-           connected, now=None, battery=None, show_divider=True):
-    """Music-Remote geometry: baseline, by-CURNT., battery and link dot."""
+           connected, now=None, battery=None, show_divider=True, context=None):
+    """Dispatch a complete header to the selected native presentation."""
+    if orbit.spec is not None:
+        orbit.header(screen,image,rect,shape,color,badge,font_obj,vector,title,connected,battery,context)
+        return
     white=color.rgb(255,255,255)
     muted=color.rgb(174,174,174)
     green=color.rgb(30,215,96)
@@ -886,10 +1046,11 @@ def apply_language(data):
     global _language, _saved_language
     import curnt_power
     curnt_power.power.configure(data)
+    theme_changed=orbit.configure(data)
     value = data.get('language') if isinstance(data, dict) else None
     if value not in ('en', 'de'):
-        return False
-    changed = value != _language
+        return theme_changed
+    changed = value != _language or theme_changed
     _language = value
     if value != _saved_language and _save_language(value):
         _saved_language = value

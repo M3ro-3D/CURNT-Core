@@ -137,7 +137,7 @@ def authenticated_config(header, config, requested_room="", android_uid=""):
                 try: dock=resolve(config,key,android_uid,requested_room)
                 except (ValueError,PermissionError):return None
                 if dock is None or not dock['music_target']:return None
-                item={**item,'presto_music_target':dock['music_target']}
+                item={**item,'presto_music_target':dock['music_target'],'_explicit_android_dock':True}
             if item.get('provider', config.get('provider','home_assistant') if key=='legacy' else 'home_assistant')=='spotify_direct':
                 from curnt.services.spotify_direct import credentials
                 item={**item,'_spotify_authorization_id':credentials(profiles.path_for(item)).get('authorization_id')}
@@ -432,7 +432,7 @@ def exposed_categories(config):
 
 def _radio_projection(config,radio,target):
     from curnt.services import radio_handoff
-    from curnt.services.tufty_cover import remember_cover, prefetch
+    from curnt.services.tufty_cover import remember_cover, prefetch, presto_art_size
     projected=radio_handoff.project(Path(SETTINGS).parent,dock_key(config),radio,target)
     if config.get('_radio_group_targets'):
         projected.update(audio_groups.radio_panel(Path(SETTINGS).parent,dock_key(config),radio,target,config['_radio_group_targets'],selected_room(config)))
@@ -440,7 +440,7 @@ def _radio_projection(config,radio,target):
     # Foreign playback is a menu, not a local player. Do not fetch its cover.
     if projected.get('source')==target:
         mode=config.get('display_mode','cover')
-        prefetch(projected.get('cover_reference',''),[{'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto')] if config.get('hardware') in ('presto','android') else ['full' if mode=='full_cover' else 'small'])
+        prefetch(projected.get('cover_reference',''),[presto_art_size(config,mode)] if config.get('hardware') in ('presto','android') else ['full' if mode=='full_cover' else 'small'])
     if config.get('hardware') in ('presto','android') and target and selected_room(config) and projected.get('source')==target and target!=selected_room(config):
         projected={**projected,'actual_source':target,'source':selected_room(config),'sources':[selected_room(config) if v==target else v for v in projected.get('sources',[])]}
     return projected
@@ -466,6 +466,10 @@ def get_state(config,private):
     if startup and not data.get('playing'):
         return {**data,**startup,'title':startup['speaker_start_message']}
     if startup:speaker_power.clear_failure(Path(SETTINGS).parent,radio_target(config))
+    with raumfeld_live._lock:
+        job=raumfeld_live._results.get(dock_key(config))
+        if job and job[3]=='selected_start' and job[5]==selected_room(config) and (job[2]=='pending' or time.monotonic()-job[0]<120):
+            data={**data,'group_job':job[2],'group_action':job[3],'group_error':job[4]}
     return data
 
 
@@ -545,11 +549,11 @@ def _single_state(config,private):
     from curnt.services.tufty_cover import remember_cover
     remember_cover(config,projected.get('cover_reference') or '',music)
     if music is not None and projected.get('cover_reference') and projected.get('playing'):
-        from curnt.services.tufty_cover import prefetch
+        from curnt.services.tufty_cover import prefetch, presto_art_size
         mode=config.get('display_mode','cover')
         if config.get('hardware') in ('presto','android'):
             if mode!='text' or config.get('caselights_enabled') is True:
-                prefetch(projected['cover_reference'],[{'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto')])
+                prefetch(projected['cover_reference'],[presto_art_size(config,mode)])
         elif mode!='text': prefetch(projected['cover_reference'],['full' if mode=='full_cover' else 'small'])
     # A pending native radio job is visible even if the old source disappears
     # during a zone transition, rather than accidentally exposing Spotify controls.
@@ -818,6 +822,9 @@ def ma_command(config,payload):
 def command(config,private,payload):
     import sys
     if not isinstance(payload,dict):raise ValueError('Expected JSON object')
+    if 'selected_rooms' in payload:
+        from curnt.services import selected_playback
+        return selected_playback.execute(config,private,payload,sys.modules[__name__])
     from curnt.services import speaker_power
     action=payload.get('action')
     from curnt.services import radio_handoff
@@ -1303,6 +1310,12 @@ def handle_post(handler, private):
         if str(exc)==raumfeld_live.SPOTIFY_ELSEWHERE:
             data['error_code']='spotify_playing_elsewhere'
             data['diagnostic']={'de':str(exc),'en':'Spotify is already playing in another room. Join or take over playback.'}
+        elif 'Lautsprecher-Aktivierung unter Integrationen' in str(exc):
+            data['error_code']='spotify_connect_grant_required'
+            data['diagnostic']={'de':'Spotify: Lautsprecher-Aktivierung im Master unter Integrationen → Spotify-Konten freigeben.','en':'Spotify: authorize speaker activation in the Master under Integrations → Spotify accounts.'}
+        elif isinstance(payload,dict) and 'selected_rooms' in payload:
+            parts=str(exc).split(' / ',1)
+            data['diagnostic']={'de':parts[0],'en':parts[-1]}
         elif action and action.startswith('group_'):
             data['diagnostic']={'de':str(exc),'en':'Group action rejected. Refresh speaker status.'}
         _diag_response(handler,data,400)

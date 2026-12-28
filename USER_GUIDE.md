@@ -121,7 +121,9 @@ This path was tested with simulated renderers, not sonoro hardware. MP3/HTTPS co
 ## Amazon Alexa and Amazon Music (experimental)
 
 See the [integration reference and Amazon Music use cases](INTEGRATIONS.en.md) and [technical setup](RC35_ALEXA_EXPERIMENTAL.md). No native Amazon Music catalogue or automatic Echo-to-Raumfeld bridge is included.
-## CURNT.AV (0.8.2, Vorschau)
+## CURNT.AV (experimentell / experimental)
+
+**CURNT.AV bleibt experimentell**, einschließlich Aktivitäten, Start-/Endsequenzen und IR. Gerätekompatibilität und physische Bestätigung sind nicht garantiert.
 
 1. Vorhandene Home-Assistant-Integration im Master aktivieren. AV verwendet diese Verbindung.
 2. Unter **Mein Zuhause → AV** einen vorhandenen Raum wählen (alte URL `/av/setup` bleibt als Weiterleitung erhalten).
@@ -131,7 +133,7 @@ See the [integration reference and Amazon Music use cases](INTEGRATIONS.en.md) a
 
 Komplexe Abläufe, Wartebedingungen und weitere Protokolle können weiterhin in Home-Assistant-Skripten definiert werden. Steckdosen werden nur mit ausdrücklicher Ausschaltaktion ausgeschaltet. Abkühl- und Herunterfahrzeiten berücksichtigen. Beim Wechsel der Aktivität wird die vorherige nicht automatisch ausgeschaltet.
 
-### IR-Bridge (Entwicklungsvorschau)
+### IR-Bridge (experimentell)
 Die Referenzkonfiguration befindet sich unter `firmware/ir_bridge/` und verwendet ESPHome auf einem ESP32 mit M5Stack Unit IR U002. In Home Assistant als ESPHome-Gerät hinzufügen. CURNT.AV → Infrarot: OpenInfrared-Datenbank laden, Modell und Befehl auswählen oder einen eigenen modulierten Pronto-Hex-Code eintragen. Bridge, Gerätename und Befehlsname speichern. Der Test sendet den gespeicherten Befehl; prüfen, ob das Zielgerät reagiert. Danach den IR-Befehl in Start-/Endsequenzen auswählen. Die externe OpenInfrared-Datenbank (GPL-2.0) wird separat geladen, nicht im CURNT-Paket mitgeliefert. Nicht unterstützte Codeformate werden übersprungen. Alternativ Originalfernbedienungen anlernen: Bridge mit Empfangspfad und aktueller Firmware ausstatten, in der ESPHome-Integration Home-Assistant-Aktionen für das Gerät freigeben, Lernmodus starten, Taste kurz drücken, Signal testen und speichern. 38 kHz als Standardannahme; 36/40 kHz optional. Bestehende Befehle können ohne Verlust der Referenzen erneut angelernt, umbenannt oder anderen Bridges zugewiesen werden. Keine IR-Rückmeldung und noch kein Hardwaretest. Weitere Details: [IR-Bridge](firmware/ir_bridge/README.md).
 
 ### Sleep-Timer (Music)
@@ -173,8 +175,12 @@ Unter **Mein Zuhause → Geräte** befinden sich die Reiter **Fernbedienungen**,
 
 Geräte ersetzen: Bei Lautsprechern und direkten Druckern die Anbindungen bzw. URL und Zugangsdaten im bestehenden Profil ändern. Bei physischen Fernbedienungen **Verwalten → Gerät ersetzen** widerruft den alten Token und setzt den gemeldeten App-Versionsstand zurück; das neue Gerät mit derselben Konfiguration erneut koppeln. Bei IR-Bridges **Details / ersetzen** wählen: Die zugeordneten Befehls-IDs und Aktivitäten bleiben erhalten. Die Konfigurationsprüfung bietet nur die bestätigte Bereinigung verwaister Raum-Lautsprecher-Zuordnungen an; Geräte und gespeicherte AV-Aktivitäten werden nicht automatisch gelöscht. Die Versionsübersicht unterscheidet gemeldete Versionen und unbekannte Stände.
 
-## CURNT 0.8.2 — Global configuration and compatibility
+## CURNT 0.8.3 — Global configuration and compatibility
 
-See the [current feature/setup guide](CURNT_0.8.2_GUIDE.md). My Home → Devices has separate tabs for remotes, speakers, printers and IR bridges; use the global header search (Ctrl/Cmd+K) or Apps management links for direct access. Access Web Remote from the header. Configure diagnostics and wall-switch-powered lamps in Overview.
+See the [current feature/setup guide](CURNT_0.8.3_GUIDE.md). My Home → Devices has separate tabs for remotes, speakers, printers and IR bridges; use the global header search (Ctrl/Cmd+K) or Apps management links for direct access. Access Web Remote from the header. Configure diagnostics and wall-switch-powered lamps in Overview.
 
 **Multiroom hardware status:** Raumfeld has real-world testing history. All other multiroom systems, including Sonos/SYMFONISK, Echo, HEOS, WiiM, MusicCast, BluOS, Cast, AirPlay and Music Assistant (also via HA/DLNA), are **UNTESTED** on physical hardware. Some supported routes have simulated tests; others are not implemented. See [Known limitations](KNOWN_ISSUES.md). Android 0.1.1 is private and not publicly released.
+
+## RACK and VELVET
+
+Both designs are built in. RACK provides silver modular front panels with amber indicators; VELVET is an integrated matte black design with selectable violet-white, red or blue LEDs. Select the theme per remote and the VELVET LED colour centrally. See [design setup and new playback feedback](CURNT_0.8.3_GUIDE.md).

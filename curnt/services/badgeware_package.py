@@ -3,7 +3,7 @@ import ast, hashlib, io, os, re, stat, tempfile, zipfile
 from curnt.services import presto_download
 
 BOOTSTRAP={'main.py','curnt_ota.py','curnt_tls_client.py'}
-DOCS={'INSTALLATION.md','LICENSE','Sora-OFL.txt','CURNT-Logo-Four-Colors.svg'}
+DOCS={'INSTALLATION.md','LICENSE','Sora-OFL.txt','OrbitCondensed-OFL.txt','RackMono-OFL.txt','CURNT-Logo-Four-Colors.svg'}
 REQUIRED={'curnt_presto_app.py','curnt_presto_api.py','curnt_presto_splash.py'}
 MAX_FILE=2*1024*1024
 MAX_TOTAL=6*1024*1024
@@ -69,8 +69,21 @@ def bundled():
 
 
 def selected(path,source=None):
-    if source=='uploaded' or (source is None and package_path(path).is_file()):
+    if source=='uploaded':
         v,payload=parse(package_path(path).read_bytes()); return 'uploaded',v,payload
+    if source is None and package_path(path).is_file():
+        try:
+            v,payload=parse(package_path(path).read_bytes())
+            from curnt.version import VERSION
+            from curnt.services.badgeware_update import is_newer
+            # A historical manually uploaded ZIP must not freeze Presto on
+            # an older release after a Master upgrade. Preserve it on disk;
+            # explicit source lookups for active jobs still address that ZIP.
+            if not is_newer(v,VERSION):return 'uploaded',v,payload
+        except (ValueError,OSError):
+            # Incompatible/missing bootstrap in an old package: use the
+            # validated bundled release rather than hiding all OTA updates.
+            pass
     v,payload=bundled(); return 'bundled',v,payload
 
 

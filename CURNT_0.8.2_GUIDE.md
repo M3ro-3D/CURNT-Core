@@ -1,5 +1,7 @@
 # CURNT 0.8.2 · SILK – Einrichtung und Funktionen / Setup and features
 
+Historischer Leitfaden / historical guide. Aktuelle Änderungen / current changes: [0.8.3](CURNT_0.8.3_GUIDE.md). CURNT.AV remains experimental.
+
 ## Deutsch
 
 ### Zuhause, Räume und Geräte
@@ -99,7 +101,7 @@ Das Lautsprechersymbol im Player öffnet auf Android/Web Remote und den unterst�
 Unter Mein Zuhause → Geräte → Lautsprecher ist die Stromversorgung optional einklappbar. Bei der Auswahl einer eindeutig mit einem Radioziel verbundenen Audioanbindung kann das Radioziel direkt im sichtbaren Dropdown vorgeschlagen werden; Speichern bestätigt die Auswahl. Bestehende Zuordnungen werden nicht automatisch verändert.
 
 
-## CURNT.AV / IR (Vorschau / preview)
+## CURNT.AV / IR (experimentell / experimental)
 Unter **Mein Zuhause → AV** einen Raum wählen und eine Aktivität konfigurieren. Je bis zu 16 Start- und Endaktionen mit Reihenfolge und expliziter Wartezeit (0–300 s je Schritt, maximal 900 s pro Sequenz). Vorhandene HA-Skripte, Szenen, Mediaplayer, Steckdosen und IR-Befehle nutzen. Eine Endsequenz wird nur ausdrücklich ausgeführt; keine automatische Steckdosenabschaltung. AV in der App-Matrix für Web Remote/Presto freigeben. Auf Presto nimmt AV einen freien Platz ein, nur bei fünf aktiven Apps die Mitte. Ohne Freigabe bleibt das Logo. IR-Bridge via ESPHome: [Bauplan, Teileliste und Referenzkonfiguration](firmware/ir_bridge/README.md). Datenbank separat laden; Code testen oder anlernen. Keine IR-Empfangsbestätigung; echte Hardwareprüfung offen.
 
 In **My Home → AV**, select a room and configure an activity with up to 16 ordered start and stop steps (0–300 s delay per step, 900 s total per sequence). Reuse HA scripts/scenes, media players, switches or configured IR commands. Only explicitly configured stop commands are sent. Permit AV for Web Remote/Presto via the app matrix; Presto uses a free slot or the centre if all five apps are enabled. See [IR bridge wiring, parts and reference configuration](firmware/ir_bridge/README.md). IR learning, import and testing require a compatible bridge; hardware validation is outstanding.
@@ -115,3 +117,11 @@ In **My Home → AV**, select a room and configure an activity with up to 16 ord
 - **Feedback:** controls acknowledge the local action before sending; compatible sliders and Android volume keys debounce changes for 500 ms. Wait for the confirmed state. Spotify HTTP 429 shows retry time (or a labelled local backoff).
 - **Testing scope:** Only native Raumfeld multiroom has real-world testing history. ALL other multiroom systems are **UNTESTED on physical hardware**, including Sonos, HEOS, WiiM, MusicCast, BluOS, Echo, Cast, AirPlay, MA and any other HA/DLNA/UPnP/Snapcast groups. Some paths are supported experimentally, others not implemented; see the [compatibility matrix](KNOWN_ISSUES.md). No arbitrary cross-brand sync.
 
+
+### Optionale Design-Erweiterungen (ab 0.8.3rc3)
+Unter Mein Zuhause → System → Design-Erweiterungen kann eine unterstützte
+.curnt-Designdatei importiert oder entfernt werden. Die Daten bleiben im privaten
+Verzeichnis des Masters bei Updates erhalten. Ohne Erweiterung bleibt das
+bisherige Design. Presto: Geräteprofil → Display und Beleuchtung. WebRemote:
+Sonne-/Mond-Symbol. Android: CURNT-Einstellungen → Design; nach Import oder
+Entfernen gegebenenfalls Verbindung aktualisieren. Die Datei separat sichern.

@@ -3,7 +3,7 @@ from urllib.parse import urlsplit, parse_qs
 import hashlib, json
 from curnt.services import badgeware, tufty_power
 
-def snapshot(doc,key,item,requested=''):
+def snapshot(doc,key,item,requested='',extension=None):
     default=badgeware.resolved_fixed_room(doc,key)
     choices=badgeware.presto_room_choices(doc,key)
     rid=requested if requested in choices else default
@@ -12,6 +12,7 @@ def snapshot(doc,key,item,requested=''):
             'timer_rooms':list(badgeware.presto_timer_choices(doc,key,room_choices=choices).values()),
             'brightness':badgeware.display_brightness(doc,key)/100,
             'display_mode':badgeware.display_mode(doc,key),
+            'presto_theme':badgeware.presto_theme(doc,key,extension),
             'idle_seconds':badgeware.presto_idle_seconds(doc,key),
             'led_enabled':item.get('caselights_enabled') is True,
             'led_brightness':badgeware.caselight_settings(doc,key)['caselights_brightness'],
@@ -26,7 +27,15 @@ def handle(h,path,private):
         if h.headers.get('X-CURNT-Android')!='1':return h.send_json({'error':'android_client_required'},403)
         from curnt.services.weather_header import snapshot as weather_snapshot
         return h.send_json(weather_snapshot(doc,item,private,path))
-    data=snapshot(doc,key,item,h.headers.get('X-CURNT-Room',''))
+    from curnt.services.theme_extensions import load as load_theme, velvet_led, velvet_spec
+    extension=load_theme(path.parent)
+    data=snapshot(doc,key,item,h.headers.get('X-CURNT-Room',''),extension)
+    if badgeware.hardware_type(item)=='presto':
+        from curnt.services.theme_extensions import presto_spec
+        data['visual_theme']=presto_spec(data['presto_theme'],extension,velvet_led(path.parent))
+    else:
+        data['theme_extension']=extension
+        data['velvet_theme']=velvet_spec(velvet_led(path.parent))
     from curnt.services.av import enabled as av_enabled
     data['av_enabled']=av_enabled(doc,key,item)
     if h.headers.get('X-CURNT-AV')=='1' and data['av_enabled']:
@@ -45,6 +54,7 @@ def handle(h,path,private):
         data['account_scope']=scope(item)
         data['catalogue_search']=item.get('provider','home_assistant') not in ('radio_browser','alexa')
         data['web_remote']=item.get('web_remote') is True
+        data['music_room_selection']=not data['web_remote']
         data['nfc_supported']=not data['web_remote']
         data['room_reminders_supported']=not data['web_remote'] and badgeware.hardware_type(item)=='android' and item.get('room_enabled') is True
         data['nfc_retention_minutes']=nfc_tags.retention_minutes(doc)

@@ -8,16 +8,39 @@ import html
 import re
 
 # Starts with the first published 0.7.5 stable release, not older releases.
-HISTORY = (('0.8.2ht2',
+HISTORY = (('0.8.3',
+  '2026-12-28',
+  ('RACK und VELVET: integrierte Designs für Presto, Tufty und Web Remote. VELVET mit wählbarer LED-Farbe; '
+   'Presto mit überarbeiteten Player-, Raum-, Drucker- und Timer-Ansichten.',
+   'MUSIC: direkte Rückmeldung im Player bei neuen Wiedergabeanforderungen, bis der passende Wiedergabestatus '
+   'bestätigt ist.',
+   'Spotify Connect: optionale separate Streaming-Freigabe pro Konto zur lokalen Reaktivierung geeigneter '
+   'bekannter Raumfeld-/Teufel-Einzelraumgeräte.',
+   'Zuhause-Diagnose: zeitweise nicht verfügbare Geräte unabhängig vom Gerätetyp konfigurierbar; echte '
+   'Störungen bleiben sichtbar.',
+   'CURNT.AV bleibt experimentell. Android 0.1.2 bleibt privat, nicht öffentlich veröffentlicht. '
+   'Nicht-Raumfeld-Multiroom weiterhin an realer Hardware ungetestet.'),
+  ('RACK and VELVET: built-in designs for Presto, Tufty and Web Remote. Selectable VELVET LED colour; refined '
+   'Presto player, room, printer and timer layouts.',
+   'MUSIC: immediate pending-player feedback for new playback requests until the matching playback status is '
+   'confirmed.',
+   'Spotify Connect: optional separate streaming grant per account to locally reactivate eligible known '
+   'Raumfeld/Teufel single-room devices.',
+   'Home diagnostics: configurable temporarily unavailable devices regardless of type; genuine incidents '
+   'remain visible.',
+   'CURNT.AV remains experimental. Android 0.1.2 remains private, not publicly released. Non-Raumfeld '
+   'multiroom remains untested on physical hardware.')),
+ ('0.8.2ht2',
   '2026-12-22',
   ('Raumfeld: periodische Aktualisierung mit vollständigem Zonenstatus statt bedingtem Long-Poll; Lautsprecher '
    'bleiben bei vorübergehend unklarem Status sichtbar.',
-   'Spotify-Hörspielserien: tolerantere, weiterhin bestätigte Erkennung des natürlichen Folgenendes und Diagnose '
-   'der Abschlussentscheidung.',
+   'Spotify-Hörspielserien: tolerantere, weiterhin bestätigte Erkennung des natürlichen Folgenendes und '
+   'Diagnose der Abschlussentscheidung.',
    'Android 0.1.1ht1 (privat): sichtbare Lautsprecherliste wird zuverlässig aktualisiert.'),
   ('Raumfeld: periodic updates use full zone snapshots instead of conditional long polling; speakers remain '
    'visible when their status is temporarily uncertain.',
-   'Spotify audio drama series: improved, still confirmed natural episode-end detection and diagnostic logging.',
+   'Spotify audio drama series: improved, still confirmed natural episode-end detection and diagnostic '
+   'logging.',
    'Android 0.1.1ht1 (private): refresh the actually displayed speaker list.')),
  ('0.8.2ht1',
   '2026-12-22',
@@ -31,16 +54,16 @@ HISTORY = (('0.8.2ht2',
    'Independent Spotify playback in another room is rejected while playback is running.')),
  ('0.8.2',
   '2026-12-21',
-  ('CURNT.AV: Aktivitäten mit Start-/Endsequenzen, Home Assistant und IR-Bridge als Vorschau.',
+  ('CURNT.AV (experimentell): Aktivitäten mit Start-/Endsequenzen, Home Assistant und IR-Bridge als Vorschau.',
    'Music: verbessertes Raumfeld-Multiroom, Einzelraumwechsel, Lautsprechermenü und Sleep-Timer. Alle anderen '
    'Multiroom-Systeme an realer Hardware ungetestet.',
    'SILK: zentrale Geräteverwaltung, App-Matrix und globale Einstellungssuche. Zuhause-Diagnose und '
    'Hue-Coverlicht in ROOM.',
    'Sofortige Bedienrückmeldung, Spotify-Limit-Hinweise und verbesserte Serienfortsetzung. Android 0.1.1 nicht '
    'öffentlich veröffentlicht.'),
-  ('CURNT.AV: activities, start/stop sequences, Home Assistant and IR bridge preview.',
-   'Music: improved Raumfeld multiroom, single-room switching, speaker menu and sleep timer. All other multiroom '
-   'systems untested on physical hardware.',
+  ('CURNT.AV (experimental): activities, start/stop sequences, Home Assistant and IR bridge preview.',
+   'Music: improved Raumfeld multiroom, single-room switching, speaker menu and sleep timer. All other '
+   'multiroom systems untested on physical hardware.',
    'SILK: central device management, app matrix and global settings search. Home diagnostics and Hue artwork '
    'lighting in ROOM.',
    'Immediate action feedback, Spotify rate-limit hints and improved series resume. Android 0.1.1 not publicly '
@@ -57,19 +80,13 @@ HISTORY = (('0.8.2ht2',
    'Aktionen mit optischer Rückmeldung; Presto und Tufty zeigen eine Sanduhr, Presto ein neues Konturherz. '
    'Android 0.1.0 nicht öffentlich veröffentlicht.'),
   ('SILK: central My Home management, room configuration, devices and integrations; consistent web UI.',
-   'Desktop and mobile Web Remote with separate credentials, room permissions and Music, Room, Timer and Print.',
+   'Desktop and mobile Web Remote with separate credentials, room permissions and Music, Room, Timer and '
+   'Print.',
    'Logical speakers, local discovery, native radio and optional Music Assistant; DLNA power-on automation.',
-   'Spotify bookmarks, audio drama series, sleep timer and radio discoveries with account-specific permissions.',
-   'Visual action feedback; Presto and Tufty show an hourglass, Presto a redrawn outline heart. Android 0.1.0 not '
-   'publicly released.')),
- ('0.8.0',
-  '2026-12-15',
-  ('Ersteinrichtung: Apps vor dem Softwaredownload aktivieren; Download ohne aktivierte Apps gesperrt.',
-   'Presto: Display-Standby, Helligkeit und Beleuchtung gemeinsam speichern.',
-   'Geräteseiten: kompakter Versionsstatus statt separatem Software-Update-Bereich; OTA-Verfahren unverändert.'),
-  ('Initial setup: enable apps before downloading device software; downloads require at least one enabled app.',
-   'Presto: save display standby, brightness and illumination together.',
-   'Device pages: compact version status instead of a separate software update section; OTA workflow unchanged.')))
+   'Spotify bookmarks, audio drama series, sleep timer and radio discoveries with account-specific '
+   'permissions.',
+   'Visual action feedback; Presto and Tufty show an hourglass, Presto a redrawn outline heart. Android 0.1.0 '
+   'not publicly released.')))
 DRAFT = ("0.7.5", (
     "Tufty übernimmt die Sprache des Masters und behält sie auch offline und nach Neustarts.",
     "Die Übersicht zeigt die letzten fünf Stable-Releases.",

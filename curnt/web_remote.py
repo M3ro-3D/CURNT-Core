@@ -12,6 +12,8 @@ ASSETS = {'/remote': ('remote.html', 'text/html; charset=utf-8'),
           '/remote/': ('remote.html', 'text/html; charset=utf-8'),
           '/remote.js': ('remote.js', 'application/javascript; charset=utf-8'),
           '/remote.css': ('remote.css', 'text/css; charset=utf-8'),
+          '/remote/orbit.css': ('remote_orbit.css', 'text/css; charset=utf-8'),
+          '/remote/orbit.js': ('remote_orbit.js', 'application/javascript; charset=utf-8'),
           '/remote/room.js': ('remote_room.js', 'application/javascript; charset=utf-8'),
           '/remote/room.css': ('remote_room.css', 'text/css; charset=utf-8'),
           '/remote/favicon.png': ('favicon.png','image/png'),
@@ -20,10 +22,12 @@ ASSETS = {'/remote': ('remote.html', 'text/html; charset=utf-8'),
           '/remote/icon-512.png': ('remote-icon-512.png','image/png')}
 FONTS = {f'/remote/fonts/Sora-{weight}.ttf': (f'Sora-{weight}.ttf','font/ttf')
          for weight in ('Regular','Medium','SemiBold','Bold','ExtraBold')}
+ASSETS['/remote/rack-font.ttf'] = ('RackMono.ttf','font/ttf')
+ASSETS['/remote/orbit-font.ttf'] = ('OrbitCondensed-Bold.ttf','font/ttf')
 ASSETS.update(FONTS)
 GET = frozenset('/remote/api/'+p for p in (
     'presto/settings','music/state','music/media','music/cover','room/state','room/rooms','room/entity',
-    'av/state','timer/state','print/state','print/printers'))
+    'av/state','timer/state','print/state','print/printers','print/image'))
 POST = frozenset('/remote/api/'+p for p in ('av/command','music/command','room/command','timer/command'))
 AUTH = frozenset(('/remote/login','/remote/logout','/remote/session'))
 NETWORKS = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8','169.254.0.0/16','::1/128','fc00::/7','fe80::/10'))

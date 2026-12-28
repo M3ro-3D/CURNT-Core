@@ -146,6 +146,8 @@ class SpotifyStateSource:
         self._provider = None
         self._sources = []
         self._devices_loaded = False
+        self._devices_at = 0
+        self._daily_check_at = 0
         self._device_request = None
         self._last_source = None
         self._idle_since = None
@@ -224,6 +226,8 @@ class SpotifyStateSource:
             self._last_episode = None
             self._sources = []
             self._devices_loaded = False
+            self._devices_at = 0
+            self._daily_check_at = 0
             self._device_request = None
             self._last_source = None
             self._idle_since = None
@@ -240,11 +244,20 @@ class SpotifyStateSource:
                 self._sources = self._provider.sources()
                 self._devices_loaded = True
                 self._device_request = requested
+                self._devices_at = time.time()
+            elif time.monotonic() >= self._daily_check_at:
+                self._daily_check_at = time.monotonic() + 60
+                from curnt.services.spotify_connect import daily_sources
+                daily = daily_sources(self.private_dir, auth_id, after=self._devices_at)
+                if daily is not None:
+                    self._devices_at, self._sources = daily
+                    refreshed = True
             payload = self._provider.state(sources=self._sources)
             active_source = payload.get('source') or ''
             if active_source and self._last_source is not None and active_source != self._last_source and not refreshed:
                 # Only a newly observed active device needs a fresh inventory.
                 self._sources = self._provider.sources()
+                self._devices_at = time.time()
             self._last_source = active_source
             payload['sources'] = sorted(set(self._sources) | ({active_source} if active_source else set()))
             # Disconnect or reauthorization may race a network response.

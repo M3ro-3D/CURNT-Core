@@ -248,6 +248,8 @@ def centered(text,y,h,size=16,ink=WHITE): label(text,9,y,302,h,size,ink,image.CE
 
 
 def footer(a,b,c):
+    if curnt_ui.orbit.spec is not None:
+        curnt_ui.orbit.footer(screen,image,rect,shape,color,FONT,VECTOR,"print",(a,b,c));return
     fill(0,209,320,1,PANEL)
     # Same rc80 hardware anchors as Music and Room.
     for cx,caption in ((CONTROL_A_X,a),(CONTROL_B_X,b),(CONTROL_C_X,c)):
@@ -312,8 +314,11 @@ def draw():
         if not menu: centered(curnt_ui.tr('Keine Dateien', 'No files'),95,32,18,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),notice if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000 else curnt_ui.tr('Auswählen', 'Select'),''); return
     if full:
-        if not picture(0,25,320,183): centered(curnt_ui.tr('Kein Bild verfügbar', 'No image available'),91,42,19,MUTED)
+        if curnt_ui.orbit.spec is not None:curnt_ui.orbit.image_frame(screen,shape,color,0,25,320,183,"print")
+        if not (picture(5,30,310,173) if curnt_ui.orbit.spec is not None else picture(0,25,320,183)): centered(curnt_ui.tr('Kein Bild verfügbar', 'No image available'),91,42,19,MUTED)
         footer(curnt_ui.tr('Zurück', 'Back'),curnt_ui.tr('Bildquelle', 'Image source'),''); return
+    if curnt_ui.orbit.spec is not None:
+        orbit_monitor();return
     name=state.get('printer_name') or (printers[selected]['name'] if printers else curnt_ui.tr('Kein Drucker', 'No printer'))
     label(name,9,25,204,24,19); label(printer_status_label(state.get('state','OFFLINE')),212,25,100,24,14,ORANGE if connected else MUTED,image.RIGHT)
     if not picture(7,51,163,116): label(curnt_ui.tr('Kein Bild', 'No image'),7,77,163,28,16,MUTED,image.CENTER)
@@ -328,6 +333,26 @@ def draw():
     if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000: centered(notice,192,17,12,ORANGE)
     footer(curnt_ui.tr('Drucker', 'Printer') if len(printers)>1 else '',curnt_ui.tr('Aktionen', 'Actions') if connected and state.get('actions') else '',curnt_ui.tr('Bild', 'Image') if connected and bool(frame) else '')
 
+
+def orbit_monitor():
+    o=curnt_ui.orbit;accent=o.pen(color,'','print');panel=o.pen(color,'panel')
+    name=state.get('printer_name') or (printers[selected]['name'] if printers else curnt_ui.tr('Kein Drucker','No printer'))
+    label(name,8,27,210,23,17,accent if o.rack() else WHITE);label(printer_status_label(state.get('state','OFFLINE')),218,27,94,23,12,accent if connected else MUTED,image.RIGHT)
+    if o.rack():o.rack_face(screen,shape,color,8,53,304,31,True)
+    else:fill(8,53,304,31,panel);fill(8,53,3,31,accent)
+    job=state.get('job_display') or {};title=job.get('title') or state.get('name') or '–'
+    label(title,16,53,287,31,15,accent if o.rack() else WHITE)
+    o.image_frame(screen,shape,color,8,91,130,94,'print')
+    if not picture(13,96,120,84):label(curnt_ui.tr('Kein Bild','No image'),8,119,130,25,14,MUTED,image.CENTER)
+    if o.rack():o.rack_face(screen,shape,color,145,91,167,94,True)
+    else:fill(145,91,167,94,panel)
+    for i,(name,val) in enumerate(((curnt_ui.tr('Düse','Nozzle'),temperature(state.get('nozzle'))),(curnt_ui.tr('Bett','Bed'),temperature(state.get('bed'))),(curnt_ui.tr('Rest','Left'),duration(state.get('remaining'))),(curnt_ui.tr('Zeit','Time'),duration(state.get('elapsed'))))):
+        y=92+i*23;label(name,151,y,74,22,13,MUTED);label(val,225,y,79,22,14,accent if o.rack() else WHITE,image.RIGHT)
+    progress=state.get('progress');progress=max(0,min(100,progress)) if isinstance(progress,(int,float)) else None
+    o.meter(screen,shape,color,8,192,248,8,(progress or 0)/100,"print")
+    label('%d%%'%progress if progress is not None else '–',259,185,53,23,15,o.pen(color,'','timer'),image.RIGHT)
+    if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000:label(notice,8,185,248,23,12,accent)
+    footer(curnt_ui.tr('Drucker','Printer') if len(printers)>1 else '',curnt_ui.tr('Aktionen','Actions') if connected and state.get('actions') else '',curnt_ui.tr('Bild','Image') if connected and bool(frame) else '')
 
 def handle(key):
     global page,index,menu,selected,state,frame,source,mode,last_poll,last_image,pending,armed,full,file_selected

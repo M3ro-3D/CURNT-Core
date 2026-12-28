@@ -317,19 +317,29 @@ def draw(now, network_ok):
     else:
         top=ui.tr('ZEIT EINSTELLEN', 'SET TIME') if selection==0 else ui.tr('VORLAGE', 'PRESET')
         main=stamp(duration())
-    text(top,8,67,304,20,12,MUTED)
-    text(main,8,89,304,66,52,ORANGE if (done or alarm) else WHITE)
+    orbit=ui.orbit.spec is not None
+    accent=ui.orbit.pen(color,'','timer') if orbit else GREEN
+    if orbit:
+        if ui.orbit.rack():ui.orbit.rack_face(screen,shape,color,8,65,304,115,True)
+        else:fill(8,65,304,110,ui.orbit.pen(color,'panel'));fill(8,65,4,110,accent)
+    text(top,8,67,304,20,12,accent if orbit and ui.orbit.rack() else MUTED)
+    text(main,8,89,304,66,52,accent if orbit and ui.orbit.rack() else ORANGE if (done or alarm) else WHITE)
     bar_x,bar_y,bar_w=23,169,274
-    fill(bar_x,bar_y,bar_w,7,EDGE)
     ratio=(remaining(now)/float(remote.get('seconds') or 1)) if active else 1.0
-    if ratio>0:
-        fill(bar_x,bar_y,max(1,int(bar_w*min(1,ratio))),7,ORANGE if (done or alarm) else GREEN)
+    if orbit:ui.orbit.meter(screen,shape,color,bar_x,bar_y,bar_w,7,ratio,"timer",embedded=ui.orbit.velvet())
+    else:
+        fill(bar_x,bar_y,bar_w,7,EDGE)
+        if ratio>0:fill(bar_x,bar_y,max(1,int(bar_w*min(1,ratio))),7,ORANGE if (done or alarm) else accent)
     note = (alarm_note(remote) if alarm else
             ui.tr('B: Zurücksetzen · B halten: Neustart', 'B: Reset · Hold B: Restart') if done else
             ui.tr('Timer läuft auf dem Master', 'Timer running on master') if active else
             ui.tr('±30 s · Schnell tippen: größere Schritte', '±30 s · Tap rapidly: larger steps') if selection==0 else
             ui.tr('Zeitraum im Webinterface definiert', 'Duration set in web interface'))
     text(note,7,182,306,20,12,MUTED)
+    if orbit:
+        ui.orbit.footer(screen,image,rect,shape,color,FONT,VECTOR,'timer',('<',ui.tr('Quittieren','Acknowledge') if (alarm or processing) else ui.tr('Stoppen','Stop') if active else ui.tr('Zurücksetzen','Reset') if done else ui.tr('Starten','Start'),'>'),indicators={ui.CONTROL_B_X:active})
+        if message and message_at is not None and time.ticks_diff(now,message_at)<2300:text(message,7,182,306,20,12,WHITE)
+        return
     fill(7,217,306,1,EDGE)
     text('<',ui.CONTROL_A_X-20,218,40,22,18,WHITE)
     text(ui.tr('Quittieren', 'Acknowledge') if (alarm or processing) else ui.tr('Stoppen', 'Stop') if active else ui.tr('Zurücksetzen', 'Reset') if done else ui.tr('Starten', 'Start'),ui.CONTROL_B_X-54,218,108,22,13,ORANGE if (alarm or processing) else GREEN)

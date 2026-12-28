@@ -710,8 +710,8 @@ def render_page(message: str = "", entities: list[dict[str, str]] | None = None,
         badgeware_kwargs = {"ha_states":ha_states} if active_page != "device" else {}
         if active_page == 'applications_room':badgeware_kwargs['device_only']=True
         auxiliary_body = render_badgeware_body(gen2_store.private_dir / "tufty_music.json", badgeware_key, csrf_token, str(_get(data, "local", "language", default="de")), message, **badgeware_kwargs)
-        auxiliary_body = web_badgeware.app_matrix_link(badgeware_key,str(_get(data,"local","language",default="de"))) + auxiliary_body
-        auxiliary_css += ".bw-app-access{display:flex;justify-content:flex-end;margin:0 0 12px}"
+        auxiliary_body = web_badgeware.with_app_matrix_link(auxiliary_body,badgeware_key,str(_get(data,"local","language",default="de")))
+        auxiliary_css += ".bw-settings .bw-head,.rc-rooms .rc-topline{display:flex;align-items:center;justify-content:flex-start!important;flex-wrap:wrap;gap:12px}.bw-app-access{margin-left:auto;white-space:nowrap;flex:0 0 auto}@media(max-width:480px){.bw-app-access{margin-left:auto;max-width:100%}}"
         auxiliary_script = web_badgeware.CREDENTIAL_SCRIPT
         auxiliary_css += ".badgeware-tab{display:inline-flex;align-items:center;justify-content:center}"
     silk_master = role in {"active", "standalone"}

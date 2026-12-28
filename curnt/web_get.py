@@ -145,7 +145,7 @@ class WebGetMixin:
         if media_url.path == '/api/tufty/music/cover':
             from curnt.services.tufty_cover import handle_cover
             params = urllib.parse.parse_qs(media_url.query)
-            if set(params) - {'size','format'} or params.get('size', ['small']) not in (['small'], ['full'], ['presto'], ['presto_full'], ['presto_large']) or params.get('format',['json']) not in (['json'],['binary']) or (params.get('format')==['binary'] and not params.get('size',['small'])[0].startswith('presto')):
+            if set(params) - {'size','format'} or params.get('size', ['small']) not in (['small'], ['full'], ['presto'], ['presto_full'], ['presto_large'], ['presto_clean'], ['presto_velvet_full']) or params.get('format',['json']) not in (['json'],['binary']) or (params.get('format')==['binary'] and not params.get('size',['small'])[0].startswith('presto')):
                 self.send_json({'error':'invalid_cover_size'}, 400)
                 return
             if params.get('format')==['binary']:

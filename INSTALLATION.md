@@ -4,11 +4,11 @@
 
 Use a Debian/Raspberry Pi OS computer with systemd, network connectivity and sudo/root access. The installer installs dependencies with apt and pip and downloads the Sora fonts if necessary. Keep a backup before updating an existing installation. No GitHub account is needed for installation from an archive.
 
-Copy `curnt-core-0.8.2.tar.gz` to the master, then run:
+Copy `curnt-core-0.8.3.tar.gz` to the master, then run:
 
 ```bash
-tar -xzf curnt-core-0.8.2.tar.gz
-cd curnt-core-0.8.2
+tar -xzf curnt-core-0.8.3.tar.gz
+cd curnt-core-0.8.3
 sudo ./scripts/install.sh
 sudo reboot
 ```
@@ -56,7 +56,7 @@ Install the Bootstrap 2 files from the matching USB package once, even if an old
 
 ### Pimoroni Presto
 
-Register a separate Presto under Devices. Configure its fixed room, music target and enabled apps. For initial installation use the matching Presto ZIP and its INSTALLATION.md, with Wi-Fi and device-specific HTTPS configuration. For later app updates, update the Master and leave Presto powered on at the main menu. The device page shows version status. Full-Cover is the default music layout; a saved layout takes precedence. Presto does not require NFC.
+Register a separate Presto under Devices. Configure its fixed room, music target and enabled apps. For initial installation use the matching Presto ZIP and its INSTALLATION.md, with Wi-Fi and device-specific HTTPS configuration. For later app updates, update the Master and leave Presto powered on at the main menu. The device page shows version status. Full-Cover is the default music layout; a saved layout takes precedence. Presto does not require NFC. RACK and VELVET are included; select them in the device display settings. See [the current design guide](CURNT_0.8.3_GUIDE.md).
 
 ## 4. Optional NFC reader
 

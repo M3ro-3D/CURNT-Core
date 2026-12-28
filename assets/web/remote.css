@@ -464,3 +464,520 @@ body[data-page="AV"] .brand strong,body[data-page="AV"] .brand #sectionName{font
 .bookmark-card-actions .bookmark-remove{grid-column:1/-1;justify-self:end;min-height:40px;padding:8px 10px;border:0;background:transparent;font-size:13px;font-weight:600}
 .bookmark-card-actions [aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--panel)}
 .rc-state.expected-offline{color:var(--muted)}
+
+/* Optional data-driven segmented theme renderer. */
+#themePicker{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:16px;padding:22px;width:min(340px,calc(100% - 32px));box-shadow:0 12px 70px #0006}
+#themePicker::backdrop{background:#0008}
+#themePicker form{display:grid;gap:8px}
+#themePicker h2{margin-bottom:8px}
+#themePicker .theme-option{display:flex;align-items:center;text-align:left;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;min-height:48px}
+#themePicker .theme-option[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
+.theme-swatch{display:block;width:34px;height:24px;flex-shrink:0;border-radius:12px 4px 12px 4px;border:1px solid #87909a}
+.light-swatch{background:#f7f7f3}.dark-swatch{background:#202225}
+body.dark.custom-theme{--bg:var(--theme-background);--fg:var(--theme-foreground);--muted:var(--theme-muted);--line:var(--theme-track);--panel:var(--theme-panel);--soft:var(--theme-track);--accent:var(--theme-music);--button:var(--theme-track)}
+body.dark.custom-theme[data-page="Music"]{--accent:var(--theme-music)}
+body.dark.custom-theme[data-page="Room"]{--accent:var(--theme-room)}
+body.dark.custom-theme[data-page="Print"]{--accent:var(--theme-print)}
+body.dark.custom-theme[data-page="Timer"]{--accent:var(--theme-timer)}
+body.dark.custom-theme[data-page="AV"]{--accent:var(--theme-av)}
+body.custom-theme header{position:relative;border-bottom:1px solid var(--line)}
+body.custom-theme header:after{content:"";position:absolute;bottom:0;left:2%;right:2%;height:4px;border-radius:4px;pointer-events:none;background:linear-gradient(to right,var(--theme-music) 0 18%,transparent 18% 19%,var(--theme-av) 19% 78%,transparent 78% 79%,var(--theme-room) 79% 100%)}
+body.custom-theme .nav button{border-radius:22px 8px 22px 8px;color:var(--muted)}
+body.custom-theme .nav button.active{background:var(--accent);color:var(--theme-background)}
+body.custom-theme .nav button.active:after{content:none}
+body.custom-theme .player{--accent:var(--theme-music)}
+body.custom-theme .primary,body.dark.custom-theme .controls .play{background:var(--accent);color:var(--theme-background);border-color:transparent}
+body.custom-theme .primary,body.custom-theme .secondary-action,body.custom-theme .nav-action{border-radius:22px 8px 22px 8px}
+body.custom-theme .resume,body.custom-theme .rc-card,body.custom-theme .series-card,body.custom-theme .av-card,body.custom-theme .tile,body.custom-theme .search,body.custom-theme .search-box{border-radius:22px 8px 22px 8px;border-left:4px solid var(--accent)}
+body.custom-theme .art{border-radius:28px 8px 28px 8px}
+body.custom-theme .status .dot{background:#39c681}
+body.custom-theme .status.warning .dot,body.custom-theme .status.waiting .dot{background:#e5b355}
+body.custom-theme .status.offline .dot,body.custom-theme .dot.offline{background:#eb737d}
+body.custom-theme .round#theme{border-color:var(--theme-av);color:var(--theme-av)}
+
+#themePicker .theme-option[hidden]{display:none!important}
+
+
+/* LUMEN: built-in, restrained metallic open contours, never applied to other themes. */
+body.lumen-theme{--bg:#121110;--fg:#eee2d3;--muted:#b9a593;--panel:#191612;--soft:#241d17;--line:#544333;--accent:#d8b18a;--button:#30261e;color-scheme:dark}
+body.lumen-theme header,body.lumen-theme .room{border-image:linear-gradient(90deg,transparent,#75604c,transparent) 1}
+body.lumen-theme .brand span{letter-spacing:.18em;font-weight:450}
+body.lumen-theme .nav button.active:after{height:2px;background:linear-gradient(90deg,transparent,#d8b18a,transparent);filter:drop-shadow(0 0 3px #a37a55)}
+body.lumen-theme .player{background:var(--bg);border:1px solid #6b5340;border-radius:48px 48px 0 0;box-shadow:none}
+body.lumen-theme .artwork,body.lumen-theme .cover{border-radius:0}
+body.lumen-theme .controls button{border:1px solid #6b5340;border-radius:50px;background:transparent;color:var(--fg)}
+body.lumen-theme #play{border-color:#d8b18a;box-shadow:0 0 7px #835c3d;background:transparent;color:var(--fg)}
+.lumen-heat,.lumen-switch-label{display:none}
+body.lumen-theme .lumen-heat{display:contents}body.lumen-theme .rc-symbol:has(.lumen-heat)>svg{display:none}
+body.lumen-theme .rc-metrics{border:0;background:transparent}
+body.lumen-theme .rc-metric{justify-content:center;text-align:center;flex-direction:column}
+body.lumen-theme .rc-metric>.rc-symbol{display:none}body.lumen-theme .rc-metric .rc-value{justify-content:center}
+body.lumen-theme .rc-grid{grid-template-columns:1fr;gap:12px}
+body.lumen-theme .rc-card{position:relative;background:transparent;border:0;border-radius:44px 0 0 44px;padding:20px 24px;isolation:isolate}
+body.lumen-theme .rc-card:nth-child(odd){border-radius:0 44px 44px 0}
+body.lumen-theme .rc-card:before{content:"";position:absolute;inset:0;border:2px solid #846d54;border-radius:inherit;pointer-events:none;mask-image:linear-gradient(90deg,#000 15%,transparent 100%);z-index:-1}
+body.lumen-theme .rc-card:nth-child(odd):before{mask-image:linear-gradient(90deg,transparent,#000 85%)}
+body.lumen-theme .rc-card[data-active=true]:before{border-color:#e1b58b;box-shadow:inset 0 0 5px #b38051,0 0 7px #79563a}
+body.lumen-theme .rc-card[data-fault=true]:before{border-color:#be6561}
+body.lumen-theme .rc-card[aria-busy=true]:before{border-color:#e7c499;box-shadow:0 0 6px #b38051}
+body.lumen-theme .rc-symbol{background:none;color:#c7a582}
+body.lumen-theme .rc-switch-line{justify-content:flex-end}
+body.lumen-theme .rc-switch-line>strong,body.lumen-theme .rc-switch-knob{display:none}
+body.lumen-theme .rc-switch{width:auto;height:auto;min-width:76px;min-height:44px;background:transparent;border:0;color:var(--muted);padding:8px 12px}
+body.lumen-theme .rc-switch[aria-checked=true]{background:transparent;color:#e1b58b}
+body.lumen-theme .lumen-switch-label{display:block;font-size:20px}
+body.lumen-theme .rc-state.active::before{background:#d8b18a}
+body.lumen-theme .rc-step,body.lumen-theme .rc-action{border-radius:44px;background:transparent;border-color:#785d45}
+body.lumen-theme .rc-card input.rc-range{accent-color:#d8b18a}
+
+body.lumen-theme.custom-theme .art,body.lumen-theme #shell[data-page="Music"] .player .art{border-radius:0}
+body.lumen-theme .lumen-binary{cursor:pointer}
+
+/* SLATE: built-in, quiet rectangular surfaces; all existing controls retained. */
+body.slate-theme{--line:#40515e;--soft:#263b4b;--button:#2b4151;background:linear-gradient(155deg,#223a4e 0%,#101e2b 62%,#0b1720 100%) fixed;color-scheme:dark;min-height:100vh}
+body.slate-theme header{background:#192d3b;border-bottom:1px solid #40515e}
+body.slate-theme header:after{content:none}
+body.slate-theme .nav button,body.slate-theme .primary,body.slate-theme .secondary-action,body.slate-theme .nav-action,body.slate-theme button,body.slate-theme .art{border-radius:10px}
+body.slate-theme .nav button.active{background:var(--accent);color:#101e2b}
+body.slate-theme .player,body.slate-theme .resume,body.slate-theme .rc-card,body.slate-theme .rc-metric,body.slate-theme .series-card,body.slate-theme .av-card,body.slate-theme .tile,body.slate-theme .search,body.slate-theme .search-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:none}
+body.slate-theme .rc-metrics{background:transparent;gap:10px;border:0}
+body.slate-theme .rc-value{color:var(--theme-timer)}
+body.slate-theme .controls button{border-radius:10px;background:#2b4151}
+body.slate-theme .controls .play{background:var(--theme-music);color:#101e2b;border-radius:10px}
+body.slate-theme input[type=range]{accent-color:var(--theme-timer)}
+body.slate-theme input[type=range]::-webkit-slider-thumb{border-radius:2px!important;background:var(--theme-timer)!important}
+body.slate-theme input[type=range]::-moz-range-thumb{border-radius:2px!important;background:var(--theme-timer)!important}
+body.slate-theme progress{accent-color:var(--accent)}
+body.slate-theme progress::-webkit-progress-bar{background:var(--theme-track)}
+body.slate-theme progress::-webkit-progress-value{background:var(--accent)}
+body.slate-theme progress{mask-image:repeating-linear-gradient(90deg,#000 0 calc(5% - 2px),transparent calc(5% - 2px) 5%)}
+body.slate-theme input[type=range]::-moz-range-track{background:repeating-linear-gradient(90deg,var(--theme-track) 0 calc(5% - 2px),transparent calc(5% - 2px) 5%)}
+body.slate-theme .rc-switch[aria-checked=true]{background:var(--theme-room)}
+body.slate-theme .rc-card[data-fault=true]{border-color:#93676d}
+
+body.slate-theme input[type=range]{appearance:none;-webkit-appearance:none;background:transparent;min-height:24px}
+body.slate-theme input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:2px;background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 2px),var(--panel) calc(5% - 2px) 5%),linear-gradient(90deg,var(--accent) var(--range-progress,0%),var(--theme-track) var(--range-progress,0%))}
+body.slate-theme input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:7px;height:16px;margin-top:-3px;border:0}
+body.slate-theme input[type=range]::-moz-range-thumb{width:7px;height:16px;border:0}
+body.slate-theme input[type=range]::-moz-range-track,body.slate-theme input[type=range]::-moz-range-progress{height:10px;border-radius:2px}
+body.slate-theme input[type=range]::-moz-range-progress{background:repeating-linear-gradient(90deg,var(--accent) 0 12px,var(--panel) 12px 14px)}
+body.slate-theme #shell[data-page="Music"] .player input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:2px;background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 2px),var(--panel) calc(5% - 2px) 5%),linear-gradient(90deg,var(--accent) var(--range-progress,0%),var(--theme-track) var(--range-progress,0%))}
+body.slate-theme #shell[data-page="Music"] .player input[type=range]::-webkit-slider-thumb{width:7px;height:16px;margin-top:-3px}
+
+/* RACK. One frontplate system; only actual controls are raised.
+   This is the entire RACK skin, not cumulative release-specific overrides. */
+@font-face{font-family:RackMono;src:url('/remote/rack-font.ttf') format('truetype');font-display:swap}
+@font-face{font-family:RackBrand;src:url('/remote/orbit-font.ttf') format('truetype');font-weight:700;font-display:swap}
+#rackLink{display:none}
+body.dark.custom-theme.rack-theme{
+ --bg:#c7ccc7;--fg:#303630;--muted:#545b55;--line:#a4aba4;--panel:#e7e9e5;--soft:#d9dedb;--button:#d9dedb;
+ --rack-legend:#a8400f;--rack-amber:#ff9347;--rack-dim:#b7bfbb;--rack-soft:#ffd2ad;--rack-module:#e7e9e5;--rack-display:#191e1e;
+ --rack-plate:linear-gradient(180deg,#f3f4f1,#d9dedb);
+ --rack-black:linear-gradient(180deg,#151919,#242929);
+ --rack-edge:inset 1px 1px #fff,inset -2px -2px #a0a9a2;
+ --rack-inset:inset 2px 2px 2px #080b0bbf,inset -1px -1px #5f6864;
+ --rack-key-height:46px;--rack-gap:5px;
+ background:repeating-linear-gradient(0deg,#fff0 0 3px,#ffffff12 3px 4px),linear-gradient(180deg,#e6e8e4,#c7ccc7) fixed;
+ color:var(--fg);font-family:"Roboto Condensed","Arial Narrow",Arial,sans-serif;color-scheme:light;min-height:100dvh
+}
+body.rack-theme *,body.rack-theme *::before,body.rack-theme *::after{border-radius:0!important}
+body.rack-theme [hidden]{display:none!important}
+body.rack-theme header{position:sticky;top:0;z-index:20;background:#e2e5e0;border:0;border-bottom:1px solid var(--line);box-shadow:none}
+body.rack-theme header:after{content:none}
+body.rack-theme header .top{display:grid;grid-template-areas:"brand room actions";grid-template-columns:minmax(108px,1fr) minmax(0,2fr) auto;grid-template-rows:auto;gap:8px;align-items:center;padding:9px 12px;height:auto;max-width:1180px;margin:auto}
+body.rack-theme header .brand{grid-area:brand;display:flex;align-items:center;height:44px;min-width:0;margin:0;padding:0 2px 0 0}
+body.rack-theme header #rackBrandMark,body.rack-theme header #rackRoomPin{display:none!important}
+body.rack-theme header .brand strong{grid-area:word;font:700 clamp(34px,5.6vw,44px)/44px RackBrand,"Arial Narrow",Arial,sans-serif;color:var(--fg);letter-spacing:-.03em}
+body.rack-theme header .brand #sectionName{grid-area:app;width:auto;min-width:0;border:0;padding:0;margin:0;font:400 11px/1.2 Arial,sans-serif;color:var(--rack-legend);letter-spacing:.035em}
+body.rack-theme header .room{grid-area:room;display:flex;flex-direction:column;align-items:stretch;gap:3px;margin:0;padding:0;width:100%;height:auto;min-width:0;border:0;background:transparent;box-shadow:none;outline:0}
+body.rack-theme header .brand #rackLink{grid-area:link;display:flex;align-items:center;gap:3px;color:var(--muted);font:400 9px/1 Arial,sans-serif;white-space:nowrap;justify-self:end;padding:0;margin:0;border:0;letter-spacing:0}
+body.rack-theme #rackLink i{display:block;width:12px;height:5px;background:#535c59;border:1px solid #333c38;box-shadow:inset 0 1px #222a27;flex:none}
+body.rack-theme #rackLink[data-state=online] i{background:var(--rack-amber)}
+body.rack-theme #rackLink[data-state=waiting] i{background:#e5b355}
+body.rack-theme header .room-choice{display:grid;grid-template-columns:minmax(0,1fr) 40px;grid-template-rows:44px;gap:0;position:relative;max-width:none;width:100%;height:44px}
+body.rack-theme header .room-choice #room{grid-area:1/1/2/3;width:100%;height:44px;min-width:0;max-width:none;appearance:none;-webkit-appearance:none;padding:0 45px 0 8px;text-overflow:ellipsis;white-space:nowrap;font:400 clamp(12px,1.8vw,17px)/1.2 RackMono,monospace;text-align:left;background:var(--rack-black);color:var(--rack-amber);border:1px solid #737a77;box-shadow:var(--rack-inset);margin:0}
+body.rack-theme header .room-choice #room:disabled{padding-right:7px;opacity:1}
+body.rack-theme header .room-choice #room option{background:#e7e9e5;color:var(--fg)}
+body.rack-theme header .room-choice .room-chevron{display:grid!important;grid-area:1/2;position:relative;right:auto;place-items:center;pointer-events:none;width:40px;height:44px;z-index:1;background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge);color:var(--fg)}
+body.rack-theme header .room-choice #room:disabled+.room-chevron{display:none!important}
+body.rack-theme header .right{grid-area:actions;display:flex;gap:4px;padding:0;border:0;align-items:center;justify-content:flex-end;margin:0}
+body.rack-theme header .right .status{display:none}
+body.rack-theme header .right :is(#disconnect,#theme){display:grid;place-items:center;flex:none;width:40px;height:44px;min-width:40px;min-height:44px;padding:0;margin:0;color:var(--fg);border-color:#929b97}
+body.rack-theme header .right .logout-label{display:none}
+body.rack-theme header .right .logout-icon{display:grid!important}
+body.rack-theme header .nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;align-items:stretch;gap:4px;margin:0;height:auto;padding:7px max(8px,calc((100vw - 940px)/2)) calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#d9dedb;box-shadow:inset 0 1px #fff}
+body.rack-theme header .nav .rack-nav-key{display:grid;grid-template-rows:1fr 5px;align-items:center;justify-items:center;gap:2px;flex:1;min-width:0;max-width:none;height:46px;min-height:46px;padding:4px 2px 5px;font:400 11px/1 Arial,sans-serif;color:var(--fg)}
+body.rack-theme header .nav .rack-nav-key:after{content:none}
+body.rack-theme .rack-nav-label{white-space:nowrap}
+body.rack-theme .rack-nav-lamp{display:block;width:22px;height:5px;background:#535c59;border:1px solid #333c38;box-shadow:inset 0 1px #222a27}
+body.rack-theme .rack-nav-key.active .rack-nav-lamp{background:var(--rack-amber);box-shadow:none}
+/* The three component roles: module, readout/input, actuator. */
+body.rack-theme :is(header,#shell,#themePicker) button,body.rack-theme #shell select{
+ background:var(--rack-plate);color:var(--fg);border:1px solid #929b97;box-shadow:var(--rack-edge);font-family:inherit;font-weight:400;letter-spacing:0;min-height:42px
+}
+body.rack-theme :is(header,#shell,#themePicker) button{color:var(--fg)!important;border-color:#929b97!important}
+body.rack-theme :is(header,#shell,#themePicker) button :is(svg,i,span){color:inherit}
+body.rack-theme #shell .main :is(h1,h2),body.rack-theme #shell .player-head h2{color:var(--rack-legend)}
+body.rack-theme :is(header,#shell) button:active:not(:disabled){box-shadow:inset 2px 2px 3px #49544e88}
+body.rack-theme #shell button:is([aria-pressed],[aria-checked]){position:relative;padding-bottom:12px}
+body.rack-theme #shell button:is([aria-pressed],[aria-checked])::after{content:"";position:absolute;left:calc(50% - 11px);bottom:5px;width:22px;height:5px;background:#535c59;border:1px solid #333c38;pointer-events:none}
+body.rack-theme #shell button:is([aria-pressed=true],[aria-checked=true])::after{background:var(--rack-amber)}
+body.rack-theme #shell .main,body.rack-theme #shell .player{min-width:0}
+body.rack-theme #shell{padding:9px 10px calc(78px + env(safe-area-inset-bottom));gap:10px;align-items:start}
+body.rack-theme #shell .main{width:100%;padding:0;border:0;box-shadow:none;background:transparent;overflow:visible}
+body.rack-theme #shell .main>.page-title,body.rack-theme #shell .main>h1{font-size:19px;font-weight:400;letter-spacing:0;margin:0 0 8px}
+body.rack-theme #shell :is(.rack-module,.section,.player,.resume,.rc-metrics,.rc-card,.pc-card,.av-card,.demo-card,.series-current,.speakers-panel){background:var(--rack-module);border:1px solid var(--line);box-shadow:none;min-width:0;padding:9px;margin:0 0 7px;gap:7px}
+body.rack-theme #shell :is(.rack-module-title,.section>h2,.demo-card>h2){font:400 12px/1.3 Arial,sans-serif;letter-spacing:.025em;text-transform:uppercase;color:var(--rack-legend);margin:0 0 4px;padding:2px 2px 3px;border:0;box-shadow:none}
+body.rack-theme #shell :is(.section,.rack-module) :is(.bookmark-card,.series-card,.shortcut-card,.history-row,.library-row,.result-row,.media-row){border:0;border-top:1px solid #b5bdb7;background:transparent;box-shadow:none;margin:0;padding:6px 0;min-width:0}
+body.rack-theme #shell .rack-module-title+article{border-top:0}
+body.rack-theme #shell :is(.rc-symbol,.pc-symbol,.av-symbol,.history-icon,.media-icon,.library-icon,.rack-history-legend){border:0;background:transparent;box-shadow:none;color:var(--muted)}
+body.rack-theme #shell :is(.track,.rc-value,.timer-number,.pc-progress-label strong,.pc-job-name,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow,.pc-file){
+ background:var(--rack-black);color:var(--rack-amber);border:1px solid #777e7b;box-shadow:var(--rack-inset);font-family:RackMono,monospace;font-weight:400;padding:7px;min-width:0;overflow-wrap:anywhere
+}
+body.rack-theme #shell :is(.track,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow) :is(h3,strong){color:var(--rack-amber);font-size:15px;font-weight:400;line-height:1.25;margin:0;text-transform:none;letter-spacing:0}
+body.rack-theme #shell :is(.track,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow) :is(p,.sub,.bookmark-status){color:var(--rack-dim);font:400 11px/1.35 RackMono,monospace;margin:2px 0 0}
+body.rack-theme #shell .bookmark-status.fault{color:#ffb5a6}
+body.rack-theme #shell .music-home-title{background:none;border:0;box-shadow:none;margin:0 0 7px;padding:0}
+body.rack-theme #shell .music-home-title h1{font:400 19px/1.25 Arial,sans-serif;margin:0;color:var(--rack-legend)}
+body.rack-theme #shell[data-page=Music] .rack-search-form{background:var(--rack-module);border:1px solid var(--line);box-shadow:none;margin:0 0 9px;padding:7px}
+body.rack-theme #shell[data-page=Music] .rack-search-form .search{display:grid;grid-template-columns:minmax(0,1fr) minmax(78px,27%) 46px;gap:var(--rack-gap);align-items:stretch;height:auto;padding:0;margin:0;background:none;border:0;box-shadow:none}
+body.rack-theme #shell[data-page=Music] .rack-search-form .search:focus-within{border:0;box-shadow:none}
+body.rack-theme #shell :is(input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea){background:var(--rack-black);color:var(--rack-amber);border:1px solid #777e7b;box-shadow:var(--rack-inset);font-family:RackMono,monospace;caret-color:var(--rack-amber)}
+body.rack-theme #shell[data-page=Music] .rack-search-form .rack-edit{background:var(--rack-black)!important;color:var(--rack-amber)!important;border:1px solid #777e7b;box-shadow:var(--rack-inset);font:400 15px/1.2 RackMono,monospace;padding:0 8px}
+body.rack-theme #shell input::placeholder,body.rack-theme #shell textarea::placeholder{color:var(--rack-dim);opacity:1}
+body.rack-theme #shell[data-page=Music] .rack-search-form :is(.rack-choice,.rack-edit,.rack-key){box-sizing:border-box;min-width:0;width:100%;height:var(--rack-key-height);min-height:var(--rack-key-height);margin:0}
+body.rack-theme #shell[data-page=Music] .rack-search-form .rack-choice{font:400 13px/1.2 Arial,sans-serif;padding:0 6px;background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge)}
+body.rack-theme #shell[data-page=Music] .rack-search-form .rack-key{display:grid;place-items:center;padding:0;background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge);color:var(--fg)}
+body.rack-theme #shell .search-submit-text{display:none}
+body.rack-theme #shell .search-submit-icon{display:grid!important;place-items:center}
+body.rack-theme #shell[data-page=Music] .rack-search-form .search-filters{display:flex;margin:4px 0 0;padding:0;gap:4px}
+body.rack-theme #shell[data-page=Music] .rack-search-form .search-filters .filter-label{flex:1;border:0;padding:0}
+body.rack-theme #shell[data-page=Music] .rack-search-form .search-filters select{background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge);padding:0 7px;min-height:42px}
+body.rack-theme #shell[data-page=Music] .rack-bookmark-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:0 0 4px}
+body.rack-theme #shell[data-page=Music] .rack-bookmark-head .rack-module-title{margin:0;padding:0 2px}
+body.rack-theme #shell[data-page=Music] .bookmark-tools{margin:0;justify-content:flex-end}
+body.rack-theme #shell[data-page=Music] .bookmark-tools button{min-height:34px;font:400 11px/1.15 Arial,sans-serif;padding:4px 7px;white-space:nowrap}
+body.rack-theme #shell[data-page=Music] .rack-history-card{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:6px}
+body.rack-theme #shell .rack-history-legend{display:grid;place-items:center;width:22px}
+body.rack-theme #shell .rack-history-legend svg{width:20px;height:20px}
+body.rack-theme #shell[data-page=Music] .rack-history-card>.grow{grid-area:1/2;min-height:44px;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px;min-width:0}
+body.rack-theme #shell[data-page=Music] .rack-history-card>.grow :is(h3,.sub){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
+body.rack-theme #shell[data-page=Music] .rack-history-card .grow progress{height:8px;margin:4px 0 1px}
+body.rack-theme #shell .rack-history-keys{grid-area:1/3;display:flex;gap:4px;align-items:center}
+body.rack-theme #shell[data-page=Music] :is(.rack-history-keys,.series-actions) .rack-icon-key{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;margin:0;font-size:0;grid-area:auto}
+body.rack-theme #shell .rack-icon-key svg{width:19px;height:19px}
+body.rack-theme #shell .rack-recent-card>.grow{height:44px}
+body.rack-theme #shell .rack-recent-card>.grow h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.rack-theme #shell .rack-recent-card>.grow .sub{display:none}
+body.rack-theme #shell .rack-history-card .bookmark-card-actions{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-items:stretch}
+body.rack-theme #shell .rack-history-card .bookmark-card-actions button{width:100%;justify-content:center;min-height:44px;white-space:normal;font:400 12px/1.25 Arial,sans-serif}
+body.rack-theme #shell .rack-history-card .bookmark-card-actions .bookmark-remove{grid-column:1/-1}
+body.rack-theme #shell .rack-history-details{grid-column:1/-1;color:var(--muted);min-width:0;overflow-wrap:anywhere;padding:4px 2px;font:400 11px/1.35 Arial,sans-serif}
+body.rack-theme #shell .rack-history-fulltitle{color:var(--rack-legend);margin-top:3px}
+body.rack-theme #shell[data-page=Music] .rack-series-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+body.rack-theme #shell[data-page=Music] .rack-series-card>.grow{grid-area:1/1;padding:7px}
+body.rack-theme #shell[data-page=Music] .rack-series-card .series-actions{grid-area:1/2;display:flex;width:auto;gap:4px;align-items:center}
+body.rack-theme #shell .series-add{border:0;border-top:1px solid var(--line);padding:7px 0;margin:0;background:transparent}
+body.rack-theme #shell .series-add summary{color:var(--fg)}
+body.rack-theme #shell .tile{min-height:46px;padding:7px;background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge)}
+body.rack-theme #shell .library{gap:5px}
+body.rack-theme #shell .player{position:sticky;top:78px;margin:0;padding:9px}
+body.rack-theme #shell .player .art,body.rack-theme #shell :is(.pc-preview,.pc-camera){background:var(--rack-display);border:1px solid #777e7b;box-shadow:var(--rack-inset)}
+body.rack-theme #shell .track h3{font-size:17px}
+body.rack-theme #shell .rc-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+body.rack-theme #shell .rc-metric{display:flex;flex-direction:column;background:none;border:0;box-shadow:none;padding:0;min-height:0;gap:5px}
+body.rack-theme #shell .rc-metric>.rc-symbol{display:none}
+body.rack-theme #shell .rc-metric-copy{width:100%;display:flex;flex-direction:column;gap:5px}
+body.rack-theme #shell .rc-caption{font:400 12px/1.2 Arial,sans-serif;color:var(--muted)}
+body.rack-theme #shell .rc-metric .rc-caption{text-align:center;text-transform:uppercase;font-size:11px;color:var(--rack-legend)}
+body.rack-theme #shell .rc-metric .rc-value{display:flex;align-items:baseline;justify-content:center;white-space:nowrap;padding:9px 3px;width:100%;font-size:clamp(22px,5vw,36px);gap:4px}
+body.rack-theme #shell .rc-value strong{color:var(--rack-amber);font-size:inherit;font-weight:400}
+body.rack-theme #shell .rc-value small{color:var(--rack-soft);font-size:12px}
+body.rack-theme #shell .rc-grid{gap:7px}
+body.rack-theme #shell .rc-grid:has(>.rack-room-bank){grid-template-columns:minmax(0,1fr)}
+body.rack-theme #shell .rc-grid>.rack-room-bank{grid-column:1/-1;display:flex;flex-direction:column;gap:0;margin:0}
+body.rack-theme #shell .rack-room-bank>.rack-room-member{background:transparent;border:0;box-shadow:none;padding:7px 2px;margin:0;min-width:0}
+body.rack-theme #shell .rack-room-bank>.rack-room-member+.rack-room-member{border-top:1px solid #b5bdb7}
+body.rack-theme #shell .rc-card{margin:0;padding:9px;gap:9px}
+body.rack-theme #shell .rc-name h2{font:400 16px/1.25 Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;letter-spacing:0;margin:0 0 3px;text-transform:none;color:var(--rack-legend)}
+body.rack-theme #shell .rc-symbol{width:28px;flex-basis:28px}
+body.rack-theme #shell .rc-setpoint{grid-template-columns:46px minmax(0,1fr) 46px;gap:4px}
+body.rack-theme #shell .rack-setpoint-caption{grid-column:1/-1;text-align:left;margin:0 0 2px}
+body.rack-theme #shell .rc-setpoint .rc-step,body.rack-theme #shell .rc-setpoint-value .rc-value{height:46px;min-height:46px;margin:0;align-items:center;justify-content:center;padding:0 5px}
+body.rack-theme #shell .rc-setpoint-value .rc-value{width:100%;font-size:clamp(24px,5vw,38px)}
+body.rack-theme #shell .rc-card:has(.rc-switch-line){display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:8px;align-items:center}
+body.rack-theme #shell .rc-card:has(.rc-switch-line) .rc-card-body{display:contents}
+body.rack-theme #shell .rc-card:has(.rc-switch-line) .rc-card-head{grid-area:1/1;min-width:0}
+body.rack-theme #shell .rc-card:has(.rc-switch-line) :is(.rc-card-body>*,.rc-card-status){grid-column:1/-1}
+body.rack-theme #shell .rc-card .rc-card-body>.rc-switch-line{grid-area:1/2;margin:0}
+body.rack-theme #shell .rc-switch-line>strong,body.rack-theme #shell .rc-switch-knob{display:none}
+body.rack-theme #shell .rc-card button.rc-switch{position:relative;display:grid;place-items:center;width:80px!important;min-width:80px!important;max-width:80px!important;height:46px!important;min-height:46px!important;flex:0 0 80px!important;padding:4px 5px 13px!important}
+body.rack-theme #shell .rc-switch .lumen-switch-label{display:block!important;position:static;transform:none;color:inherit;font:400 14px/1.2 Arial,sans-serif;text-transform:none}
+body.rack-theme #shell .rc-card-status:has(.rc-state[hidden]){display:none}
+body.rack-theme #shell .rc-level-label .rc-value{min-width:78px;text-align:center;font-size:20px}
+body.rack-theme #shell .timer-number{display:block;text-align:center;font-size:clamp(34px,6vw,68px);padding:20px 10px}
+body.rack-theme #shell .pc-job{background:transparent;box-shadow:none;border:0;padding:0}
+body.rack-theme #shell progress{display:block;width:100%;height:12px;border:0;appearance:none;background:#535c59;accent-color:var(--rack-amber);mask-image:repeating-linear-gradient(90deg,#000 0 calc(5% - 2px),transparent calc(5% - 2px) 5%)}
+body.rack-theme #shell progress::-webkit-progress-bar{background:#535c59}
+body.rack-theme #shell progress::-webkit-progress-value{background:var(--rack-amber)}
+body.rack-theme #shell progress::-moz-progress-bar{background:var(--rack-amber)}
+body.rack-theme #shell input[type=range]{appearance:none;-webkit-appearance:none;background:transparent;min-height:26px;accent-color:var(--rack-amber)}
+body.rack-theme #shell input[type=range]::-webkit-slider-runnable-track{height:13px;border:2px solid #222927;background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 2px),#191e1e calc(5% - 2px) 5%),linear-gradient(90deg,var(--rack-amber) var(--range-progress,0%),#535c59 var(--range-progress,0%))}
+body.rack-theme #shell input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:7px;height:19px;margin-top:-5px;background:#ffcc91;border:0}
+body.rack-theme #shell input[type=range]::-moz-range-track{height:11px;background:repeating-linear-gradient(90deg,#535c59 0 12px,#191e1e 12px 14px)}
+body.rack-theme #shell input[type=range]::-moz-range-progress{height:11px;background:var(--rack-amber)}
+body.rack-theme #shell input[type=range]::-moz-range-thumb{width:7px;height:19px;background:#ffcc91;border:0}
+body.rack-theme :is(button,input,select,textarea):focus-visible{outline:2px solid #b66b32;outline-offset:1px}
+body.rack-theme #shell input:focus{outline:2px solid #b66b32;outline-offset:-2px}
+body.rack-theme #themePicker{background:var(--rack-module);color:var(--fg);border:1px solid var(--line)}
+body.rack-theme footer{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+@media(max-width:720px){
+ body.rack-theme header .top{grid-template-columns:minmax(104px,.95fr) minmax(0,1.8fr) auto;gap:6px;padding:8px 8px}
+ body.rack-theme header .right :is(#disconnect,#theme){width:34px;min-width:34px;height:44px}
+ body.rack-theme header .room-choice{grid-template-columns:minmax(0,1fr) 33px}
+ body.rack-theme header .room-choice .room-chevron{width:33px}
+ body.rack-theme header .room-choice #room{font-size:12px;padding-right:37px}
+ body.rack-theme #shell[data-page=Music]{padding:8px 8px calc(78px + env(safe-area-inset-bottom));gap:8px}
+ body.rack-theme #shell[data-page=Music] .player{position:static;margin:0;padding:7px;background:var(--rack-module);border:1px solid var(--line);box-shadow:none}
+ body.rack-theme #shell[data-page=Music] .player.no-owned{grid-template-columns:24px minmax(0,1fr);gap:7px;min-height:0;align-items:center}
+ body.rack-theme #shell[data-page=Music] .player.no-owned .art{width:24px;height:24px;background:transparent;border:0;box-shadow:none}
+ body.rack-theme #shell[data-page=Music] .player.no-owned .track{height:44px;min-height:44px;padding:0 7px;margin:0;display:flex;align-items:center}
+ body.rack-theme #shell[data-page=Music] .player.no-owned .track h3{font-weight:400;font-size:13px;text-transform:none}
+ body.rack-theme #shell[data-page=Music] .rack-history-card>.grow h3{font-size:14px}
+ body.rack-theme #shell[data-page=Music] .rack-history-card>.grow .sub{font-size:11px}
+}
+@media(max-width:350px){
+ body.rack-theme header .top{grid-template-columns:94px minmax(0,1fr) auto;gap:4px;padding:7px 5px}
+ body.rack-theme header .brand #sectionName{font-size:10px}
+ body.rack-theme header .brand #rackLink{font-size:8px}
+ body.rack-theme #shell[data-page=Music] .rack-search-form .search{grid-template-columns:minmax(0,1fr) minmax(66px,25%) 44px}
+}
+
+/* Both instrument families have a single horizontal, self-explanatory header. */
+body.rack-theme header .brand :is(#sectionName,#rackLink){display:none!important}
+#rackAlert{display:none}
+body.rack-theme #rackAlert:not([hidden]){display:block;color:#a8400f;border-top:1px solid var(--line);padding:8px 12px;text-align:center;font-size:13px;font-weight:600;background:var(--panel)}
+body.rack-theme #rackAlert[data-state=offline]{color:#a63d37}
+
+/* VELVET — matte black, slightly raised keys, recessed readouts, permanent LED lenses.
+   It shares the instrument layout with RACK, not its metallic finish. */
+body.dark.custom-theme.rack-theme.velvet-theme{
+ --bg:#18191d;--fg:#e5e7ec;--muted:#a9aeb9;--line:#34363b;--panel:#1e1f23;--soft:#24262b;--button:#25272c;
+ --rack-legend:#b4b8c2;--rack-amber:#e5e7ec;--rack-dim:#a9aeb9;--rack-soft:#c7cbd4;--rack-module:#1e1f23;--rack-display:#0e1013;
+ --rack-plate:linear-gradient(180deg,#303238,#1c1d21);
+ --rack-black:linear-gradient(180deg,#0d0e11,#15171b);
+ --rack-edge:inset 0 1px #414349,0 3px #090a0d;--rack-inset:inset 0 2px 4px #07080b,inset 0 -1px #303238;
+ background:linear-gradient(180deg,#1c1d20,#111215) fixed;color:var(--fg);color-scheme:dark;
+ font-family:system-ui,-apple-system,Arial,sans-serif;
+}
+body.rack-theme.velvet-theme header{background:#1b1c20}
+body.rack-theme.velvet-theme header .brand strong{font-family:system-ui,Arial,sans-serif;font-size:clamp(27px,4vw,36px);font-weight:750;letter-spacing:-.055em;line-height:44px}
+body.rack-theme.velvet-theme header .room-choice{gap:4px}
+body.rack-theme.velvet-theme header .room-choice #room{font-family:inherit;font-weight:600;border-color:#34363b;background:var(--rack-black)}
+body.rack-theme.velvet-theme header .room-choice #room option{background:#202125;color:var(--fg)}
+body.rack-theme.velvet-theme header .room-choice .room-chevron{border-color:#141519}
+body.rack-theme.velvet-theme :is(header,#shell,#themePicker) button,body.rack-theme.velvet-theme #shell select{
+ border-color:#121316!important;border-radius:6px!important;
+}
+body.rack-theme.velvet-theme header .room-choice :is(#room,.room-chevron){border-radius:5px!important}
+body.rack-theme.velvet-theme header .nav{background:#1b1c20;box-shadow:inset 0 1px #36383e;border-color:#34363b}
+body.rack-theme.velvet-theme #shell :is(.rack-module,.section,.player,.resume,.rc-metrics,.rc-card,.pc-card,.av-card,.demo-card,.series-current,.speakers-panel,.rack-search-form){border-color:#34363b;border-radius:8px!important;background:var(--rack-module)}
+body.rack-theme.velvet-theme #shell :is(.section,.rack-module) :is(.bookmark-card,.series-card,.shortcut-card,.history-row,.library-row,.result-row,.media-row){border-color:#34363b;background:transparent}
+body.rack-theme.velvet-theme #shell :is(.track,.rc-value,.timer-number,.pc-progress-label strong,.pc-job-name,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow,.pc-file,.rack-edit,input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea){border-color:#34363b!important;border-radius:5px!important;box-shadow:var(--rack-inset)}
+body.rack-theme.velvet-theme #shell :is(.track,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow) :is(h3,strong){font-family:inherit;font-weight:600}
+body.rack-theme.velvet-theme #shell :is(.track,.bookmark-card>.grow,.series-card>.grow,.series-current>.grow,.resume>.grow) :is(p,.sub,.bookmark-status){font-family:inherit}
+body.rack-theme.velvet-theme #shell .art{border-color:#34363b!important;border-radius:5px!important}
+body.rack-theme.velvet-theme #shell :is(.rack-module-title,.section>h2,.demo-card>h2){font-family:inherit;font-weight:600}
+body.rack-theme.velvet-theme #shell .rack-search-form :is(.rack-choice,.rack-key,.rack-edit){border-color:#34363b!important}
+body.rack-theme.velvet-theme #shell .rack-search-form .rack-edit{font-family:inherit}
+body.rack-theme.velvet-theme #shell :is(.rc-card,.rc-card-head,.rc-setpoint,.rack-room-bank){border-color:#34363b!important}
+body.rack-theme.velvet-theme header .nav .rack-nav-key{grid-template-rows:1fr 7px;font-family:inherit;font-weight:600}
+body.rack-theme.velvet-theme .rack-nav-lamp,body.rack-theme.velvet-theme #shell button:is([aria-pressed],[aria-checked])::after{
+ width:6px;height:6px;border-radius:50%!important;background:#535861;border:1px solid #090a0d;box-shadow:0 0 0 1px #373941;
+}
+body.rack-theme.velvet-theme #shell button:is([aria-pressed],[aria-checked])::after{left:calc(50% - 3px);bottom:6px}
+body.rack-theme.velvet-theme .rack-nav-key.active .rack-nav-lamp,body.rack-theme.velvet-theme #shell button:is([aria-pressed=true],[aria-checked=true])::after{background:var(--velvet-led);box-shadow:0 0 4px var(--velvet-led)}
+body.rack-theme.velvet-theme #shell progress{background:#535861;accent-color:var(--velvet-led);mask-image:radial-gradient(circle at 5px 50%,#000 2px,transparent 2.9px);mask-size:10px 100%;mask-repeat:repeat-x}
+body.rack-theme.velvet-theme #shell progress::-webkit-progress-bar{background:#535861}
+body.rack-theme.velvet-theme #shell progress::-webkit-progress-value{background:var(--velvet-led)}
+body.rack-theme.velvet-theme #shell progress::-moz-progress-bar{background:var(--velvet-led)}
+body.rack-theme.velvet-theme #shell input[type=range]{accent-color:var(--velvet-led)}
+body.rack-theme.velvet-theme #shell input[type=range]::-webkit-slider-runnable-track{border-color:#090a0d;background:radial-gradient(circle at 5px 50%,transparent 1.8px,#101115 2.8px),linear-gradient(90deg,var(--velvet-led) var(--range-progress,0%),#535861 var(--range-progress,0%));background-size:10px 100%,100% 100%;border-radius:4px!important}
+body.rack-theme.velvet-theme #shell input[type=range]::-moz-range-track{background:radial-gradient(circle at 5px 50%,#535861 1.8px,#101115 2.8px);background-size:10px 100%}
+body.rack-theme.velvet-theme #shell input[type=range]::-moz-range-progress{background:radial-gradient(circle at 5px 50%,var(--velvet-led) 1.8px,#101115 2.8px);background-size:10px 100%}
+body.rack-theme.velvet-theme #shell input[type=range]::-webkit-slider-thumb{background:#c7cbd4;border-radius:2px!important}
+body.rack-theme.velvet-theme #shell input[type=range]::-moz-range-thumb{background:#c7cbd4;border-radius:2px!important}
+body.rack-theme.velvet-theme :is(button,input,select,textarea):focus-visible{outline:2px solid var(--velvet-led);outline-offset:1px}
+body.rack-theme.velvet-theme #rackAlert:not([hidden]){color:#ffd096;background:#29211c}
+body.rack-theme.velvet-theme #rackAlert[data-state=offline]{color:#ffb1b1;background:#302022}
+@media(max-width:350px){body.rack-theme.velvet-theme header .brand strong{font-size:25px}body.rack-theme header .brand strong{font-size:31px}}
+
+/* CURNT punctuation doubles as the permanent link indicator. */
+body.rack-theme header .brand #brandLed{color:#535c59;font:inherit;line-height:inherit;display:inline;letter-spacing:inherit;text-shadow:none}
+body.rack-theme header .brand #brandLed[data-state=on]{color:#e77b30;text-shadow:0 0 2px #f4a16c}
+body.rack-theme.velvet-theme header .brand #brandLed{color:#535861}
+body.rack-theme.velvet-theme header .brand #brandLed[data-state=on]{color:var(--velvet-led);text-shadow:0 0 5px var(--velvet-led)}
+
+/* One edge grid for RACK and VELVET, independent of browser width or page. */
+body.rack-theme{--rack-front-width:1180px;--rack-front-gutter:10px}
+body.rack-theme header .top,body.rack-theme #shell,body.rack-theme #shell[data-page=Music]{
+ max-width:var(--rack-front-width);margin-inline:auto;padding-inline:var(--rack-front-gutter)
+}
+body.rack-theme header .brand{padding-inline:0}
+body.rack-theme header .nav{
+ padding-inline:max(var(--rack-front-gutter),calc((100vw - var(--rack-front-width))/2 + var(--rack-front-gutter)))
+}
+@media(max-width:720px){body.rack-theme{--rack-front-gutter:8px}}
+@media(max-width:350px){body.rack-theme{--rack-front-gutter:5px}}
+/* VELVET is a shared matte frontplane. Only displays and actual keys get
+   pronounced edges. Sections are separated by quiet seam lines, not boxes. */
+body.rack-theme.velvet-theme header{
+ border-bottom:0;background:#1a1b1e
+}
+body.rack-theme.velvet-theme header .top{position:relative}
+body.rack-theme.velvet-theme header .top::after{
+ content:"";position:absolute;bottom:0;left:var(--rack-front-gutter);right:var(--rack-front-gutter);height:1px;background:#303238;pointer-events:none
+}
+body.rack-theme.velvet-theme #shell :is(.rack-module,.section,.rack-search-form){
+ background:transparent;border:0;border-radius:0!important;box-shadow:none;padding-inline:0;
+}
+body.rack-theme.velvet-theme #shell :is(.section,.rack-module){
+ border-top:1px solid #303238;padding-block:10px;
+}
+body.rack-theme.velvet-theme #shell[data-page=Music] .rack-search-form{
+ padding:0;margin-bottom:12px
+}
+body.rack-theme.velvet-theme #shell[data-page=Music] .rack-search-form>.rack-module-title{display:none}
+body.rack-theme.velvet-theme #shell :is(.player,.rc-metrics,.rc-card,.pc-card,.av-card,.demo-card,.series-current,.speakers-panel){
+ background:#1b1c20;border-color:#282a30
+}
+body.rack-theme.velvet-theme #shell .rack-room-bank{
+ background:transparent;border:0;border-top:1px solid #303238;padding-inline:0
+}
+body.rack-theme.velvet-theme #shell .rack-room-bank>.rack-room-member{background:transparent;border:0;box-shadow:none}
+body.rack-theme.velvet-theme #shell .rack-room-bank>.rack-room-member+.rack-room-member{border-top:1px solid #303238}
+
+/* Instrument selection is a key with a permanent lens, never a browser
+   checkmark. The underlying inputs stay native and keyboard-accessible. */
+body.rack-theme{
+ --choice-off:#535c59;--choice-rim:#333c38;--choice-on:var(--rack-amber);
+}
+body.rack-theme.velvet-theme{
+ --choice-off:#535861;--choice-rim:#090a0d;--choice-on:var(--velvet-led);
+}
+body.rack-theme :is(input[type=checkbox],input[type=radio]){
+ appearance:none;-webkit-appearance:none;display:inline-block;flex:0 0 29px;
+ width:29px;height:26px;margin:0;vertical-align:middle;cursor:pointer;
+ border:1px solid #929b97;border-radius:0;background:
+ linear-gradient(var(--choice-lens,var(--choice-off)),var(--choice-lens,var(--choice-off))) center/15px 4px no-repeat,
+ linear-gradient(var(--choice-rim),var(--choice-rim)) center/19px 8px no-repeat,var(--rack-plate);
+ box-shadow:var(--rack-edge);
+}
+body.rack-theme.velvet-theme :is(input[type=checkbox],input[type=radio]){
+ border-color:#121316;border-radius:6px;
+ background:radial-gradient(circle at center,var(--choice-lens,var(--choice-off)) 0 4px,var(--choice-rim) 4.5px 6px,transparent 6.5px),var(--rack-plate);
+}
+body.rack-theme :is(input[type=checkbox],input[type=radio]):checked{--choice-lens:var(--choice-on)}
+body.rack-theme :is(input[type=checkbox],input[type=radio]):disabled{opacity:.55;cursor:default}
+body.rack-theme :is(input[type=checkbox],input[type=radio]):focus-visible{outline:2px solid var(--choice-on);outline-offset:2px}
+body.rack-theme #shell .check-label{
+ min-height:42px;padding:7px 9px;display:flex;align-items:center;gap:10px;
+ background:var(--rack-plate);border:1px solid #929b97;box-shadow:var(--rack-edge);cursor:pointer
+}
+body.rack-theme.velvet-theme #shell .check-label{
+ border:1px solid #121316;border-radius:6px;background:var(--rack-plate);
+}
+body.rack-theme #shell .check-label :is(input[type=checkbox],input[type=radio]){
+ box-shadow:none;border:0;background-color:transparent;flex-basis:29px;width:29px;height:26px
+}
+body.rack-theme #shell .check-label:last-child{border-bottom:1px solid #929b97}
+body.rack-theme.velvet-theme #shell .check-label:last-child{border-bottom-color:#121316}
+body.rack-theme #shell .check-label:has(input:disabled){opacity:.65;cursor:default}
+body.rack-theme #themePicker .theme-option{position:relative;padding-right:35px;box-shadow:var(--rack-edge)}
+body.rack-theme #themePicker .theme-option::after{
+ content:"";position:absolute;right:13px;width:18px;height:5px;border:1px solid var(--choice-rim);background:var(--choice-off)
+}
+body.rack-theme.velvet-theme #themePicker .theme-option::after{width:9px;height:9px;border-radius:50%}
+body.rack-theme #themePicker .theme-option[aria-pressed=true]::after{background:var(--choice-on)}
+body.rack-theme #themePicker .theme-option[aria-pressed=true]{box-shadow:var(--rack-edge)}
+body.rack-theme.velvet-theme #themePicker{background:#1b1c20;border-radius:8px;box-shadow:0 12px 48px #0009}
+body.rack-theme.velvet-theme header .room-choice{gap:0}
+body.rack-theme.velvet-theme header .room-choice #room{border-radius:6px!important}
+body.rack-theme.velvet-theme header .room-choice .room-chevron{
+ border-radius:0 6px 6px 0!important;box-shadow:none;border:1px solid #34363b!important;
+ border-left-color:#121316!important
+}
+body.rack-theme.velvet-theme header .nav{border-top:1px solid #303238;box-shadow:none;background:#191a1d}
+body.rack-theme.velvet-theme :is(header,#shell,#themePicker) button:active:not(:disabled){box-shadow:inset 0 2px 4px #090a0d}
+body.rack-theme.velvet-theme #shell input:focus-visible{outline-color:var(--velvet-led)}
+body.rack-theme.velvet-theme #shell .timer-panel{
+ border:0;border-top:1px solid #303238;background:transparent;box-shadow:none;padding-inline:0
+}
+body.rack-theme.velvet-theme #shell .timer-panel .timer-number{font-variant-numeric:tabular-nums}
+body.rack-theme.velvet-theme #shell .timer-minutes-input{font-variant-numeric:tabular-nums;padding:9px;min-height:44px}
+body.rack-theme.velvet-theme #shell .timer-panel .row-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:7px}
+body.rack-theme #shell .check-label :is(input[type=checkbox],input[type=radio]){
+ background:linear-gradient(var(--choice-lens,var(--choice-off)),var(--choice-lens,var(--choice-off))) center/15px 4px no-repeat,
+ linear-gradient(var(--choice-rim),var(--choice-rim)) center/19px 8px no-repeat
+}
+body.rack-theme.velvet-theme #shell .check-label :is(input[type=checkbox],input[type=radio]){
+ background:radial-gradient(circle at center,var(--choice-lens,var(--choice-off)) 0 4px,var(--choice-rim) 4.5px 6px,transparent 6.5px)
+}
+
+/* VELVET: a direct-choice pad bank, and actual sequence progress on the action key. */
+.velvet-sleep-bank{display:none}
+body.velvet-theme #sleepForm>.filter-label{display:none!important}
+body.velvet-theme #sleepForm>.velvet-sleep-bank{display:block;min-width:0;width:100%;margin:0;padding:0;border:0}
+body.velvet-theme .velvet-sleep-bank legend{color:var(--muted);font-size:.8rem;margin-bottom:8px}
+body.velvet-theme .velvet-pad-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+body.velvet-theme .velvet-pad-grid label{position:relative;display:grid;justify-items:center;align-content:center;min-height:60px;cursor:pointer;background:var(--rack-plate);border:1px solid #121316;border-radius:6px;box-shadow:var(--rack-edge);gap:4px;padding:8px}
+body.velvet-theme .velvet-pad-grid label:hover{border-color:#535861}
+body.velvet-theme .velvet-pad-grid label:has(input:focus-visible){outline:2px solid var(--velvet-led);outline-offset:1px}
+body.velvet-theme .velvet-pad-grid label[hidden]{display:none}
+body.velvet-theme .velvet-pad-grid label:has(input:disabled){opacity:.6;cursor:default}
+body.velvet-theme .velvet-pad-grid label input[type=radio]{position:absolute;width:100%;height:100%;inset:0;opacity:0;cursor:inherit}
+body.velvet-theme .velvet-pad-grid label span{pointer-events:none}
+body.velvet-theme .velvet-pad-grid label span::after{content:'';display:block;margin:6px auto 0;width:7px;height:7px;border-radius:50%;background:#535861;box-shadow:0 0 0 1px #090a0d}
+body.velvet-theme .velvet-pad-grid label input:checked+span::after{background:var(--velvet-led);box-shadow:0 0 0 1px #090a0d,0 0 4px var(--velvet-led)}
+body.velvet-theme .velvet-end-pad{grid-column:1/-1}
+body.velvet-theme #shell button.velvet-meter-key{position:relative;min-height:62px;padding-bottom:24px;opacity:1}
+body.velvet-theme .velvet-key-meter{position:absolute;bottom:9px;left:0;right:0;display:flex;justify-content:center;gap:5px;pointer-events:none}
+body.velvet-theme .velvet-key-meter>span{width:7px;height:7px;flex:none;border-radius:50%;background:#535861;box-shadow:0 0 0 1px #090a0d}
+body.velvet-theme .velvet-key-meter>span.lit{background:var(--velvet-led);box-shadow:0 0 0 1px #090a0d,0 0 4px var(--velvet-led)}
+
+/* A new media selection is a player state, not the previously playing track. */
+.player.is-starting #seek,.player.is-starting .times,.player.is-starting .controls,.player.is-starting .volume,.player.is-starting .source,.player.is-starting #bookmarkActions,.player.is-starting #radioActions,.player.is-starting #radioHeart,.player.is-starting #sleepActions,.player.is-starting #speakers{display:none!important}
+#shell .player.is-starting .art{display:grid!important;grid-column:1/-1;width:100%;height:auto;min-height:180px;aspect-ratio:auto;overflow:visible}
+#shell .player.is-starting .track{grid-column:1/-1}
+.playback-start-art{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;color:var(--fg)}
+.playback-start-spinner{width:32px;height:32px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:playback-start-spin 1s linear infinite}
+@keyframes playback-start-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.playback-start-spinner{animation:none}}
+
+/* Equal PRINT instrument cells with a single value size and centre line.
+   Keep the same width when remaining duration is unavailable. */
+body.rack-theme #shell .pc-instrument-pair,body.console-theme #shell .pc-instrument-pair{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;
+ container-type:inline-size;
+}
+body.rack-theme #shell .pc-instrument-cell,body.console-theme #shell .pc-instrument-cell{
+ display:grid;grid-template-rows:24px 54px;min-width:0;text-align:center;align-items:stretch;
+}
+body.rack-theme #shell .pc-instrument-cell>span,body.console-theme #shell .pc-instrument-cell>span{
+ display:grid;place-items:center;min-width:0;font-size:12px;line-height:1;text-transform:uppercase;color:var(--muted);
+}
+body.rack-theme #shell .pc-instrument-cell>strong,body.console-theme #shell .pc-instrument-cell>strong{
+ display:grid;place-items:center;min-width:0;padding:0 4px;box-sizing:border-box;
+ font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;font-weight:500;
+ font-size:clamp(12px,4.7cqi,26px);line-height:1;white-space:nowrap;
+ border:1px solid var(--line);border-radius:3px;background:var(--bg);color:var(--fg);
+}
+body.rack-theme:not(.velvet-theme) #shell .pc-instrument-cell>strong{
+ border-radius:0;background:#171b1c;color:var(--rack-amber,#ff9548);
+}
+body.rack-theme.velvet-theme #shell .pc-instrument-cell>strong{
+ border-radius:6px;background:#101114;color:var(--fg);
+}
+body.console-theme:not(.rack-theme) #shell .pc-instrument-cell>strong{
+ color:var(--theme-timer);border:0;border-bottom:3px solid var(--theme-print);border-radius:0;
+}

@@ -328,18 +328,19 @@ SPOTIFY_ELSEWHERE = 'Spotify läuft bereits in einem anderen Raum. Bitte Wiederg
 def _zone_identity(zone):
     return (zone['udn'],tuple(sorted((r['udn'],r['name']) for r in zone['rooms'])))
 
-def _prune_idle_spotify(client,resolver,music,snapshot,*,keep=(),eligible=None,guard=None):
+def _prune_idle_spotify(client,resolver,music,snapshot,*,keep=(),eligible=None,guard=None,master_cleanup=False):
     """Release stale Connect zones, not native zones or a playing/unknown session.
     Check all candidates before the first write, then again before each drop.
-    No speculative retries, and never implicitly drop a room outside the scope.
+    No speculative retries. Manual actions retain room scope; an explicit new
+    playback may release confirmed idle former Spotify groups master-wide.
     """
-    stale=[z for z in snapshot['zones'] if z.get('spotify')=='active' and not same_source(','.join(names(z)),keep)]
+    stale=[z for z in snapshot['zones'] if (z.get('spotify')=='active' or (master_cleanup and z.get('spotify')=='inactive')) and not same_source(','.join(names(z)),keep)]
     if not stale:return snapshot
     allowed=getattr(music,'_raumfeld_allowed',None)
     def verify(z):
         if not _UUID.fullmatch(z['udn']) or not z['rooms'] or any(not _UUID.fullmatch(r['udn']) for r in z['rooms']):
             raise ValueError('Raumfeld zone identity changed')
-        if allowed is not None and not set(names(z))<=set(allowed):
+        if not master_cleanup and allowed is not None and not set(names(z))<=set(allowed):
             raise ValueError('Another Spotify group contains a room that is not allowed')
         if eligible is not None and not {r['udn'] for r in z['rooms']}<=eligible:
             raise ValueError('Unexpected concurrent zone change')
@@ -665,9 +666,9 @@ def _launch(path,key,target,action,anchor,work,music,*,native_topology=True):
             observation=work()
             if native_topology:
                 client,snapshot=observation
-                with _lock:_cache[path]=(time.monotonic()-(9 if action in ('join','leave') else 0),[(client,snapshot)])
+                with _lock:_cache[path]=(time.monotonic()-(9 if action in ('join','leave','selected_start') else 0),[(client,snapshot)])
             result='done'
-            if music is not None and action in ('join','leave'):
+            if music is not None and action in ('join','leave','selected_start'):
                 from curnt.services import raumfeld_radio
                 try:raumfeld_radio.topology_changed(path)
                 except Exception:LOG.warning('Radio topology invalidation failed',exc_info=True)
@@ -676,7 +677,7 @@ def _launch(path,key,target,action,anchor,work,music,*,native_topology=True):
             # credentials. The journal contains the full traceback.
             LOG.exception('Audio group %s failed; no automatic retry',action)
             error=group_error(exc,spotify=native_topology and music is not None)
-            if native_topology and action in ('join','leave'):
+            if native_topology and action in ('join','leave','selected_start'):
                 from curnt.services import raumfeld_radio
                 try:raumfeld_radio.topology_changed(path)
                 except Exception:LOG.warning('Radio topology invalidation failed',exc_info=True)
@@ -918,14 +919,14 @@ def playback_target(path,music,target,allowed=None,*,exact=False,new_playback=Fa
                 # For a new start, a paused/stopped Connect group is no longer
                 # a playback target. For takeover, retain the account's context.
                 keep=source if state.get('playing') or not new_playback else ()
-                stale=[z for z in snapshot['zones'] if z.get('spotify')=='active' and not same_source(','.join(names(z)),keep)]
+                stale=[z for z in snapshot['zones'] if (z.get('spotify')=='active' or (new_playback and not state.get('playing') and z.get('spotify')=='inactive')) and not same_source(','.join(names(z)),keep)]
                 if stale:
                     switch_attempted=True
                     def safe_cleanup():
                         current=playback_sample(music)
                         if current.get('playing') and (not state.get('playing') or not same_source(current.get('source'),source) or current.get('track_id')!=state.get('track_id')):
                             raise ValueError(SPOTIFY_ELSEWHERE)
-                    snapshot=_prune_idle_spotify(client,resolver,music,snapshot,keep=keep,guard=safe_cleanup)
+                    snapshot=_prune_idle_spotify(client,resolver,music,snapshot,keep=keep,guard=safe_cleanup,master_cleanup=new_playback and not state.get('playing'))
                     safe_cleanup()
                     if new_playback and not state.get('playing'):state=playback_sample(music)
                 group=[z for z in snapshot['zones'] if z.get('spotify')=='active' and target in names(z)]
@@ -953,7 +954,7 @@ def playback_target(path,music,target,allowed=None,*,exact=False,new_playback=Fa
                     # the explicitly requested room, and only on verified
                     # NO_MEDIA_PRESENT with all affected rooms authorized.
                     if new_playback and not state.get('playing'):
-                        partial=next((z for z in snapshot['zones'] if target in names(z) and len(z['rooms'])==2 and z.get('spotify')!='active'),None)
+                        partial=next((z for z in snapshot['zones'] if target in names(z) and len(z['rooms'])==2 and z.get('spotify') is None),None)
                         if partial and (allowed is None or set(names(partial))<=set(allowed)) and resolver.zone_transport(partial,client)=='NO_MEDIA_PRESENT':
                             fresh=client.snapshot()
                             current=playback_sample(music)
@@ -963,7 +964,10 @@ def playback_target(path,music,target,allowed=None,*,exact=False,new_playback=Fa
                     device,state=_single_mode_switch(client,resolver,music,target,allowed,snapshot=snapshot,state=state)
             else:
                 device=_exact_device(music,target)
-                if not device:raise ValueError('Spotify single-room device unavailable')
+                if not device:
+                    if not new_playback:raise ValueError('Spotify single-room device unavailable')
+                    from curnt.services.spotify_connect import recover
+                    device=recover(path,music,target,client,resolver,snapshot,state)
             yield device,state
     finally:
         # Even a failed mode switch may have changed the network topology.

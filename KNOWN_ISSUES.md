@@ -58,7 +58,15 @@ This path was tested with simulated renderers, not sonoro hardware. MP3/HTTPS co
 
 ## SILK
 - Playback confirmation depends on provider/network response; a pending indicator is not evidence that sound is already playing.
-- Web Remote's HTTP connection is intended for a trusted LAN only; never expose it publicly. See the [0.8.2 guide](CURNT_0.8.2_GUIDE.md).
+- Web Remote's HTTP connection is intended for a trusted LAN only; never expose it publicly. See the [current guide](CURNT_0.8.3_GUIDE.md).
 - Spotify sleep timer at album/episode end is best effort. Ambiguous or stale state cannot safely confirm completion, and unsupported targets are not controlled.
 - The private native Android app is not publicly released. Its setup controls remain in the master.
 - Intermittent master failures have not been conclusively isolated. This release does not claim that those failures or all real-world latency issues are resolved.
+
+## CURNT.AV (experimental)
+
+Room activities, start/stop sequences and IR control remain experimental. IR learning/transmission and physical appliance compatibility have not been comprehensively verified. Test individual steps and verify actual device states before relying on an activity.
+
+## 0.8.3 display and playback limits
+
+The new control geometry and text rendering were checked with host rendering fixtures; intermittent glyph corruption on the real Presto panel still requires physical verification. The local Connect activation option applies only to eligible known verified Raumfeld/Teufel single-room targets; not all devices, accounts or playback cases are validated.

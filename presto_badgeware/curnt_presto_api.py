@@ -19,7 +19,11 @@ async def get(path, payload=None, binary=False):
         raise OSError("Device clock not synchronized")
     headers={'Authorization':'Bearer '+cfg.API_TOKEN,'Content-Type':'application/json','X-CURNT-Presto':'1','X-CURNT-AV':'1'}
     if requested_room:headers['X-CURNT-Room']=safe_id(requested_room)
-    r = await request(cfg.SERVER_URL, '/api/tufty/'+path, payload,headers,cfg.TLS_CA_DER_B64)
+    startup=path=='music/command' and isinstance(payload,dict) and payload.get('action') in ('play_media','play_playlist','resume_episode','bookmark_resume','bookmark_from_start','series_play','shortcut_play')
+    if startup:
+        r = await request(cfg.SERVER_URL, '/api/tufty/'+path, payload,headers,cfg.TLS_CA_DER_B64,timeout_ms=65000)
+    else:
+        r = await request(cfg.SERVER_URL, '/api/tufty/'+path, payload,headers,cfg.TLS_CA_DER_B64)
     try:
         if r.status_code == 409:
             try: error=r.json().get('error','')

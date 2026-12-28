@@ -17,6 +17,9 @@ read_private = _ws.read_private
 setup_complete = _ws.setup_complete
 urllib = _ws.urllib
 
+# Shared route family: dispatch, Core admission and Master-only policy.
+SPOTIFY_CONNECT_PATHS = {'/system/spotify/connect-enable', '/system/spotify/connect-disable'}
+
 HUE_PATHS = {'/system/hue/pair','/system/hue/refresh','/system/hue/disconnect','/system/hue/room','/music/hue/room','/modules/hue'}
 
 PUBLIC_PATHS = {"/setup-restore", "/setup", "/setup-account", "/login"}
@@ -117,7 +120,7 @@ class WebPostMixin:
             request_url = urllib.parse.urlparse(self.path)
             self._curnt_request_query = urllib.parse.parse_qs(request_url.query)
             self.path = request_url.path
-            if self.path in ("/multi/esp-firmware-upload", "/multi/badgeware/timer-audio-upload", "/multi/badgeware/update-upload"):
+            if self.path in ("/multi/esp-firmware-upload", "/multi/badgeware/timer-audio-upload", "/multi/badgeware/update-upload", "/system/theme-extension-upload"):
                 form, self._curnt_upload_files = self.multipart_form()
             else:
                 form = self.form()
@@ -142,8 +145,8 @@ class WebPostMixin:
             self.require_csrf(form, session)
             from curnt.edition import is_core
             if is_core():
-                allowed = {'/system/device-inventory','/av/setup','/system/header-weather','/system/dlna-audio','/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/raumfeld-radio','/system/radio-browser','/system/ard-sounds','/system/music-assistant','/system/alexa','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/apps','/multi/badgeware/media-defaults','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/rooms','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/system/spotify/extra-playlist','/system/spotify/series-settings','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
-                if self.path not in allowed | HUE_PATHS:
+                allowed = {'/system/theme-extension-upload','/system/theme-extension-remove','/system/velvet-led','/system/device-inventory','/av/setup','/system/header-weather','/system/dlna-audio','/system/presto-timer-rooms','/system/raumfeld-multiroom','/system/raumfeld-radio','/system/radio-browser','/system/ard-sounds','/system/music-assistant','/system/alexa','/system/prusalink','/multi/badgeware/update','/multi/badgeware/update-upload','/multi/badgeware/add','/multi/badgeware/remove','/multi/badgeware/token','/multi/badgeware/app-package','/multi/badgeware/ha-areas','/multi/badgeware/application','/multi/badgeware/device','/multi/badgeware/apps','/multi/badgeware/media-defaults','/multi/badgeware/timer-audio-upload','/api/developer/spotify/playlists','/device-nav/configure','/device-nav/select','/system/rooms','/system/nfc-tag','/system/nfc-assignments','/system/spotify/start','/system/spotify/complete','/system/spotify/test','/system/spotify/devices','/system/spotify/disconnect','/system/spotify/extra-playlist','/system/spotify/series-settings','/logout','/reload','/diagnostics/restore','/diagnostics/reload','/diagnostics/events-clear','/save','/apply','/system/reboot','/system/update-token','/system/update-check','/system/update-install'}
+                if self.path not in allowed | HUE_PATHS | SPOTIFY_CONNECT_PATHS:
                     self.send_error(404)
                     return
                 if self.path == '/save':
@@ -151,6 +154,22 @@ class WebPostMixin:
                     if not set(parse_scopes(_first(form, 'save_scope', ''))).issubset({'system','device'}):
                         self.send_error(403)
                         return
+
+            if self.path == '/system/velvet-led':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:return self.send_error(403)
+                from curnt.services.theme_extensions import set_velvet_led
+                set_velvet_led(CONFIG_PATH.parent,_first(form,'velvet_led',''))
+                return self.action_redirect("VELVET LED-Farbe gespeichert.",page="system")
+
+            if self.path in ('/system/theme-extension-upload','/system/theme-extension-remove'):
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:return self.send_error(403)
+                from curnt.services import theme_extensions
+                if self.path.endswith('-upload'):
+                    filename,contents=(getattr(self,'_curnt_upload_files',{}).get('theme_file') or ('',b''))
+                    theme_extensions.install(CONFIG_PATH.parent,filename,contents)
+                    return self.action_redirect("Design-Erweiterung installiert.",page="system")
+                theme_extensions.remove(CONFIG_PATH.parent)
+                return self.action_redirect("Design-Erweiterung entfernt.",page="system")
 
             if self.path == '/av/setup':
                 if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}: return self.send_error(403)
@@ -484,7 +503,9 @@ class WebPostMixin:
                                                    int(_first(form,"display_brightness_max","100")),
                                                    _first(form,"nfc_reader_enabled","")=="1",
                                                    sleep_minutes,
-                                                   int(_first(form,"presto_idle_seconds","")) if "presto_idle_seconds" in form else None)
+                                                   int(_first(form,"presto_idle_seconds","")) if "presto_idle_seconds" in form else None,
+                                                   _first(form,"presto_theme","") if "presto_theme" in form else None,
+                                                   _first(form,"tufty_theme","") if "tufty_theme" in form else None)
                     elif "display_settings" in form and "caselights_settings" not in form:
                         badgeware.configure_display(path, key, int(_first(form, "display_brightness", "")))
                     elif "caselights_settings" in form and "display_settings" not in form:
@@ -606,7 +627,7 @@ class WebPostMixin:
                 return
 
             satellite_role = store_for(CONFIG_PATH).local_role() in {"satellite", "standby"}
-            if satellite_role and self.path in SATELLITE_MASTER_ONLY_PATHS:
+            if satellite_role and self.path in SATELLITE_MASTER_ONLY_PATHS | SPOTIFY_CONNECT_PATHS:
                 self.send_html(self.current_page("Diese Funktion wird zentral am Master verwaltet.", active_page="system"), 403)
                 return
 
@@ -690,7 +711,31 @@ class WebPostMixin:
                     client_id=app.get('client_id','');redirect_uri=app.get('redirect_uri','')
                 self.redirect(begin(self.session_id(),client_id,redirect_uri,account=profile))
                 return
+            if self.path in SPOTIFY_CONNECT_PATHS:
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
+                from curnt.services.spotify_profiles import token_path,slot
+                from curnt.services.spotify_direct import credentials,token_lock
+                from curnt.services.spotify_oauth_setup import begin,PENDING
+                from curnt.services.spotify_connect_grant import disable
+                profile=slot(_first(form,'spotify_profile','default'))
+                path=token_path(profile,CONFIG_PATH.parent)
+                with token_lock(CONFIG_PATH.parent/'spotify-account-registration'):
+                    auth=credentials(path)
+                    if self.path.endswith('connect-disable'):
+                        disable(path)
+                        PENDING.pop(self.session_id(),None)
+                        self.redirect('/?page=integrations#spotify-system');return
+                    if _first(form,'allow_local_streaming','')!='1':
+                        raise ValueError('Lokale Streaming-Freigabe muss ausdrücklich bestätigt werden.')
+                    if not auth.get('refresh_token') or not auth.get('authorization_id') or not auth.get('spotify_identity'):
+                        raise ValueError('Spotify-Konto zuerst prüfen beziehungsweise verbinden.')
+                    self.redirect(begin(self.session_id(),auth['client_id'],auth['redirect_uri'],
+                        account=profile,connect_auth=auth['authorization_id']))
+                return
             if self.path == '/system/spotify/complete':
+                if store_for(CONFIG_PATH).local_role() not in {'active','standalone'}:
+                    self.send_error(403);return
                 from curnt.services.spotify_oauth_setup import complete_from_redirect
                 complete_from_redirect(self.session_id(), _first(form, 'spotify_callback_url', ''), expected_account=_first(form, 'spotify_profile', '') or None)
                 self.redirect('/?page=integrations#spotify-system')
@@ -741,7 +786,10 @@ class WebPostMixin:
                 from curnt.services.spotify_profiles import token_path
                 from curnt.services.spotify_direct import token_lock
                 with token_lock(CONFIG_PATH.parent/'spotify-account-registration'):
-                    disconnect(token_path(_first(form,'spotify_profile','default'),CONFIG_PATH.parent))
+                    path=token_path(_first(form,'spotify_profile','default'),CONFIG_PATH.parent)
+                    from curnt.services.spotify_connect_grant import disable
+                    disable(path)
+                    disconnect(path)
                 self.redirect('/?page=integrations#spotify-system')
                 return
             if self.path in SYSTEM_PATHS:

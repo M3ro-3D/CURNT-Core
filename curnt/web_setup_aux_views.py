@@ -1019,6 +1019,10 @@ def render_master_system_page(data: dict, username: str, csrf_token: str, messag
     hue_html = hue_section(CONFIG_PATH.parent,csrf_token,language) if integrations and role in {"active","standalone"} else ""
     from curnt.edition import is_core
     backup_html = master_backup_section(csrf_token,language,core=is_core()) if not integrations else ''
+    if not integrations and role in {"active","standalone"}:
+        from curnt.web_theme_extensions import section as theme_section
+        backup_html += theme_section(CONFIG_PATH.parent,csrf_token,language)
+
     spotify_start = body.index('<section id="spotify-system">')
     reboot_start = body.index('<section id="reboot">',spotify_start)
     music_and_update = body[spotify_start:reboot_start]

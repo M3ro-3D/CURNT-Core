@@ -70,7 +70,11 @@ class WebHTTPMixin:
             payload = dict(payload, language='en' if _ui_language().lower() == 'en' else 'de')
             from curnt.web_setup import CONFIG_PATH
             from curnt.services.tufty_power import setting_for_header
-            payload['deep_sleep_minutes'] = setting_for_header(CONFIG_PATH.parent / 'tufty_music.json', getattr(self, 'headers', {}).get('Authorization'))
+            header=getattr(self,'headers',{}).get('Authorization')
+            path_settings=CONFIG_PATH.parent / 'tufty_music.json'
+            payload['deep_sleep_minutes'] = setting_for_header(path_settings,header)
+            from curnt.services.tufty_power import visual_theme_for_header
+            payload['tufty_visual_theme']=visual_theme_for_header(path_settings,header)
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")

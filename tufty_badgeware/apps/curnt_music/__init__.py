@@ -92,6 +92,7 @@ command_poll_index = 0
 player_feedback = None  # action, source, prior track, started (monotonic)
 state = {"title": "CURNT Music Remote", "artist": curnt_ui.tr('Warte auf CURNT', 'Waiting for CURNT'), "album": "", "source": "", "playing": False, "duration": None, "position": None, "position_updated_at": None, "sources": [], "library_items": []}
 page = "player"
+media_start = None
 index = 0
 media_index = 0
 selected_media = None
@@ -298,10 +299,30 @@ def request(path, payload=None):
                 pass  # Socket cleanup must not overwrite an acknowledged result.
 
 
+def check_media_start(data):
+    global media_start,last_draw,notice,notice_at
+    if media_start and not media_start.get('error'):
+        p=media_start
+        target=p['target'];ident=p['id']
+        if (p['scope'] and data.get('account_scope') and p['scope']!=data.get('account_scope')) or (data.get('selected_target') and data.get('selected_target')!=target):
+            p['error']=curnt_ui.tr('Wiedergabeziel geändert','Playback target changed');last_draw=None
+        elif data.get('speaker_start_station')==ident and data.get('speaker_start')=='failed':
+            p['error']=curnt_ui.tr('Lautsprecher nicht erreichbar','Speaker unavailable');last_draw=None
+        elif data.get('speaker_start_station')==ident and data.get('speaker_start')=='pending':
+            p['timeout']=150000
+        elif data.get('source')==target and data.get('playing') is True and data.get('ha_state') not in ('buffering','unknown','unavailable'):
+            exact=ident in (data.get('track_id'),data.get('spotify_context_uri'),data.get('spotify_album_uri'),data.get('radio_station_id'),data.get('media_content_id'))
+            changed=(not p['playing'] or p['source']!=target or bool(data.get('track_id') and data.get('track_id')!=p['track']) or bool(data.get('spotify_context_uri') and data.get('spotify_context_uri')!=p['context']) or (isinstance(data.get('position'),(int,float)) and isinstance(p['position'],(int,float)) and data['position']+2<p['position']))
+            if ((ident.startswith(('radio-browser:','ard-sounds:')) and exact) or
+                (ident.startswith('spotify:') and exact and (changed or p['confirmed'] or ident==p['context'] and not p['restart'])) or
+                (not ident.startswith(('spotify:','radio-browser:','ard-sounds:')) and (changed or p['confirmed']))):
+                media_start=None;notice,notice_at='',None;last_draw=None
+
+
 def poll():
     global status, last_track, pulse_until, last_state_poll, connected, BRIGHTNESS, CASELIGHTS_ENABLED, CASELIGHTS_BRIGHTNESS, end_poll_at, end_poll_track, end_poll_attempt, next_regular_poll_ms
     global page, index, selected_media, menu_message, last_draw, notice, notice_at
-    global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync, player_feedback
+    global nfc_pending_uid, nfc_pending_sync, nfc_last_try, _retention_sync, player_feedback, media_start
     data = request("/api/tufty/music/state")
     if not isinstance(data, dict):
         status = "DEMO" if not SERVER_URL else "CURNT offline"
@@ -372,6 +393,9 @@ def poll():
     state['resume_episode'] = data.get('track_id') if data.get('resume_available') is True and not state['playing'] else None
     state['ha_state'] = data.get('ha_state')
     state['speaker_start'] = data.get('speaker_start')
+    check_media_start(data)
+    state['spotify_context_uri']=data.get('spotify_context_uri')
+    state['spotify_album_uri']=data.get('spotify_album_uri')
     state['track_id'] = data.get('track_id')
     feedback_finished = False
     if player_feedback is not None:
@@ -538,7 +562,7 @@ def flush_feedback():
 
 
 def command(action, value=None, **target):
-    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page, player_feedback, menu_message
+    global status, command_poll_start, command_poll_index, notice, notice_at, index, last_draw, page, player_feedback, menu_message, media_start
     if not SERVER_URL:
         status = curnt_ui.tr('Demo: kein Master', 'Demo: no master')
         return
@@ -550,7 +574,18 @@ def command(action, value=None, **target):
     if action in ('play','pause','toggle','previous','next','shuffle','repeat','volume','resume_episode'):
         payload['expected_source'] = state.get('source')
         payload['audio_source'] = state.get('audio_source')
+    ui_label=target.pop('_ui_label',None)
     payload.update(target)
+    starting=action in ('play_media','play_playlist','resume_episode')
+    if starting:
+        if media_start and not media_start.get('error'):return
+        dest=target.get('source') or state.get('selected_target') or state.get('source')
+        media_start={'id':str(value or ''),'label':ui_label or state.get('title') or 'Music','target':dest,
+                     'scope':state.get('account_scope'),'track':state.get('track_id'),'source':state.get('source'),
+                     'context':state.get('spotify_context_uri'),'playing':state.get('playing'),'position':state.get('position'),
+                     'restart':bool(target.get('from_start') or target.get('restart')),'confirmed':False,
+                     'time':time.ticks_ms(),'timeout':95000,'error':None}
+        page,index,last_draw='player',0,None
     if state.get('audio_source')=='radio' and action in ('takeover','join','leave','select_source','group_join','group_leave'):
         payload.update(audio_source='radio',radio_station_id=state.get('radio_station_id') or state.get('track_id'),expected_source=state.get('selected_target'))
     if action in ("join","leave") or (action=='takeover' and state.get('audio_source')=='radio'):
@@ -576,6 +611,13 @@ def command(action, value=None, **target):
     if (action in ("join","leave") or (action=="takeover" and state.get("audio_source")=="radio")) and not (isinstance(result,dict) and result.get("ok") is True):state["raumfeld_job"]="failed"
     accepted = isinstance(result, dict) and result.get('ok') is True
     rejected = isinstance(result, dict) and result.get('outcome') == 'rejected'
+    if starting and media_start:
+        if rejected:media_start['error']=curnt_ui.tr('Wiedergabe abgelehnt','Playback rejected')
+        else:
+            media_start['confirmed']=bool(accepted and result.get('confirmed'))
+            media_start['time']=time.ticks_ms()
+            media_start['timeout']=150000 if accepted and result.get('speaker_start')=='pending' else 35000
+        last_draw=None
     if feedback_action and rejected:
         player_feedback = None
         last_draw = None
@@ -584,6 +626,8 @@ def command(action, value=None, **target):
               curnt_ui.tr('Bestätigung ausstehend','Confirmation pending') if feedback_action else 'Bestätigung fehlt')
     if rejected and result.get('error_code')=='spotify_playing_elsewhere':
         status=curnt_ui.tr('Spotify läuft in anderem Raum','Spotify playing in another room')
+    if rejected and result.get('error_code')=='spotify_connect_grant_required':
+        status=curnt_ui.tr('Connect im Master freigeben','Enable Connect on Master')
     if accepted:
         # Only an acknowledged physical dock transfer owns this transition.
         # The provider's read cache can still show the previous room. Do not
@@ -894,6 +938,9 @@ def draw_progress(pos, duration, geometry=None):
         fraction = 0
         if isinstance(duration,(int,float)) and duration > 0 and isinstance(pos,(int,float)):
             fraction = max(0,min(1,pos/duration))
+        if curnt_ui.orbit.spec is not None:
+            curnt_ui.orbit.meter(screen,shape,color,bar_x,cy-bar_h//2,width,bar_h,fraction,'music')
+            return
         # Thumb and filled segment use exactly the same travel interval.
         thumb = bar_x+r+int((width-2*r)*fraction+.5)
         rounded(bar_x,cy-bar_h//2,width,bar_h,bar_h//2,PANEL)
@@ -973,9 +1020,11 @@ def draw_volume():
     draw_aligned(curnt_ui.tr('Lautstärke', 'Volume'),10,30,300,28,21)
     draw_aligned(volume_source or '',10,62,300,24,14,MUTED)
     draw_aligned('%d%%' % volume_pending,10,85,300,52,36,GREEN)
-    rounded(20,148,280,14,7,PANEL)
-    if volume_pending:
-        rounded(20,148,int(280*volume_pending/100),14,7,GREEN)
+    if curnt_ui.orbit.spec is not None:
+        curnt_ui.orbit.meter(screen,shape,color,20,148,280,14,volume_pending/100,'music',True)
+    else:
+        rounded(20,148,280,14,7,PANEL)
+        if volume_pending:rounded(20,148,int(280*volume_pending/100),14,7,GREEN)
     if state.get('group_speakers'):
         draw_aligned(curnt_ui.tr('↑↓ Lautsprecher','↑↓ Speakers'),10,172,300,30,14,GREEN)
     center_label('A -2%',CONTROL_A_X,218,20,14)
@@ -1177,6 +1226,16 @@ def draw_home(now):
         if state.get('raumfeld_job')=='failed' and notice_at is not None and time.ticks_diff(now,notice_at)<3500:
             label(curnt_ui.tr('Gruppenwechsel fehlgeschlagen','Group change failed'),12,202,296,16,11,RED)
         return
+    if curnt_ui.orbit.spec is not None:
+        o=curnt_ui.orbit;accent=o.pen(color,'','music');panel=o.pen(color,'panel')
+        fill(12,40,296,88,panel);fill(12,40,4,88,accent)
+        draw_metadata('home_title',curnt_ui.tr('Bereit für Musik.','Ready for music.'),22,52,276,36,26,16,1,now,WHITE,True)
+        draw_key_hint(state.get('selected_target',''),160,91,26,15,slot_width=276)
+        draw_key_hint(curnt_ui.tr('Hoch / Runter: Musik auswählen','Up / Down: Choose music'),160,140,26,13,slot_width=300)
+        if notice_at is not None and time.ticks_diff(now,notice_at)<3500:
+            draw_metadata('home_notice',notice,10,183,300,24,13,11,1,now,MUTED,True)
+        o.footer(screen,image,rect,shape,color,UI_FONT,VECTOR_FONT,'music',('Repeat',curnt_ui.tr('Raum','Room'),'Shuffle'))
+        return
     draw_media_hint()
     # Central cue stays clear of the two lower button explanations.
     disc(145,112,7,GREEN)
@@ -1220,7 +1279,7 @@ def draw_cover_metadata(now):
         text_layout_cache['cover_content_plan']=(key,(blocks,total))
     y=30+(125-total)//2
     for name,value,limit,upper,lower,rows,ink in blocks:
-        y+=draw_metadata(name,value,146,y,164,limit,upper,lower,rows,now,ink)+3
+        y+=draw_metadata(name,value,146,y,164,limit,upper,lower,rows,now,curnt_ui.orbit.pen(color,'','music') if curnt_ui.orbit.rack() and name=='title' else ink)+3
 
 
 
@@ -1240,7 +1299,27 @@ def draw_player_controls(full_background=False):
     upper edge of the play/pause disc. Redraw all controls after that strip,
     rather than shrinking the dynamic strip or repainting the full cover.
     """
-    if full_background:
+    if curnt_ui.orbit.spec is not None:
+        o=curnt_ui.orbit;panel=o.pen(color,'panel');accent=o.pen(color,'','music')
+        if o.rack():
+            o.rack_face(screen,shape,color,0,203,320,37)
+            ink=color.rgb(48,54,48)
+            fill(CONTROL_A_X-10,208,3,18,ink);triangle(CONTROL_A_X-6,208,16,18,True,ink)
+            triangle(CONTROL_C_X-10,208,16,18,False,ink);fill(CONTROL_C_X+7,208,3,18,ink)
+            action=player_feedback[0] if player_feedback else None
+            if action in ('play','pause'):player_hourglass(CONTROL_B_X,217,ink)
+            elif state['playing'] and state.get('audio_source')=='radio':fill(CONTROL_B_X-7,210,14,14,ink)
+            elif state['playing']:
+                rounded(CONTROL_B_X-6,208,4,18,1,ink);rounded(CONTROL_B_X+2,208,4,18,1,ink)
+            else:triangle(CONTROL_B_X-5,208,13,18,False,ink)
+            fill(CONTROL_B_X-10,232,20,5,ink);fill(CONTROL_B_X-9,233,18,3,accent if state['playing'] else o.pen(color,'track'))
+            if action=='previous' or player_key==BUTTON_A:fill(CONTROL_A_X-9,232,18,2,accent)
+            elif action=='next' or player_key==BUTTON_C:fill(CONTROL_C_X-9,232,18,2,accent)
+            return
+        else:
+            fill(0,203,320,37,panel)
+            fill(CONTROL_B_X-29,204,58,34,accent)
+    elif full_background:
         # Dark outlines follow the actual controls; no opaque icon cards.
         fill(CONTROL_A_X-12, 206, 7, 22, BLACK)
         triangle(CONTROL_A_X-8, 206, 20, 22, True, BLACK)
@@ -1250,7 +1329,7 @@ def draw_player_controls(full_background=False):
     fill(CONTROL_A_X-10, 208, 3, 18, WHITE)
     triangle(CONTROL_A_X-6, 208, 16, 18, True)
     feedback_action = player_feedback[0] if player_feedback else None
-    disc(CONTROL_B_X, 217, 17, GREEN if player_key == BUTTON_B else WHITE)
+    disc(CONTROL_B_X, 217, 17, (accent if curnt_ui.orbit.spec is not None else GREEN) if player_key == BUTTON_B else WHITE)
     if feedback_action in ('play','pause'):
         player_hourglass(CONTROL_B_X,217,BG)
     elif state['playing'] and state.get('audio_source')=='radio':
@@ -1274,9 +1353,9 @@ def draw():
     # saved fullscreen player. Returning to it must paint the whole view once.
     _full_cover_frame_key = None
     screen.antialias = X2
-    screen.pen = BG
+    screen.pen = curnt_ui.orbit.pen(color,'background') if curnt_ui.orbit.spec is not None else BG
     screen.clear()
-    full_background = (page == 'player' and not home_view() and
+    full_background = (page == 'player' and media_start is None and not home_view() and
                        state.get('display_mode', 'cover') == 'full_cover')
     if full_background and cover is not None:
         try:
@@ -1288,13 +1367,24 @@ def draw():
     now = time.ticks_ms()
     heading = str(MUSIC_SERVICE).upper() + ' REMOTE'
     curnt_ui.header(screen,image,rect,shape,color,badge,UI_FONT,VECTOR_FONT,
-                    heading,connected,now,battery_state(now),show_divider=not full_background)
+                    heading,connected,now,battery_state(now),show_divider=not full_background,context=state.get("source"))
     if page == 'player':
+        if media_start:
+            error=media_start.get('error')
+            draw_metadata('pending',error or curnt_ui.tr('Wiedergabe wird gestartet …','Starting playback …'),10,48,300,51,19,15,2,now,RED if error else WHITE,True)
+            draw_metadata('title',media_start['label'],12,105,296,60,21,16,2,now,WHITE,True)
+            center_label(str(media_start.get('target') or ''),160,171,23,17,MUTED)
+            if error:center_label(curnt_ui.tr('B · Zur Auswahl','B · Choose music'),160,205,22,15,MUTED)
+            else:player_hourglass(160,193,MUTED)
+            return
         if home_view():
             draw_home(now)
             return
         with_cover = state.get('display_mode', 'cover') == 'cover'
+        if curnt_ui.orbit.rack() and not full_background:
+            curnt_ui.orbit.rack_face(screen,shape,color,142 if with_cover else 5,25,173 if with_cover else 310,135,True)
         if with_cover:
+            if curnt_ui.orbit.spec is not None:curnt_ui.orbit.image_frame(screen,shape,color,5,25,135,135,"music")
             fill(10, 30, 125, 125, PANEL)
             if cover is not None:
                 try:
@@ -1390,7 +1480,7 @@ def _full_cover_key(now):
             state.get('album'), state.get('source'), state.get('duration'),
             state.get('shuffle'), state.get('repeat'), player_feedback, player_key,
             notice if show_notice else None, status if not connected else None,
-            battery_state(now))
+            battery_state(now), curnt_ui.orbit.spec)
 
 
 def _full_cover_has_scrolling_metadata():
@@ -1429,7 +1519,7 @@ def draw_player_frame():
     """
     global _full_cover_frame_key, _full_cover_scroll
     now = time.ticks_ms()
-    active = (page == 'player' and not home_view() and
+    active = (page == 'player' and media_start is None and not home_view() and
               state.get('display_mode') == 'full_cover' and cover is not None)
     if not active:
         _full_cover_frame_key = None
@@ -1529,6 +1619,7 @@ def load_media(category, show=None):
 
 def select_media(item, **target):
     global page, index, menu_message, selected_media
+    target['_ui_label']=item.get('name') or item.get('title')
     if state.get('media_categories'):
         category = 'episodes' if item.get('media_type') == 'episode' else state.get('menu_category', 'playlists')
         target['category'] = category
@@ -1565,7 +1656,11 @@ def load_rooms(mode):
 
 
 def handle_button(key):
-    global page, index, media_index, selected_media, room_choices, menu_message, volume_pending
+    global page, index, media_index, selected_media, room_choices, menu_message, volume_pending, media_start
+    if page=='player' and media_start:
+        if media_start.get('error') and key in (BUTTON_A,BUTTON_B):
+            media_start=None;load_media(state.get('menu_category','playlists'))
+        return
     if page == 'volume':
         if key in (BUTTON_UP,BUTTON_DOWN) and state.get('group_speakers'):
             page,index='group',0;return
@@ -1710,7 +1805,7 @@ def startup_message(problem, attempts):
 
 def handle_long(key):
     global page, volume_initial, volume_pending, volume_source
-    if not connected or home_view(): return
+    if media_start or not connected or home_view(): return
     if key == BUTTON_B and state['playing']:
         load_rooms('transfer')
     elif key == BUTTON_A and state.get('can_repeat') and state.get('repeat') in ('off','context','track'):
@@ -1725,7 +1820,7 @@ def handle_long(key):
 
 def long_feedback_available(key):
     """Only advertise progress when the key genuinely has a long action."""
-    if not connected or home_view() or page != 'player':
+    if media_start or not connected or home_view() or page != 'player':
         return False
     if key == BUTTON_B:
         return state.get('playing') is True
@@ -1997,6 +2092,8 @@ def update(startup=False):
             command_poll_index += 1
             if command_poll_index >= len(COMMAND_POLL_MS):
                 command_poll_start = None
+    if media_start and not media_start.get('error') and time.ticks_diff(now,media_start['time'])>=media_start['timeout']:
+        media_start['error']=curnt_ui.tr('Wiedergabe nicht bestätigt','Playback not confirmed');last_draw=None
     if player_feedback is not None and time.ticks_diff(time.ticks_ms(),player_feedback[3]) >= 25000:
         player_feedback = None
         notice = curnt_ui.tr('Befehl nicht bestätigt','Command not confirmed')

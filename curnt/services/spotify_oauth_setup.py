@@ -5,7 +5,7 @@ import json
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, urlencode
 from curnt.services import spotify_direct
 
 PENDING = {}  # session id -> pending one-use transaction; process-local by design
@@ -26,7 +26,7 @@ def validate_settings(client_id, redirect_uri):
     return client_id, redirect_uri.strip()
 
 
-def begin(session_id, client_id, redirect_uri, now=None, account="default"):
+def begin(session_id, client_id, redirect_uri, now=None, account="default", *, connect_auth=None):
     from curnt.services.spotify_profiles import slot
     account=slot(account)
     client_id, redirect_uri = validate_settings(client_id, redirect_uri)
@@ -40,6 +40,12 @@ def begin(session_id, client_id, redirect_uri, now=None, account="default"):
     verifier = secrets.token_urlsafe(64)
     PENDING[session_id] = dict(state=state, verifier=verifier, client_id=client_id,
                                redirect_uri=redirect_uri, created=now, account=account)
+    if connect_auth:
+        PENDING[session_id]['connect_auth'] = connect_auth
+        return spotify_direct.ACCOUNTS + '/authorize?' + urlencode({
+            'client_id':client_id, 'response_type':'code', 'redirect_uri':redirect_uri,
+            'scope':'streaming', 'state':state, 'code_challenge_method':'S256',
+            'code_challenge':spotify_direct.pkce_challenge(verifier), 'show_dialog':'true'})
     return spotify_direct.authorization_url(client_id, redirect_uri, state, verifier) + ("&show_dialog=true" if account=="second" else "")
 
 
@@ -96,6 +102,16 @@ def complete(session_id, state, code, token_path=None, now=None, exchange=None, 
     with spotify_direct.token_lock(root/'spotify-account-registration'):
         previous=spotify_direct.credentials(token_path)
         previous_auth=previous.get('authorization_id')
+        if pending.get('connect_auth'):
+            if previous_auth != pending['connect_auth'] or previous.get('client_id') != pending['client_id']:
+                raise ValueError('Spotify-Konto wurde inzwischen geändert')
+            from curnt.services.spotify_connect_grant import authorize
+            try:
+                result=exchange(pending['client_id'],pending['redirect_uri'],code,pending['verifier'])
+            except Exception:
+                raise ValueError('Spotify Connect: Streaming-Anmeldung fehlgeschlagen') from None
+            authorize(token_path, pending['connect_auth'], pending['client_id'], result, request)
+            return pending['client_id']
         old_user={}
         if previous.get('refresh_token'):
             try:old_user=verified_identity(token_path,request)
@@ -122,6 +138,8 @@ def complete(session_id, state, code, token_path=None, now=None, exchange=None, 
         spotify_direct.save_authorization({'client_id':pending['client_id'],'redirect_uri':pending['redirect_uri'],
             'access_token':result['access_token'],'refresh_token':result['refresh_token'],'expires_at':now+lifetime,
             'scope':result.get('scope',''),'spotify_identity':new_user},token_path,previous_auth=previous_auth,preserve_bookmarks=same_user)
+        from curnt.services.spotify_connect_grant import disable
+        disable(token_path)
     return pending['client_id']
 
 

@@ -352,6 +352,9 @@ def start_worker(path,is_master):
                     from curnt.services import raumfeld_multiroom
                     raumfeld_multiroom.migrate(path)
                     ensure(path)
+                    from curnt.services import spotify_connect
+                    try:spotify_connect.daily_tick(path)
+                    except Exception as exc:LOG.warning('Spotify Connect daily check: %s',type(exc).__name__)
                     from curnt.services import home_health
                     try:home_health.tick(path)
                     except Exception as exc:LOG.warning('Home health: %s',type(exc).__name__)

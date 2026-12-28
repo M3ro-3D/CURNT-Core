@@ -28,6 +28,15 @@ def render(path,csrf,language='de',pending=None,extra_html=''):
             from curnt.services.spotify_listening import enabled
             checked=' checked' if enabled(profiles.token_path(slot,path)) else ''
             out+=form('series-settings',slot,'<label class="spotify-series-option"><input type="checkbox" name="series_enabled" value="1"'+checked+'><span>'+t('Hörspiel-Serien aktivieren','Enable audio series')+'</span></label><p class="hint">'+t('Folgen verwalten und Hörfortschritt merken. Beim Deaktivieren bleiben gespeicherte Serien erhalten.','Manage episodes and keep listening progress. Disabling preserves saved series.')+'</p><button class="secondary" type="submit">'+t('Speichern','Save')+'</button>','class="spotify-series-settings"')
+            from curnt.services.spotify_connect_grant import enabled as connect_enabled
+            recovery_enabled=connect_enabled(profiles.token_path(slot,path))
+            out+='<details><summary>'+t('Automatische Lautsprecher-Aktivierung','Automatic speaker activation')+' · '+t('Aktiv' if recovery_enabled else 'Aus','Enabled' if recovery_enabled else 'Off')+'</summary>'
+            out+='<p class="hint">'+t('Wenn ein bekannter Raumfeld-/Teufel-Lautsprecher in Spotify fehlt, kann CURNT ihn beim Wiedergabestart lokal erneut anmelden. Dafür erhält nur dieser Lautsprecher bei Bedarf einen kurzlebigen Streaming-Token über unverschlüsseltes HTTP im privaten Heimnetz. Die separate Streaming-Freigabe bleibt auf dem Master. Keine Anmeldung im Hintergrund.','If a known Raumfeld/Teufel speaker is missing from Spotify, CURNT can activate it when playback is requested. Only that speaker receives a short-lived streaming token over unencrypted HTTP on your private LAN. The separate streaming grant stays on the Master. No background logins.')+'</p>'
+            if recovery_enabled:
+                out+=form('connect-disable',slot,'<button class="secondary">'+t('Aktivierung abschalten','Disable activation')+'</button>')
+            else:
+                out+=form('connect-enable',slot,'<label class="spotify-series-option"><input type="checkbox" name="allow_local_streaming" value="1" required><span>'+t('Lokale Übertragung erlauben','Allow local token transfer')+'</span></label><button class="secondary">'+t('Streaming-Freigabe erteilen','Authorize streaming')+'</button>','target="_blank" data-spotify-authorize')
+            out+='</details>'
         else:
             title=t('Weiteres Konto hinzufügen','Add another account') if other.get('refresh_token') else t('Spotify-Konto verbinden','Connect Spotify account')
             out+='<div class="spotify-account"><strong>'+title+'</strong>'
@@ -43,7 +52,7 @@ def render(path,csrf,language='de',pending=None,extra_html=''):
         active=bool(pending) and pending.get('account','default')==slot
         out+='<details class="spotify-finish" id="spotify-finish-'+e(slot)+'"'+(' open' if active else '')+'><summary>'+t('Anmeldung abschließen','Finish sign-in')+'</summary><p class="hint">'+t('Bei einer lokalen Rücksprungadresse kopiere die vollständige Adresse aus dem Spotify-Tab hierher. Bei HTTPS ist das Konto automatisch verbunden.','For a local callback, paste the complete address from the Spotify tab here. HTTPS connects automatically.')+'</p>'
         out+=form('complete',slot,'<label>'+t('Adresse aus dem Spotify-Tab','Address from Spotify tab')+'<input name="spotify_callback_url" autocomplete="off" spellcheck="false" required placeholder="http://127.0.0.1:8765/system/spotify/callback?…"></label><button>'+t('Konto verbinden','Connect account')+'</button>')+'</details></div>'
-    out+='<details><summary>'+t('Wiedergabegeräte aktualisieren','Refresh playback devices')+'</summary><p class="hint">'+t('Falls ein Spotify-Connect-Lautsprecher fehlt, öffne Spotify und aktualisiere danach die Liste des passenden Kontos.','If a Spotify Connect speaker is missing, open Spotify and refresh the device list for that account.')+'</p>'
+    out+='<details><summary>'+t('Wiedergabegeräte aktualisieren','Refresh playback devices')+'</summary><p class="hint">'+t('Falls ein Lautsprecher fehlt, kann CURNT ihn nach erteilter Streaming-Freigabe beim Wiedergabestart aktivieren. Hier lässt sich die Geräteliste separat aktualisieren.','With a streaming grant, CURNT can activate a missing speaker on playback. You can refresh the device list separately here.')+'</p>'
     for slot,auth in records.items():
         if auth.get('refresh_token'):out+=form('devices',slot,'<button class="secondary">'+e(profiles.display_label(slot,path,language))+' · '+t('Aktualisieren','Refresh')+'</button>')
     out+='</details>'+extra_html+'</section>'+STYLE+SCRIPT

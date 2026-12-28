@@ -268,7 +268,18 @@ class SpotifyDirect:
         return self.request(API+path, method, token=self._token(rejected_token=token), data=data)
 
     def _devices(self):
-        return (self._api('/me/player/devices') or {}).get('devices') or []
+        result = self._api('/me/player/devices')
+        rows = (result or {}).get('devices') or []
+        # Record independently observed IDs, never synthesize live availability
+        # from history. A storage problem must not block normal playback.
+        if isinstance(result, dict) and isinstance(result.get('devices'), list) and self.authorization_id:
+            try:
+                from curnt.services.spotify_connect import remember
+                remember(self, rows)
+            except (OSError, ValueError, TypeError, RuntimeError):
+                import logging
+                logging.getLogger(__name__).debug('Spotify Connect inventory not saved', exc_info=True)
+        return rows
 
     def sources(self):
         return sorted({d['name'] for d in self._devices() if d.get('name') and not d.get('is_restricted')})

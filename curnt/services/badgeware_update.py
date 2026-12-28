@@ -130,6 +130,10 @@ def handle(h,path):
             if job and job==s.get('job') and result in ('ok','failed'):
                 s['state']='installed' if result=='ok' and version==s.get('target') else 'failed'
             s['seen']=int(time.time())//30*30
+            # Replace a queued obsolete Presto upload before any bytes have
+            # been requested. An already downloading job stays atomic.
+            if hardware=='presto' and s.get('state')=='queued' and s.get('source')=='uploaded' and is_newer(s.get('target'),VERSION):
+                s['state']='superseded'
             if s.get('state') in ('queued','downloading'):
                 try:
                     _,target,payload=_selected(path,key,s.get('source','bundled'))

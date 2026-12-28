@@ -576,6 +576,8 @@ FOOTER_DIVIDER_Y=217
 FOOTER_MIDDLE_Y=228
 
 def footer(a,b,c):
+    if curnt_ui.orbit.spec is not None:
+        curnt_ui.orbit.footer(screen,image,rect,shape,color,FONT,VECTOR,"room",(a,b,c));return
     fill(7,FOOTER_DIVIDER_Y,306,1,EDGE)
     # All three footer elements use the *same actual vertical centre*.
     for cx,label,ink in ((CONTROL_A_X,a,WHITE),(CONTROL_B_X,b,GREEN if pending else WHITE),(CONTROL_C_X,c,WHITE)):
@@ -592,7 +594,7 @@ def footer(a,b,c):
 
 def draw():
     fill(0,0,320,240,BG)
-    curnt_ui.header(screen,image,rect,shape,color,badge,FONT,VECTOR,'ROOM CONTROL',api_ready)
+    curnt_ui.header(screen,image,rect,shape,color,badge,FONT,VECTOR,'ROOM CONTROL',api_ready,context=room_name)
     if page=='dimmer':
         d=selected()
         text(room_name or curnt_ui.tr('Raum', 'Room'),8,28,304,24,18)
@@ -627,7 +629,7 @@ def draw():
     # Room measurements always stay in the header, independent of selected category.
     alerts=room_status.get('diagnostics') or []
     summary=room_measurements(room_status)
-    if alerts:summary='! '+curnt_ui.tr(alerts[0].get('de',''),alerts[0].get('en',''))
+    if alerts and curnt_ui.orbit.spec is None:summary='! '+curnt_ui.tr(alerts[0].get('de',''),alerts[0].get('en',''))
     text(summary,7,47,306,19,12,MUTED)
     if not categories:
         text(curnt_ui.tr('Keine Funktionen', 'No controls') if online else curnt_ui.tr('CURNT / HA verbinden', 'Connect CURNT / HA') if room else curnt_ui.tr('Räume in CURNT freigeben', 'Enable rooms in CURNT'),8,85,304,60,18,MUTED)
@@ -667,7 +669,31 @@ def draw():
             fraction=max(0,min(1,(v-d['min'])/max(1,d['max']-d['min'])))
             if fraction>0:
                 screen.pen=ink;screen.shape(shape.rounded_rectangle(x+9,y+113,max(3,int(bw*fraction)),5,2))
-    if n<=3:
+    if curnt_ui.orbit.spec is not None:
+        o=curnt_ui.orbit;accent=o.pen(color,'','room');panel=o.pen(color,'panel')
+        slots=min(n,5);w=306//slots;start=max(0,min(focus-2,n-slots))
+        for i in range(start,start+slots):
+            c=categories[i];cx=7+(i-start)*w+w//2
+            if o.rack():
+                o.rack_face(screen,shape,color,cx-w//2+2,72,w-4,38,True)
+                if o.velvet():
+                    screen.pen=o.led(color) if i==focus else color.rgb(83,88,97);screen.shape(shape.circle(cx,104,2))
+                else:fill(cx-8,103,16,3,accent if i==focus else o.pen(color,'track'))
+            else:fill(cx-w//2+2,72,w-4,38,accent if i==focus else panel)
+            icon(c['kind'],cx,91,accent if o.rack() and i==focus else BG if i==focus else device_ink(c,selected(c)),not online)
+        c=categories[focus];d=selected(c);ink=device_ink(c,d)
+        if o.rack():o.rack_face(screen,shape,color,7,116,306,78,True)
+        else:fill(7,116,306,78,panel);fill(7,116,4,78,accent)
+        name=d.get('name','') if d else kind_name(KINDS.index(c['kind']))
+        text(name,15,118,290,25,17,accent if o.rack() else WHITE)
+        adjustable=bool(d and d.get('available') and d.get('mode')=='value' and isinstance(d.get('value'),(int,float)))
+        text(value(d,pending),15,144,290,35 if adjustable else 43,32,o.pen(color,'','timer') if online else MUTED)
+        if adjustable:
+            v=pending['value'] if pending and pending.get('action')=='set' else d['value']
+            lo=d.get('min',0);hi=d.get('max',100)
+            if isinstance(lo,(int,float)) and isinstance(hi,(int,float)) and hi>lo and isinstance(v,(int,float)):
+                o.meter(screen,shape,color,16,182,288,8,(v-lo)/(hi-lo),'room',True)
+    elif n<=3:
         w=(306-(n-1)*5)//n
         for i in range(n): card(i,7+i*(w+5),74,w,120)
     else:
@@ -706,6 +732,7 @@ def draw():
     hint = hint.strip(' ·')
     if d and not d.get('available'):
         detail=d.get('diagnostic') or {};hint=curnt_ui.tr(detail.get('de') or 'Nicht verfügbar',detail.get('en') or 'Unavailable')
+    if alerts and curnt_ui.orbit.spec is not None and not hint:hint='! '+curnt_ui.tr(alerts[0].get('de',''),alerts[0].get('en',''))
     if notice and time.ticks_diff(time.ticks_ms(),notice_at)<5000: hint=notice
     text(hint,6,196 if n<=3 else 199,308,18 if n<=3 else 16,12,WHITE if b_selects_room() else MUTED)
     footer('<' if n>1 else '',b,'>' if n>1 else '')

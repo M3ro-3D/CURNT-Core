@@ -118,7 +118,7 @@ def configure_application(path, key, *, insert=None, remove=None, docks=None):
         atomic_write_json(path, doc, mode=0o600)
 
 
-def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None, deep_sleep_minutes=None, presto_idle_seconds=None):
+def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=False,min_percent=10,max_percent=100,nfc_reader_enabled=None, deep_sleep_minutes=None, presto_idle_seconds=None, presto_theme=None, tufty_theme=None):
     """Validate both controls before saving their single shared form."""
     if (type(brightness) is not int or not 5<=brightness<=100 or type(enabled) is not bool
             or type(led_brightness) is not int or not 0<=led_brightness<=100
@@ -130,12 +130,28 @@ def configure_visuals(path,key,brightness,enabled,led_brightness,auto_enabled=Fa
         raise ValueError('Ungültige Tiefschlafzeit.')
     if presto_idle_seconds is not None and (type(presto_idle_seconds) is not int or presto_idle_seconds not in (0,60,120,180,300,600,900,1800)):
         raise ValueError('Ungültiger Displaytimer')
+    if presto_theme is not None:
+        from curnt.services.theme_extensions import load as load_theme
+        extension=load_theme(Path(path).parent)
+        from curnt.services.theme_extensions import presto_spec, canonical_theme
+        presto_theme=canonical_theme(presto_theme)
+        if presto_theme!='standard' and not presto_spec(presto_theme,extension):raise ValueError('Ungültiges Design.')
+    if tufty_theme is not None:
+        from curnt.services.theme_extensions import load as load_theme
+        extension=load_theme(Path(path).parent)
+        from curnt.services.theme_extensions import tufty_spec, canonical_theme
+        tufty_theme=canonical_theme(tufty_theme)
+        if tufty_theme!='standard' and not tufty_spec(tufty_theme,extension):raise ValueError('Ungültiges Design.')
     with locked(path) as doc:
         item = entries(doc).get(key)
         if item is None: raise ValueError('Badgeware-Gerät nicht gefunden.')
+        if tufty_theme is not None and hardware_type(item) != 'tufty':raise ValueError('Tufty required')
         if presto_idle_seconds is not None and hardware_type(item) != 'presto': raise ValueError('Presto required')
+        if presto_theme is not None and hardware_type(item) != 'presto': raise ValueError('Presto required')
         target=doc if key=='legacy' else doc['badgeware'][key]
         if presto_idle_seconds is not None: target['presto_idle_seconds'] = presto_idle_seconds
+        if presto_theme is not None: target['presto_theme'] = presto_theme
+        if tufty_theme is not None: target['tufty_theme'] = tufty_theme
         if deep_sleep_minutes is not None:
             target['deep_sleep_minutes'] = deep_sleep_minutes
         target.update(display_brightness=brightness,caselights_enabled=enabled,caselights_brightness=led_brightness,
@@ -196,6 +212,20 @@ def display_ambient_settings(doc, key):
         minimum, maximum = 10, 100
     return {'display_auto_brightness': target.get('display_auto_brightness') is True,
             'display_brightness_min': minimum, 'display_brightness_max': maximum}
+
+def presto_theme(doc, key, extension=None):
+    item=entries(doc).get(key,{})
+    from curnt.services.theme_extensions import presto_spec
+    spec=presto_spec(item.get('presto_theme','standard'),extension)
+    return spec['id'] if hardware_type(item)=='presto' and spec else 'standard'
+
+
+def tufty_theme(doc,key,extension=None):
+    item=entries(doc).get(key,{})
+    from curnt.services.theme_extensions import tufty_spec
+    spec=tufty_spec(item.get('tufty_theme','standard'),extension)
+    return spec['id'] if spec and hardware_type(item)=='tufty' else 'standard'
+
 
 DISPLAY_MODES = ("cover", "text", "full_cover")
 PRESTO_DISPLAY_MODES = DISPLAY_MODES + ("contour_large",)

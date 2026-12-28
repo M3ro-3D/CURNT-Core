@@ -111,7 +111,7 @@ _LAST_JOB = None
 def prefetch(reference, sizes):
     global _JOB, _WORKER, _LAST_JOB
     if not isinstance(reference,str) or not (_PUBLIC.fullmatch(reference) or reference.startswith("curnt-radio-cover:")): return
-    sizes = tuple(sorted(set(sizes) & {'small','full','presto','presto_full','presto_large'}))
+    sizes = tuple(sorted(set(sizes) & {'small','full','presto','presto_full','presto_large','presto_clean','presto_velvet_full'}))
     if not sizes: return
     job = (reference,sizes)
     with _PREFETCH:
@@ -140,6 +140,13 @@ def _prefetch_loop():
             except Exception as exc: _LOG.debug('Cover prefetch failed: %s',type(exc).__name__)
 
 
+def presto_art_size(config,mode):
+    from curnt.services.theme_extensions import canonical_theme
+    if config.get('hardware')=='presto' and canonical_theme(config.get('presto_theme'))=='velvet':
+        return 'presto_velvet_full' if mode=='full_cover' else 'presto_clean'
+    return {'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto')
+
+
 def configured_sizes(path):
     from curnt.services import badgeware
     doc=badgeware.load(path)
@@ -149,7 +156,7 @@ def configured_sizes(path):
         mode=badgeware.display_mode(doc,key)
         if badgeware.hardware_type(item) in ('presto','android'):
             if mode!='text' or item.get('caselights_enabled') is True:
-                sizes.add({'full_cover':'presto_full','contour_large':'presto_large'}.get(mode,'presto'))
+                sizes.add(presto_art_size(item,mode))
         elif mode!='text': sizes.add('full' if mode=='full_cover' else 'small')
     return sizes
 
@@ -162,7 +169,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def cover_data(reference, *, ha=None, entity_id=None, raw_reference=None, size="small"):
     # Public Spotify CDN or exact HA entity image proxy. Never forward HA credentials externally.
     # Exactly two sizes: 125x125 legacy cover or pre-cropped 320x240 backdrop.
-    if size not in ('small', 'full', 'presto', 'presto_full','presto_large'):
+    if size not in ('small', 'full', 'presto', 'presto_full','presto_large','presto_clean','presto_velvet_full'):
         raise ValueError('Invalid artwork size')
     headers={'User-Agent':'CURNT Music Remote'}
     url=reference
@@ -209,11 +216,11 @@ def cover_data(reference, *, ha=None, entity_id=None, raw_reference=None, size="
                 original.thumbnail((125, 125), Image.Resampling.LANCZOS)
                 prepared = original.convert('RGB')
                 quality = 88
-            elif size in ('presto','presto_full','presto_large'):
+            elif size in ('presto','presto_full','presto_large','presto_clean','presto_velvet_full'):
                 from curnt.lighting.color_utils import cover_palette
                 palette=cover_palette(original.convert('RGB'),count=5)
-                n=400 if size=='presto_large' else 480 if size=='presto_full' else 240
-                prepared=ImageOps.fit(original.convert('RGB'),(n,n),Image.Resampling.LANCZOS)
+                n=400 if size in ('presto_large','presto_clean') else 480 if size in ('presto_full','presto_velvet_full') else 240
+                prepared=ImageOps.pad(original.convert('RGB'),(n,n),Image.Resampling.LANCZOS,color=(10,10,10)) if size=='presto_clean' else ImageOps.fit(original.convert('RGB'),(n,n),Image.Resampling.LANCZOS)
                 if size=='presto_full':
                     # Header, information and controls float over
                     # the artwork. Smooth opacity ramp, never a hard opaque bar.
@@ -222,6 +229,17 @@ def cover_data(reference, *, ha=None, entity_id=None, raw_reference=None, size="
                         t=max(0,min(1,(y-180)/260));t=t*t*(3-2*t)
                         top=max(0,min(1,(132-y)/132));top=top*top*(3-2*top)
                         pen.line((0,y,n-1,y),fill=(18,18,18,round(max(35+185*t,205*top))))
+                    prepared=Image.alpha_composite(prepared.convert('RGBA'),veil).convert('RGB')
+                if size=='presto_velvet_full':
+                    # Native Velvet retains the room picker/navigation and
+                    # native key bank. Keep the centre artwork full-bleed
+                    # while the header is readable and the lower region
+                    # blends exactly to the Presto matte chassis.
+                    veil=Image.new('RGBA',(n,n));pen=ImageDraw.Draw(veil)
+                    for y in range(n):
+                        top=max(0,min(1,(120-y)/64));top=top*top*(3-2*top)
+                        tail=max(0,min(1,(y-165)/159));tail=tail*tail*(3-2*tail)
+                        pen.line((0,y,n-1,y),fill=(12,13,15,round(max(.12,.90*top,tail)*255)))
                     prepared=Image.alpha_composite(prepared.convert('RGBA'),veil).convert('RGB')
                 if size=='presto_large':
                     # Fade into the client's exact background by y=304; local time ticks can repaint the solid region.
@@ -247,7 +265,7 @@ def cover_data(reference, *, ha=None, entity_id=None, raw_reference=None, size="
             out = io.BytesIO()
             prepared.save(out, 'JPEG', quality=quality)
             jpeg = base64.b64encode(out.getvalue()).decode('ascii')
-        result=(jpeg,palette) if size in ('presto','presto_full','presto_large') else jpeg
+        result=(jpeg,palette) if size in ('presto','presto_full','presto_large','presto_clean','presto_velvet_full') else jpeg
         with _LOCK:
             _CACHE[cache_key] = result
             if len(_CACHE) > 8:
@@ -306,7 +324,7 @@ def handle_cover(handler, private, size="small", binary=False):
             image=cover_data(reference,ha=music.ha,entity_id=music.entity_id,raw_reference=raw_reference if raw_reference is not None else music.cover_source(),size=size)
         else:
             image=cover_data(reference,size=size)
-        if size in ('presto','presto_full','presto_large'):
+        if size in ('presto','presto_full','presto_large','presto_clean','presto_velvet_full'):
             jpeg,palette=image if image is not None else (None,[])
             data={'cover_reference':reference,'jpeg':jpeg,'palette':palette}
             if size=='presto_full' and jpeg:

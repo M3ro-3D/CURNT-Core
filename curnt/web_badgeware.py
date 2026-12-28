@@ -17,7 +17,18 @@ def url(key, page='device'):
 
 def app_matrix_link(key, language='de'):
     label='Manage apps' if language=='en' else 'Apps verwalten'
-    return '<div class="bw-app-access"><a class="button secondary" href="/?page=multi#app-matrix-'+esc(key)+'">'+label+'</a></div>'
+    return '<a class="button secondary bw-app-access" href="/?page=multi#app-matrix-'+esc(key)+'">'+label+'</a>'
+
+def with_app_matrix_link(body,key,language='de'):
+    # Headings and help stay together; the action is aligned with them.
+    link=app_matrix_link(key,language)
+    for marker in ('<div class="bw-head">','<div class="rc-topline">'):
+        start=body.find(marker)
+        if start>=0:
+            end=body.find('</div>',start+len(marker))
+            if end>=0:return body[:end]+link+body[end:]
+    return link+body
+
 
 def items(path):
     try:
@@ -87,7 +98,7 @@ def app_matrix_panel(path,doc,hidden,language):
         label=t(*category_labels[cat])
         out+='<tr><th scope="row">'+label+'</th><td>'+('✓' if cat=='playlists' else '<input type="checkbox" name="media_'+cat+'" value="1" aria-label="'+label+'"'+(' checked' if cat in cats else '')+'>')+'</td><td><select name="sort_'+cat+'" aria-label="'+t('Sortierung','Sort')+' · '+label+'">'+''.join('<option value="'+v+'"'+(' selected' if sorts[cat]==v else '')+'>'+t(*labels)+'</option>' for v,labels in sort_labels.items())+'</select></td></tr>'
     out+='</tbody></table></div><label>'+t('Podcast-Wiedergabe','Podcast playback')+' <select name="podcast_mode"><option value="episodes"'+(' selected' if pod=='episodes' else '')+'>'+t('Folge auswählen','Choose episode')+'</option><option value="latest"'+(' selected' if pod=='latest' else '')+'>'+t('Neueste Folge starten','Play latest episode')+'</option></select></label><div><button>'+t('Standards speichern','Save defaults')+'</button></div></form></details>'
-    out+='<script>(()=>{const open=()=>{const el=document.getElementById(location.hash.slice(1));if(el&&["app-matrix","music-defaults"].includes(el.id)){el.open=true;el.scrollIntoView({block:"nearest"});}else if(el&&el.id.startsWith("app-matrix-")){const panel=document.getElementById("app-matrix");if(panel){panel.open=true;el.scrollIntoView({block:"center",inline:"nearest"});}}};open();window.addEventListener("hashchange",open);window.addEventListener("pageshow",()=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(open))));})();</script><style>.silk-app-matrix{width:100%;border-collapse:collapse;font-size:.88rem;margin:10px 0}.silk-app-matrix th,.silk-app-matrix td{padding:9px 8px;border-bottom:1px solid var(--line,#ccc);text-align:center;white-space:nowrap}.silk-app-matrix tr:target{background:#e8e8df;outline:2px solid #66665f;outline-offset:-2px}.bw-app-access{display:flex;justify-content:flex-end;margin:0 0 12px}.silk-app-matrix th:first-child{text-align:left;white-space:normal}.silk-app-matrix select{min-width:120px}.silk-app-matrix input[type=checkbox]{width:auto;margin:0}.silk-card>summary{cursor:pointer;font-weight:600}.silk-card form{margin:10px 0 0}</style>'
+    out+='<script>(()=>{const open=()=>{const el=document.getElementById(location.hash.slice(1));if(el&&["app-matrix","music-defaults"].includes(el.id)){el.open=true;el.scrollIntoView({block:"nearest"});}else if(el&&el.id.startsWith("app-matrix-")){const panel=document.getElementById("app-matrix");if(panel){panel.open=true;el.scrollIntoView({block:"center",inline:"nearest"});}}};open();window.addEventListener("hashchange",open);window.addEventListener("pageshow",()=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(open))));})();</script><style>.silk-app-matrix{width:100%;border-collapse:collapse;font-size:.88rem;margin:10px 0}.silk-app-matrix th,.silk-app-matrix td{padding:9px 8px;border-bottom:1px solid var(--line,#ccc);text-align:center;white-space:nowrap}.silk-app-matrix tr:target{background:#e8e8df;outline:2px solid #66665f;outline-offset:-2px}.bw-app-access{margin-left:auto;white-space:nowrap}.silk-app-matrix th:first-child{text-align:left;white-space:normal}.silk-app-matrix select{min-width:120px}.silk-app-matrix input[type=checkbox]{width:auto;margin:0}.silk-card>summary{cursor:pointer;font-weight:600}.silk-card form{margin:10px 0 0}</style>'
     return out
 
 def render(path, csrf, language='de'):
@@ -277,14 +288,21 @@ def device_body(path, key, csrf, language='de', message=''):
         installed = u.get('installed') or '—'
         target = VERSION if is_presto or selected_apps else '—'
         override = (updates.packages if is_presto else updates.tufty_packages).package_path(path).is_file()
+        selected_source = None
         if override and target != '—':
-            try: target = updates.available(path,key)['version']
+            try:
+                selected_release = updates.available(path,key)
+                target = selected_release['version']
+                selected_source = selected_release['source']
             except (ValueError,OSError): target = '—'
         phase = u.get('state','idle')
         phase_labels = {'queued':('Wartet auf Gerät','Waiting for device'), 'downloading':('Download / Neustart ausstehend','Download / reboot pending'), 'failed':('Fehlgeschlagen','Failed'), 'cancelled':('Abgebrochen','Cancelled')}
         version_line = t('Installiert: ','Installed: ')+esc(installed)+' · '+t('Verfügbar: ','Available: ')+esc(target)
         if phase in phase_labels: version_line += ' · '+t(*phase_labels[phase])
-        if override: version_line += ' · '+t('Manuelles Paket hinterlegt','Manual package configured')
+        if override:
+            if is_presto and selected_source=='bundled':
+                version_line += ' · '+t('Mitgelieferte Version aktiv · altes/inkompatibles ZIP bleibt gespeichert','Bundled release active · old/incompatible ZIP retained')
+            else: version_line += ' · '+t('Manuelles Paket hinterlegt','Manual package configured')
         out += '<p class="bw-status bw-version-status">'+version_line+'</p>'
     if is_presto:
         from curnt.services.room_control import rooms
@@ -325,7 +343,20 @@ def device_body(path, key, csrf, language='de', message=''):
         return '<div class="bw-slider"><input aria-label="' + label + '" type="range" name="' + name + '" min="' + str(minimum) + '" max="100" value="' + esc(value) + '" oninput="this.nextElementSibling.textContent=this.value+&quot;%&quot;"><output>' + esc(value) + '%</output></div>'
     out += '<form method="post" action="/multi/badgeware/device">' + hidden + '<input type="hidden" name="device_visual_settings" value="1">'
     out += '<div class="bw-group"><h4>' + t('Display und Beleuchtung', 'Display and illumination') + '</h4>'
+    if not is_presto:
+        from curnt.services.theme_extensions import load as load_theme
+        extension=load_theme(path.parent)
+        from curnt.services.theme_extensions import tufty_choices
+        theme=badgeware.tufty_theme(doc,key,extension)
+        opts=''.join('<option value="'+esc(value)+'"'+(' selected' if theme==value else '')+'>'+label+'</option>' for value,label in [('standard',t('Standard','Standard'))]+[(v['id'],esc(v['label'])) for v in tufty_choices(extension)])
+        out += row(t('Design','Theme'),'<select name="tufty_theme">'+opts+'</select>')
     if is_presto:
+        from curnt.services.theme_extensions import load as load_theme
+        extension=load_theme(path.parent)
+        from curnt.services.theme_extensions import presto_choices
+        theme=badgeware.presto_theme(doc,key,extension)
+        opts=''.join('<option value="'+esc(value)+'"'+(' selected' if theme==value else '')+'>'+label+'</option>' for value,label in [('standard',t('Standard','Standard'))]+[(x['id'],esc(x['label'])) for x in presto_choices(extension)])
+        out += row(t('Design','Theme'),'<select name="presto_theme">'+opts+'</select>')
         idle=badgeware.presto_idle_seconds(doc,key)
         opts=''.join('<option value="'+str(n)+'"'+(' selected' if n==idle else '')+'>'+label+'</option>' for n,label in [(0,t('Nie','Never'))]+[(n,str(n//60)+' min') for n in (60,120,180,300,600,900,1800)])
         out += row(t('Display aus nach','Display off after'),'<select name="presto_idle_seconds">'+opts+'</select>')

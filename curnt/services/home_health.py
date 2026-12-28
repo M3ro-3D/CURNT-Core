@@ -56,16 +56,23 @@ def power_key(row):
     return 'device:'+dev if isinstance(dev,str) and dev else 'entity:'+row['entity_id']
 
 
-def light_devices(states):
+def monitored_devices(states):
     devices={}
     for row in states:
         eid=row.get('entity_id','')
-        if not isinstance(eid,str) or not eid.startswith('light.'):continue
+        if not isinstance(eid,str) or '.' not in eid:continue
+        # Registry devices are selectable regardless of their entity domains.
+        # Entity-only identities are included when the health monitor uses them.
+        if not row_meta(row).get('device_id') and not (relevant(row) or connectivity(row) or eid.startswith('media_player.')):continue
         key=power_key(row)
         name=label(row_meta(row).get('device_name') or (row.get('attributes') or {}).get('friendly_name') or eid)
         item=devices.setdefault(key,{'name':name,'entities':[]})
         if eid not in item['entities']:item['entities'].append(eid)
     return devices
+
+
+def connectivity(row):
+    return row.get('entity_id','').startswith('binary_sensor.') and (row.get('attributes') or {}).get('device_class')=='connectivity'
 
 
 def power_policy(root, current_scope):
@@ -77,18 +84,18 @@ def power_policy(root, current_scope):
 
 
 def set_power_policy(root, private, key, enable):
-    """Only administrators choose known light devices; persist in backed-up settings."""
+    """Only administrators choose known registry devices; persist in backed-up settings."""
     from curnt.services import badgeware
     root=Path(root); current_scope=scope(private); snap=fresh_snapshot(root,private)
-    known=snap.get('light_devices') or {}
+    known=snap.get('monitored_devices') or snap.get('light_devices') or {}
     path=root/'tufty_music.json'
     with badgeware.locked(path) as config:
         previous=config.get('home_health_power') or {}
         selected=dict(previous['devices']) if isinstance(previous,dict) and previous.get('scope')==current_scope and isinstance(previous.get('devices'),dict) else {}
         keys=list(dict.fromkeys(key if isinstance(key,list) else [key]))
-        if not keys or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys):raise ValueError('Bitte mindestens eine Leuchte auswählen.')
+        if not keys or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys):raise ValueError('Bitte mindestens ein Gerät auswählen.')
         if enable:
-            if snap.get('ha')!='ok' or any(k not in known for k in keys):raise ValueError('Leuchte nicht mehr eindeutig erkannt. Bitte Übersicht aktualisieren.')
+            if snap.get('ha')!='ok' or any(k not in known for k in keys):raise ValueError('Gerät nicht mehr eindeutig erkannt. Bitte Übersicht aktualisieren.')
             for k in keys:selected[k]=known[k]['name']
         elif all(k in selected for k in keys):
             for k in keys:selected.pop(k)
@@ -101,7 +108,7 @@ def set_power_policy(root, private, key, enable):
 
 def optional_entities(states, selected):
     return {r['entity_id'] for r in states if isinstance(r.get('entity_id'),str)
-            and r['entity_id'].startswith('light.') and power_key(r) in selected}
+            and power_key(r) in selected}
 
 
 def analyse(states, previous_batteries=None, optional_power=()):
@@ -127,12 +134,11 @@ def analyse(states, previous_batteries=None, optional_power=()):
             except (TypeError,ValueError):pass
             if eid not in batteries and old.get(eid,{}).get('device')==dev:batteries[eid]=old[eid]
     faults={}; grouped=defaultdict(list); out=[]; optional=set(optional_power)
-    # A configured light may legitimately lose power. A real upstream connectivity
-    # fault, or an unavailable non-light entity, remains diagnostic evidence.
+    # A selected device may be intentionally offline. Upstream connectivity
+    # evidence and battery faults are never suppressed by this policy.
     explicit_off={dev for dev,rows in by_device.items() if any(
-        r.get('entity_id','').startswith('binary_sensor.') and (r.get('attributes') or {}).get('device_class')=='connectivity' and r.get('state')=='off' for r in rows)}
-    optional_only={dev for dev,rows in by_device.items() if any(relevant(r) for r in rows)
-                   and all(r['entity_id'] in optional for r in rows if relevant(r))}
+        connectivity(r) and r.get('state')=='off' for r in rows)}
+    optional_only={dev for dev,rows in by_device.items() if rows and all(r['entity_id'] in optional for r in rows)}
     explicit_off-=optional_only-{root for root,_ in roots.values()}
     for dev,rows in by_device.items():
         # HA connectivity sensors are explicit evidence, not inferred heartbeat.
@@ -173,6 +179,7 @@ def analyse(states, previous_batteries=None, optional_power=()):
         detail_en=(f"Last battery reading {last['value']:g} %" + (f" · {last['at'][:16].replace('T',' ')}" if last['at'] else '')) if last else ''
         if dev not in covered and (dev in faults or dev in explicit_off):
             ids=[r['entity_id'] for r in faults.get(dev,[])]
+            if dev in explicit_off:ids.extend(r['entity_id'] for r in rows if connectivity(r) and r.get('state')=='off')
             out.append(incident('device:'+dev,name,'Gerät meldet Verbindungsstörung' if dev in explicit_off else 'Gerät nicht verfügbar',
                                 'Device reports a connection fault' if dev in explicit_off else 'Device unavailable',ids or affected,'fault',detail,detail_en))
         current=[batteries[r['entity_id']]['value'] for r in rows if r['entity_id'] in batteries and r.get('state') not in BAD and (r.get('attributes') or {}).get('device_class')=='battery']
@@ -211,9 +218,9 @@ def sample(root, private, states, stamp, runtime, *, now=None, hue=None, config_
     ha='disabled' if not configured else 'offline' if runtime_fresh and runtime.get('connected') is False else 'ok' if fresh and runtime_fresh and runtime.get('connected') is True else 'unknown'
     active=[]; battery=prior.get('batteries',{}); keep=[]
     selected=power_policy(root,current_scope)
-    lights=light_devices(states) if ha=='ok' else {}
+    devices=monitored_devices(states) if ha=='ok' else {}
     optional=optional_entities(states,selected) if ha=='ok' else set()
-    allowed_offline={r['entity_id'] for r in states if r.get('entity_id') in optional and r.get('state')=='unavailable'}
+    allowed_offline={r['entity_id'] for r in states if r.get('entity_id') in optional and (r.get('state')=='unavailable' or connectivity(r) and r.get('state')=='off')}
     # Do not keep a reclassified incident as an open fault, nor falsely record a recovery.
     if ha=='offline':
         active.append(incident('ha','Home Assistant','Verbindung nicht verfügbar','Connection unavailable',severity='fault'))
@@ -249,7 +256,7 @@ def sample(root, private, states, stamp, runtime, *, now=None, hue=None, config_
     visible_ids={r['id'] for r in active}
     visible=[r for r in opened if r['id'] in visible_ids]
     doc={'at':now,'ha':ha,'ha_at':stamp if fresh else None,'scope':current_scope,'hue':hue or {},
-         'open':opened,'incidents':visible,'history':history,'batteries':battery,'light_devices':lights,'optional_power_entities':sorted(optional),'expected_offline':sorted(allowed_offline),
+         'open':opened,'incidents':visible,'history':history,'batteries':battery,'monitored_devices':devices,'optional_power_entities':sorted(optional),'expected_offline':sorted(allowed_offline),
          'sensor_areas':{r['entity_id']:row_meta(r).get('area_id') for r in states if ha=='ok' and relevant(r) and r['entity_id'].startswith(('sensor.','binary_sensor.')) and row_meta(r).get('area_id')}}
     atomic_write_json(Path(root)/FILE,doc,mode=0o600)
     return doc
@@ -303,7 +310,7 @@ def diagnostics_for(doc,eid):
 
 
 def optional_power_hint():
-    return {'de':'Nicht erreichbar · möglicherweise am Wandschalter aus','en':'Unavailable · wall switch may be off','severity':'neutral'}
+    return {'de':'Nicht erreichbar · zeitweise normal','en':'Unavailable · temporarily expected','severity':'neutral'}
 
 
 def annotate(doc,device):
@@ -374,20 +381,20 @@ def render_power_settings(root, csrf, private, language='de'):
     t=lambda de,en:en if language=='en' else de
     esc=lambda v:html.escape(str(v),quote=True)
     snap=fresh_snapshot(root,private); selected=power_policy(root,scope(private))
-    known=snap.get('light_devices') or {}
+    known=snap.get('monitored_devices') or snap.get('light_devices') or {}
     if not known and not selected:return ''
     def form(operation, body):
         return ('<form method="post" action="/system/device-inventory" class="silk-power-policy-form">'
                 '<input type="hidden" name="csrf_token" value="'+esc(csrf)+'">'
                 '<input type="hidden" name="return_page" value="start">'
                 '<input type="hidden" name="operation" value="'+operation+'">'+body+'</form>')
-    out='<section class="silk-discovery" id="home-power-settings"><details><summary>'+t('Leuchten mit Wandschalter','Lights with wall switch')+'</summary>'
-    out+='<p class="hint">'+t('Hier zugeordnete Leuchten dürfen stromlos und damit nicht erreichbar sein. Eine bestätigte Bridge- oder Home-Assistant-Störung bleibt sichtbar.','These lights may be switched off at the wall and become unavailable. Confirmed bridge or Home Assistant faults remain visible.')+'</p>'
+    out='<section class="silk-discovery" id="home-power-settings"><details><summary>'+t('Zeitweise nicht verfügbare Geräte','Devices that may be temporarily unavailable')+'</summary>'
+    out+='<p class="hint">'+t('Ausgewählte Geräte dürfen zeitweise nicht erreichbar sein (z. B. ausgeschaltete Fernseher, Lautsprecher oder Leuchten). Die Regel gilt für alle Entitäten des zugeordneten Geräts. Echte Hub- und Home-Assistant-Störungen sowie Batteriewarnungen bleiben sichtbar.','Selected devices may be temporarily unavailable (e.g. powered-off TVs, speakers or lights). This rule applies to all associated entities. Actual hub and Home Assistant faults and battery warnings remain visible.')+'</p>'
     for key,name in sorted(selected.items(),key=lambda item:str(item[1]).casefold()):
         out+=form('health_power_remove','<div class="silk-discovery-row"><span>○</span><strong>'+esc(name)+'</strong><input type="hidden" name="power_device" value="'+esc(key)+'"><button class="secondary">'+t('Entfernen','Remove')+'</button></div>')
     available=[(k,v) for k,v in known.items() if k not in selected]
     if available:
         options=''.join('<label><input type="checkbox" name="power_device" value="'+esc(key)+'"> '+esc(value['name'])+'</label>' for key,value in sorted(available,key=lambda item:item[1]['name'].casefold()))
-        out+=form('health_power_add','<div class="silk-power-device-list">'+options+'</div><button class="secondary">'+t('Ausgewählte Leuchten dürfen stromlos sein','Selected lights may lose power')+'</button>')
-    elif not selected:out+='<p class="hint">'+t('Keine Leuchten erkannt.','No lights detected.')+'</p>'
-    return out+'</details></section>'
+        out+=form('health_power_add','<input type="search" class="health-device-search" placeholder="'+t('Geräte suchen …','Find devices …')+'" aria-label="'+t('Geräte suchen','Find devices')+'"><div class="silk-power-device-list">'+options+'</div><button class="secondary">'+t('Nichtverfügbarkeit für ausgewählte Geräte zulassen','Allow unavailability for selected devices')+'</button>')
+    elif not selected:out+='<p class="hint">'+t('Keine Geräte erkannt.','No devices detected.')+'</p>'
+    return out+'''</details></section><script>(()=>{const q=document.querySelector('#home-power-settings .health-device-search');if(q)q.addEventListener('input',()=>{const v=q.value.trim().toLocaleLowerCase();q.nextElementSibling.querySelectorAll('label').forEach(l=>{l.hidden=!l.textContent.toLocaleLowerCase().includes(v);l.style.display=l.hidden?'none':'';});});})();</script>'''

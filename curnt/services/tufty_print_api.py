@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 from curnt.services import badgeware
 from curnt.services.prusalink import PrusaLink, IDLE, jpeg, camera_frame, validate_config, fingerprint
 from curnt.atomic_io import atomic_write_json
+from curnt.services.print_job_display import describe as describe_print_job
 
 LOCK=threading.RLock()
 PENDING={}
@@ -256,7 +257,7 @@ def handle(handler,path,method,*,private=None):
             current=authenticate(path,handler.headers.get('Authorization'))
             if current[:3]!=auth[:3] or current[3].get(pid)!=config: raise ValueError('Configuration changed')
             if endpoint=='state' and method=='GET':
-                s=dict(state(client,config,source=(Path(path).parent,pid))); s.pop('thumbnail',None); s.update(actions=choices(s) if auth[2] else [],printer_name=config['name'],camera=bool(config['camera']),brightness=auth[4],**_ambient_for_auth(path,auth[0])); result=s
+                s=dict(state(client,config,source=(Path(path).parent,pid))); s.pop('thumbnail',None); s['job_display']=describe_print_job(s); s.update(actions=choices(s) if auth[2] else [],printer_name=config['name'],camera=bool(config['camera']),brightness=auth[4],**_ambient_for_auth(path,auth[0])); result=s
             elif endpoint=='image' and method=='GET': result=get_image(client,config,'model' if (query.get('mode') or [''])[0]=='model' else 'camera',source=(Path(path).parent,pid))
             elif endpoint=='files' and method=='GET': result={'files':client.files((query.get('folder') or ['/usb'])[0])} if auth[2] else {'files':[]}
             elif endpoint=='prepare' and method=='POST': result=prepare(auth,pid,client,config,data)

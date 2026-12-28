@@ -5,7 +5,7 @@ from pathlib import Path
 from curnt.services import badgeware
 ROOT=Path(__file__).resolve().parents[2]/'presto_badgeware'
 FILES=('main.py','curnt_presto_app.py','curnt_presto_gfx.py','curnt_presto_ambient.py','curnt_ota.py','curnt_tls_client.py','curnt_presto_api.py','curnt_presto_transport.py','curnt_presto_splash.py',
-       'INSTALLATION.md','LICENSE','Sora-OFL.txt','CURNT-Logo-Four-Colors.svg')
+       'INSTALLATION.md','LICENSE','Sora-OFL.txt','OrbitCondensed-OFL.txt','RackMono-OFL.txt','CURNT-Logo-Four-Colors.svg')
 ASSETS=('Sora.af','splash.bin','splash_start.png','splash_end.png','hub.png')+tuple(
     '%s%d.png'%(prefix,i) for prefix in ('logo','menu') for i in range(4))
 

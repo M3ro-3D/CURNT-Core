@@ -85,6 +85,8 @@ def request(base,path,payload,headers,ca_b64,ip=None):
             lines.append(str(k)+': '+str(v))
         _write_all(stream,('\r\n'.join(lines)+'\r\n\r\n').encode('utf-8'))
         if body: _write_all(stream,body)
+        if path=='/api/tufty/music/command' and isinstance(payload,dict) and payload.get('action') in ('play_media','play_playlist','resume_episode'):
+            sock.settimeout(65)
         status=stream.readline().split()
         if len(status)<2 or not status[0].startswith(b'HTTP/'): raise OSError('Invalid HTTP response')
         code=int(status[1]);length=None

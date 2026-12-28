@@ -3,7 +3,7 @@
 [Integrationsübersicht / Integration reference](INTEGRATIONS.md) · [English](INTEGRATIONS.en.md)
 
 
-A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Control music, your smart home, 3D printers, timers and optional AV activities from a five-button Tufty remote or a stationary Presto touchscreen. Use one remote or several, including the local Web Remote in a desktop/mobile browser.
+A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Control music, your smart home, 3D printers, timers and optional experimental AV activities from a five-button Tufty remote or a stationary Presto touchscreen. Use one remote or several, including the local Web Remote in a desktop/mobile browser.
 
 > **Trusted local network only.** CURNT uses a local HTTP web interface and a separate verified HTTPS device API. Do not expose it directly to the Internet. See [SECURITY.md](SECURITY.md).
 
@@ -12,15 +12,17 @@ A self-hosted control center for the Pimoroni Tufty 2350 and Pimoroni Presto. Co
 
 Stable releases and updates: [CURNT-Core on GitHub](https://github.com/M3ro-3D/CURNT-Core/releases). No GitHub token is required for Core updates.
 
-## What's new in 0.8.2ht2 · SILK
+## What's new in 0.8.3
 
-- CURNT.AV activities and ESPHome IR bridge preview.
-- Shared device management, global settings search, home diagnostics and optional Hue artwork lighting.
-- Shared speaker menu, improved Raumfeld grouping and Spotify listening features.
+- **RACK and VELVET:** two built-in, hardware-inspired designs for Presto, Tufty and Web Remote. RACK uses a silver modular instrument fascia; VELVET has an integrated matte black finish and selectable violet-white, red or blue status LEDs.
+- Direct feedback in the music player while playback starts; optional activation of eligible temporarily missing Raumfeld/Teufel Connect speakers.
+- Home diagnostics can account for devices that are intentionally unavailable from time to time, regardless of type.
+- Refined native Presto layouts, consistent LED geometry and instrument text; improved OTA package selection.
+- **CURNT.AV remains experimental.** IR hardware validation and universal compatibility are outstanding.
 - **Multiroom hardware testing: Raumfeld only. ALL other multiroom systems are UNTESTED on physical hardware.** See [known limitations](KNOWN_ISSUES.md).
-- Native Android 0.1.1 remains private and is not publicly released; smartphone setup stays available in the master.
+- Native Android 0.1.2 remains private and is not publicly released; smartphone setup stays available in the master.
 
-See [release notes](PATCHNOTES_0.8.2ht2.md), [feature and setup guide](CURNT_0.8.2_GUIDE.md) and [Installation](INSTALLATION.md).
+See [release notes](PATCHNOTES_0.8.3.md), [feature and setup guide](CURNT_0.8.3_GUIDE.md) and [Installation](INSTALLATION.md).
 
 ## The Story Behind CURNT.
 
@@ -37,7 +39,7 @@ If you're interested in the ideas, design decisions and personal motivations beh
 | **Music Remote** | Play internet radio or browse playlists and optional albums, artists, liked songs and podcasts; play/pause, skip, adjust volume, shuffle and repeat when supported; multiple music layouts; select playback rooms and optionally take over active playback from another room. |
 | **Room Control** | Control Home Assistant devices and scenes, including lights, dimmers, thermostats, blinds and fans. Arrange rooms, categories or individual device tiles. Display temperature and humidity where configured. |
 | **Print Monitor** | Monitor configured PrusaLink printers or supported Home Assistant printer entities. Model preview and optional camera snapshots. Explicitly confirmed printer actions when direct control is enabled. |
-| **CURNT.AV (preview)** | Ordered start and stop activities with delays, compatible HA scripts, media inputs and optional IR. Web Remote and Presto, not Tufty. |
+| **CURNT.AV (experimental)** | Ordered start and stop activities with delays, compatible HA scripts, media inputs and optional IR. Web Remote and Presto, not Tufty. |
 | **Timer** | Manual countdowns and named presets. Trigger Home Assistant actions, light sequences and optional audio alerts. Choose one-shot or acknowledgement mode. Timers run on the master, independently of the remote. |
 
 **Seamless app switching:** CURNT Hub allows you to switch between all four applications without returning to the Badgeware launcher or re-establishing the Wi-Fi connection. This turns the Tufty into a multifunctional remote while keeping resource usage low.

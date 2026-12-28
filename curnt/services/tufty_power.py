@@ -23,6 +23,19 @@ def setting_for_header(path, header):
         return 0
 
 
+def visual_theme_for_header(path,header):
+    # No extra device requests. The already-authenticated state response
+    # supplies the explicit profile selection, including removal as null.
+    try:
+        from curnt.services.theme_extensions import load,tufty_spec,velvet_led
+        doc=badgeware.load(path);key,item=authorized(doc,header)
+        if key is None or badgeware.hardware_type(item)!='tufty':return None
+        theme=load(path.parent)
+        return tufty_spec(badgeware.tufty_theme(doc,key,theme),theme,velvet_led(path.parent))
+    except (OSError,ValueError,TypeError):
+        return None
+
+
 def music_idle(doc, header, private):
     from curnt.services.tufty_music_api import authenticated_config, bridge, native_state, selected_room, radio_rooms, SETTINGS
     cfg = authenticated_config(header, doc)
